@@ -11,4 +11,11 @@ export type BrowserScreenshotContext = ScreenshotContext & {
    * that are unsafe in a file name replaced by `_`. `name` is the export name.
    */
   displayName: string;
+  /**
+   * The name of the CSF Next `.test()` child the test runs, made safe for a
+   * file name in the same way as `displayName`, or `''` for a story without
+   * children and for the base test of a story with them. In a child test,
+   * `name` is `<export name>/<testName>`.
+   */
+  testName: string;
 };

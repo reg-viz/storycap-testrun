@@ -16,7 +16,7 @@ supported placeholder makes the story fail with an error that lists the
 placeholders the package supports:
 
 ```
-Unknown placeholder [title] in `output.file` "[title]/[name].png". Supported placeholders: [id], [file], [name], [displayName]. To write brackets literally, pass a function as `output.file`.
+Unknown placeholder [title] in `output.file` "[title]/[name].png". Supported placeholders: [id], [file], [name], [displayName], [testName]. To write brackets literally, pass a function as `output.file`.
 ```
 
 Only the template is checked: a placeholder value holding brackets, such as a

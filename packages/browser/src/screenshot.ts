@@ -61,7 +61,12 @@ type TestContextWithStory = TestContext & {
 function assertTestContextWithStory(
   context: unknown,
 ): asserts context is TestContextWithStory {
-  if (context == null || typeof context !== 'function') {
+  // Vitest builds the test context as a function object, while a context made
+  // by hand is a plain object; both have to pass.
+  if (
+    context == null ||
+    (typeof context !== 'object' && typeof context !== 'function')
+  ) {
     throw new Error(
       'The test context is not an object. Make sure to run the test in a Storybook environment.',
     );
@@ -122,6 +127,25 @@ const getStoryDisplayName = (task: TestContext['task']): string => {
 };
 
 /**
+ * Returns the name of the `.test()` child the test runs, or `''` for a story
+ * without children and for the base test of a story with them
+ */
+const getChildTestName = (context: TestContextWithStory): string => {
+  // The story id is the same in the base test and every child. Storybook's
+  // Vitest transform appends `:<test name slug>` to it in `meta.storyId` for a
+  // child only.
+  const meta: object | undefined = context.task.meta;
+  const storyId = meta != null && 'storyId' in meta ? meta.storyId : undefined;
+  if (
+    typeof storyId === 'string' &&
+    storyId.startsWith(`${context.story.id}:`)
+  ) {
+    return context.task.name;
+  }
+  return '';
+};
+
+/**
  * Creates screenshot adapter for Vitest browser environment with Storybook integration
  * TODO: unit test
  */
@@ -130,12 +154,23 @@ export const createBrowserScreenshotAdapter = (): ScreenshotAdapter<
   TestContextWithStory,
   BrowserScreenshotContext
 > => ({
-  createContext: (context) => ({
-    id: context.story.id,
-    file: context.task.file.name,
-    name: context.story.storyName,
-    displayName: toSafeFilename(getStoryDisplayName(context.task)),
-  }),
+  createContext: (context) => {
+    const testName = toSafeFilename(getChildTestName(context));
+    // `resolveScreenshotFilename` substitutes keys in this order, and a later
+    // key is also substituted inside an earlier value. The display name and
+    // the test name are free text, so they come last; only `[displayName]` or
+    // `[testName]` written in an earlier value is still substituted.
+    return {
+      id: context.story.id,
+      file: context.task.file.name,
+      name:
+        testName === ''
+          ? context.story.storyName
+          : `${context.story.storyName}/${testName}`,
+      displayName: toSafeFilename(getStoryDisplayName(context.task)),
+      testName,
+    };
+  },
 
   getParameters: (_, context) => context.story.parameters?.['screenshot'] ?? {},
 
