@@ -34,6 +34,10 @@ export const createNodeScreenshotAdapter = (
       name: context.name,
     }),
 
+    // test-runner 0.21 and later set it when calling `postVisit` after the
+    // play function threw; earlier versions never set it.
+    hasFailed: (context) => context.hasFailure === true,
+
     getParameters: async (page, context) => {
       const { parameters } = await getStoryContext(page, context);
       return parameters['screenshot'] ?? {};

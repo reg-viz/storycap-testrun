@@ -404,6 +404,25 @@ describe('createBrowserScreenshotAdapter', () => {
     expect(waitForStable).toHaveBeenCalledWith(context, options);
   });
 
+  test.each([
+    { result: undefined, expected: false },
+    { result: { state: 'run' }, expected: false },
+    { result: { state: 'pass' }, expected: false },
+    { result: { state: 'fail' }, expected: true },
+  ])(
+    'should report a failure from the task state ($result)',
+    ({ result, expected }) => {
+      const adapter = createBrowserScreenshotAdapter();
+
+      const failed = adapter.hasFailed?.({
+        ...mockContext,
+        task: { ...mockContext.task, result },
+      } as TestContextWithStory);
+
+      expect(failed).toBe(expected);
+    },
+  );
+
   test('should take the signal from the Vitest test context', () => {
     const controller = new AbortController();
     const adapter = createBrowserScreenshotAdapter();
@@ -664,6 +683,21 @@ describe('screenshot', () => {
 
     expect(commands.__storycap_takeScreenshot).not.toHaveBeenCalled();
     expect(commands.__storycap_resetPointer).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not capture a story whose test failed, unless captureFailed is set', async () => {
+    const { commands } = await import('vitest/browser');
+    const context = createStoryContext();
+    Object.assign(context.task, { result: { state: 'fail' } });
+
+    await screenshot({} as BrowserPage, context);
+
+    expect(commands.__storycap_takeScreenshot).not.toHaveBeenCalled();
+    expect(commands.__storycap_resetPointer).toHaveBeenCalledTimes(1);
+
+    await screenshot({} as BrowserPage, context, { captureFailed: true });
+
+    expect(commands.__storycap_takeScreenshot).toHaveBeenCalled();
   });
 
   test('moves the pointer away when the capture fails', async () => {

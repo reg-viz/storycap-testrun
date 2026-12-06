@@ -17,6 +17,7 @@ boxes it added, and restores the viewport right away. The timed-out story
 writes no image, and the next story is captured normally.
 
 A signal that is already aborted when `screenshot()` is called, such as after
-the test itself timed out, is ignored, so those stories are captured as before.
+the test itself timed out, is ignored. Such a story failed, so it is captured
+only with the `captureFailed` option (see the change that skips failed stories).
 Vitest cannot abort that signal a second time, so a story whose test and
 `afterEach` hook both time out is not stopped by this change.

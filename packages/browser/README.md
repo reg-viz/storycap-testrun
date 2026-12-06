@@ -332,6 +332,17 @@ storycap({
 
 Options that can be specified as the third argument in the `screenshot` function.
 
+### `captureFailed`
+
+**Type:** `boolean`  
+**Default:** `false`
+
+By default, a story whose test already failed when `screenshot()` runs in `afterEach` is not captured: its play function threw, an assertion failed (`expect.soft` included), or the test timed out. The image would show a broken state, which should not become a baseline, and the failure already shows in the test result. Set it to `true` to capture such a story anyway, for example to see the broken state while debugging.
+
+With `--retry`, `afterEach` runs after every attempt and sees only that attempt's result, so a story that passes on a retry is captured from the attempt that passed. With `captureFailed: true`, every attempt writes the same file, and the last attempt's image is kept.
+
+A story that is not captured writes no file, and `screenshot()` does not remove an image an earlier run left at its path. Start from an empty output directory when you compare or update baselines from it.
+
 ### `flakiness.metrics.enabled`
 
 **Type:** `boolean`  

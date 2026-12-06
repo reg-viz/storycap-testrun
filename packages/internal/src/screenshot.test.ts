@@ -29,6 +29,7 @@ describe('resolveScreenshotOptions', () => {
     {
       input: {},
       expected: {
+        captureFailed: false,
         flakiness: {
           metrics: { enabled: true, retries: 1000 },
           retake: { enabled: true, interval: 100, retries: 10 },
@@ -40,6 +41,7 @@ describe('resolveScreenshotOptions', () => {
     {
       input: { hooks: [{ setup: vi.fn<SetupHook>() }] },
       expected: {
+        captureFailed: false,
         flakiness: {
           metrics: { enabled: true, retries: 1000 },
           retake: { enabled: true, interval: 100, retries: 10 },
@@ -54,6 +56,7 @@ describe('resolveScreenshotOptions', () => {
         image: { fullPage: false, scale: 'css' as const },
       },
       expected: {
+        captureFailed: false,
         flakiness: {
           metrics: { enabled: false, retries: 1000 },
           retake: { enabled: true, interval: 100, retries: 5 },
@@ -786,6 +789,68 @@ describe('createScreenshotFunction', () => {
 
     expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
     expect(mockAdapter.resolveFilepath).not.toHaveBeenCalled();
+  });
+
+  describe('when the story failed before the capture', () => {
+    beforeEach(() => {
+      mockAdapter.hasFailed = vi
+        .fn<NonNullable<Adapter['hasFailed']>>()
+        .mockReturnValue(true);
+    });
+
+    test('should not capture it or touch the page', async () => {
+      const prepareCapture = vi
+        .fn<NonNullable<Adapter['prepareCapture']>>()
+        .mockResolvedValue(undefined);
+      const cleanupCapture = vi
+        .fn<NonNullable<Adapter['cleanupCapture']>>()
+        .mockResolvedValue(undefined);
+      mockAdapter.prepareCapture = prepareCapture;
+      mockAdapter.cleanupCapture = cleanupCapture;
+      const setup = vi.fn<SetupHook>();
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+      const mockContext = { testId: 'test-1' };
+
+      await screenshotFn({ id: 'page-1' }, mockContext, {
+        hooks: [{ setup }],
+      });
+
+      expect(mockAdapter.hasFailed).toHaveBeenCalledWith(mockContext);
+      expect(mockAdapter.getParameters).not.toHaveBeenCalled();
+      expect(prepareCapture).not.toHaveBeenCalled();
+      expect(setup).not.toHaveBeenCalled();
+      expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+      expect(cleanupCapture).not.toHaveBeenCalled();
+    });
+
+    test('should capture it with captureFailed', async () => {
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await screenshotFn(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        { captureFailed: true },
+      );
+
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalledWith(
+        { id: 'page-1' },
+        '/test/screenshot.png',
+        expect.objectContaining({ type: 'png' }),
+      );
+    });
+  });
+
+  test('should capture a story that has not failed', async () => {
+    mockAdapter.hasFailed = vi
+      .fn<NonNullable<Adapter['hasFailed']>>()
+      .mockReturnValue(false);
+
+    const screenshotFn = createScreenshotFunction(mockAdapter);
+
+    await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+
+    expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
   });
 
   test('should execute complete screenshot workflow', async () => {
@@ -1807,18 +1872,53 @@ describe('createScreenshotFunction', () => {
       expect(cleanupCapture).toHaveBeenCalledTimes(1);
     });
 
-    test('should capture as before when the signal is already aborted on entry', async () => {
+    test('should capture a story that timed out when captureFailed asks for it', async () => {
       controller.abort(new Error('Test timed out in 5000ms.'));
+      mockAdapter.hasFailed = vi
+        .fn<NonNullable<Adapter['hasFailed']>>()
+        .mockReturnValue(true);
 
       const screenshotFn = createScreenshotFunction(mockAdapter);
 
-      await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+      await screenshotFn(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        { captureFailed: true },
+      );
 
       expect(mockAdapter.waitForStable).toHaveBeenCalledWith(
         { id: 'page-1' },
         expect.anything(),
         { enabled: true, retries: 1000 },
       );
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
+      expect(cleanupCapture).toHaveBeenCalledTimes(1);
+    });
+
+    test('should not capture a story that timed out by default', async () => {
+      controller.abort(new Error('Test timed out in 5000ms.'));
+      mockAdapter.hasFailed = vi
+        .fn<NonNullable<Adapter['hasFailed']>>()
+        .mockReturnValue(true);
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+
+      expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+      expect(cleanupCapture).not.toHaveBeenCalled();
+    });
+
+    test('should capture as before when the signal of a cancelled run is already aborted on entry', async () => {
+      controller.abort(new Error('The test run was aborted.'));
+      mockAdapter.hasFailed = vi
+        .fn<NonNullable<Adapter['hasFailed']>>()
+        .mockReturnValue(false);
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+
       expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
       expect(cleanupCapture).toHaveBeenCalledTimes(1);
     });

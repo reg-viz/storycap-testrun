@@ -64,6 +64,12 @@ export type ScreenshotFlakinessOptions = {
  * Complete configuration options for screenshot operations
  */
 export type ScreenshotOptions<Page, Context extends ScreenshotContext> = {
+  /**
+   * Captures a story whose test already failed, as when its play function
+   * threw or an assertion failed. Off by default, since the image shows a
+   * broken state that should not become a baseline.
+   */
+  captureFailed?: boolean;
   flakiness?: ScreenshotFlakinessOptions;
   hooks?: ScreenshotHook<Page, Context>[];
   image?: ScreenshotImageOptions;
@@ -78,6 +84,7 @@ export type ResolvedScreenshotOptions<
 > = RequiredDeep<ScreenshotOptions<Page, Context>>;
 
 const defaultPartialScreenshotOptions = {
+  captureFailed: false,
   flakiness: {
     metrics: {
       enabled: true,
@@ -366,6 +373,14 @@ export type ScreenshotAdapter<
   createHash: (data: any) => Promise<string>;
 
   /**
+   * Returns whether the story's test already failed when the capture starts,
+   * as when its play function threw or an assertion failed. Such a story is
+   * not captured unless the `captureFailed` option is set. Without it, every
+   * story is captured.
+   */
+  hasFailed?: (context: TContext) => boolean;
+
+  /**
    * Returns a signal that aborts when the test framework gives up on the
    * current capture (e.g., the hook calling it timed out). Once it aborts,
    * the capture stops at the next step and writes nothing more.
@@ -585,8 +600,12 @@ export const createScreenshotFunction = <
     context: TestContext,
     options: ScreenshotOptions<Page, Context> = {},
   ): Promise<void> => {
-    const ctx = adapter.createContext(context);
     const opts = resolveScreenshotOptions(options);
+    if (!opts.captureFailed && adapter.hasFailed?.(context) === true) {
+      return;
+    }
+
+    const ctx = adapter.createContext(context);
     const rawParams = await adapter.getParameters(page, context);
     const { isValidMaskColor, isValidSelector, countElements, warn } = adapter;
     await validateScreenshotParameters({
@@ -673,8 +692,8 @@ export const createScreenshotFunction = <
     const hooks = [...builtInHooks, ...userHooks];
 
     // A signal that is already aborted belongs to an earlier failure of this
-    // test (its own timeout, a cancelled run), not to this call; honoring it
-    // would stop capturing failed stories, which were always captured.
+    // test (its own timeout, a cancelled run), not to this call. Honoring it
+    // would stop the capture `captureFailed` asks for of a story that timed out.
     const providedSignal = adapter.getSignal?.(context);
     const signal = providedSignal?.aborted ? undefined : providedSignal;
 

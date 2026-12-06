@@ -174,6 +174,10 @@ export const createBrowserScreenshotAdapter = (): ScreenshotAdapter<
 
   getParameters: (_, context) => context.story.parameters?.['screenshot'] ?? {},
 
+  // In `afterEach` this is the state of the current attempt: Vitest resets it
+  // before each retry, so a story that passes on retry is still captured.
+  hasFailed: (context) => context.task.result?.state === 'fail',
+
   // Vitest aborts it when the hook calling `screenshot()` times out, and then
   // renders the next story while this capture would still be running.
   getSignal: (context) => context.signal,
