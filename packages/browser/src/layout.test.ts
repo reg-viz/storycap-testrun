@@ -114,12 +114,14 @@ describe('withStoryLayout', () => {
           expect(document.body.className).toBe('sb-show-main sb-main-centered');
         },
       ),
-      cleanupCapture: vi
-        .fn<NonNullable<Adapter['cleanupCapture']>>()
-        .mockResolvedValue(undefined),
+      cleanupCapture: vi.fn<NonNullable<Adapter['cleanupCapture']>>(
+        async () => {
+          expect(document.body.className).toBe('');
+        },
+      ),
     }) as unknown as Adapter;
 
-  test('lays the story out before the adapter prepares the capture, and undoes it after cleanup', async () => {
+  test('lays the story out before the adapter prepares the capture, and undoes it before the adapter cleans up', async () => {
     const adapter = createAdapter();
     const wrapped = withStoryLayout(adapter, 'centered');
     const context = { id: 'a', name: 'A' } as any;

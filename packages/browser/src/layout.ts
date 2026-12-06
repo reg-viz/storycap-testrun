@@ -83,12 +83,12 @@ export const withStoryLayout = <
       await adapter.prepareCapture?.(page, context, viewport);
     },
     cleanupCapture: async (page, context) => {
-      try {
-        await adapter.cleanupCapture?.(page, context);
-      } finally {
-        restore?.();
-        restore = undefined;
-      }
+      // Undone before the adapter's cleanup awaits a browser command: after an
+      // abort the next story may reach its own prepare meanwhile, and a later
+      // restore would take the body classes it found already in place.
+      restore?.();
+      restore = undefined;
+      await adapter.cleanupCapture?.(page, context);
     },
   };
 };

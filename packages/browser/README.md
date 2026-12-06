@@ -600,7 +600,7 @@ await screenshot(page, context, {
 | `'fullscreen'`             | Unchanged                                                 |
 | `'none'`, or another value | Unchanged, without the `8px` body margin Storybook shows  |
 
-While the story is captured, `body` gets the `sb-show-main` and `sb-main-<layout>` classes that Storybook's preview sets, which turn on the layout CSS that `@storybook/addon-vitest` already puts on the page. The element the story renders into has no `#storybook-root` id, so storycap adds the rule that centers `#storybook-root` for it instead. Both are removed when the capture ends, whether it succeeded or not, so the test body and play functions still run without them. Turning it on changes the images of every story that is not `fullscreen`.
+While the story is captured, `body` gets the `sb-show-main` and `sb-main-<layout>` classes that Storybook's preview sets, which turn on the layout CSS that `@storybook/addon-vitest` already puts on the page. The element the story renders into has no `#storybook-root` id, so storycap adds the rule that centers `#storybook-root` for it instead. Both are removed when the capture ends, whether it succeeded or not, so the test body and play functions still run without them. Turning it on changes the images of `centered` and `padded` stories, and of stories that set no `layout`.
 
 ## Parameters
 
