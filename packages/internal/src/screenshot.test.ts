@@ -764,7 +764,7 @@ describe('createScreenshotFunction', () => {
       mockAdapter.waitForLoadingResources = waitForLoadingResources;
       mockAdapter.getParameters = vi
         .fn<NonNullable<Adapter['getParameters']>>()
-        .mockResolvedValue({ delay: 50 });
+        .mockResolvedValue({ delay: 200 });
 
       await createScreenshotFunction(mockAdapter)(
         { id: 'page-1' },
