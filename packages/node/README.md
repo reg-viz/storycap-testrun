@@ -210,7 +210,7 @@ When set to `true`, the capture waits for requests that are still in flight, see
 - Fetch and XHR requests hold it until no request has started or finished for [`flakiness.network.quietPeriod`](#flakinessnetworkquietperiod), because a story showing a loading state may leave one pending on purpose.
 - EventSource, WebSocket and media requests stay open, so they are not waited for.
 
-Requests are tracked on each page from its first capture on, so the requests a later story starts while it renders are seen too. The first story on a page is covered by the test-runner's own wait for the page to load. A request still in flight when a capture ends is forgotten, so that it does not hold the next story. A story that is skipped, or whose play function fails, has no capture, so a request it leaves pending can hold the next story on the page until it finishes or the timeout passes. A capture whose page-ready wait fails forgets them as well.
+Requests are tracked on each page from the first capture that waits for them, so the requests a later story starts while it renders are seen too. The requests of the story rendered before that are covered only by the test-runner's page-ready wait, whose `networkidle` step waits once after the page loads. A request still in flight when the wait of a capture ends is forgotten, so that it does not hold the next story. A request a story starts after that (during `delay`, hooks or retakes), or that a skipped story or one whose play function fails leaves pending, can hold the next story on the page until it finishes or the timeout passes.
 
 Works only in Chromium. In other browsers it is skipped without a warning.
 

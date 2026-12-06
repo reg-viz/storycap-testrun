@@ -123,6 +123,10 @@ export const waitForStable = async (
   signal?.addEventListener('abort', stopTracking, { once: true });
 
   try {
+    // An abort during `Network.enable` fires no listener added after it, and
+    // a late `Network.disable` would turn the domain off for the next capture,
+    // which shares the session; this stops tracking through `finally` now.
+    signal?.throwIfAborted();
     // Without the wait for in-flight requests, the fixed wait is the only
     // wait for the network, so `minimumWait: false` does not drop it then.
     await waitForPageReady(tracker == null || network.minimumWait);

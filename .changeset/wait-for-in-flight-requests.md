@@ -43,3 +43,7 @@ renders before requests are tracked, so the step stays.
 
 `parameters.screenshot.flakiness` accepts `network` with the same keys, to
 change the wait for one story.
+
+For adapter implementors: `ScreenshotAdapter.waitForStable` now receives
+`{ metrics, network, signal }` instead of `{ enabled, retries, signal }`, and
+the `CDPSession` type also requires `on` and `off` for the `Network` events.
