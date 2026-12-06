@@ -87,10 +87,53 @@ describe('resolveScreenshotFilename', () => {
     expect(result).toBe('example-example.png');
   });
 
-  test('should handle missing placeholders', () => {
-    const output = { dir: '/test', file: '[id]-[missing].png' };
+  test('should throw on a placeholder the context does not have, listing the supported ones', () => {
+    const output = { dir: '/test', file: '[title]/[name].png' };
+    expect(() => resolveScreenshotFilename(output, mockContext)).toThrow(
+      new Error(
+        'Unknown placeholder [title] in `output.file` "[title]/[name].png". Supported placeholders: [id], [name], [file]. To write brackets literally, pass a function as `output.file`.',
+      ),
+    );
+  });
+
+  test('should list each unknown placeholder once', () => {
+    const output = {
+      dir: '/test',
+      file: '[title]/[Name]-[title]/[display-name].png',
+    };
+    expect(() => resolveScreenshotFilename(output, mockContext)).toThrow(
+      'Unknown placeholders [title], [Name], [display-name] in `output.file`',
+    );
+  });
+
+  test.each(['[file]/[name].png', '[id] [name].png', 'a[]b/[name].png'])(
+    'should not throw on %j, which has only known placeholders',
+    (file) => {
+      expect(() =>
+        resolveScreenshotFilename({ dir: '/test', file }, mockContext),
+      ).not.toThrow();
+    },
+  );
+
+  test('should not read brackets in different path segments as a placeholder', () => {
+    const output = { dir: '/test', file: 'a[x/y]b/[name].png' };
     const result = resolveScreenshotFilename(output, mockContext);
-    expect(result).toBe('story-123-[missing].png');
+    expect(result).toBe('a[x/y]b/example.png');
+  });
+
+  test('should check the template, not a value holding brackets', () => {
+    const output = { dir: '/test', file: '[file]/[name].png' };
+    const result = resolveScreenshotFilename(output, {
+      ...mockContext,
+      file: 'app/[slug]/Page.stories.tsx',
+    });
+    expect(result).toBe('app/[slug]/Page.stories.tsx/example.png');
+  });
+
+  test('should not check the result of a function filename', () => {
+    const output = { dir: '/test', file: () => '[title]/example.png' };
+    const result = resolveScreenshotFilename(output, mockContext);
+    expect(result).toBe('[title]/example.png');
   });
 
   test.each(["It$'s", 'Cost $$', 'Price $&', 'a$`b'])(
