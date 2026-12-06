@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import type { ScreenshotContext } from './context';
-import { RetakeExceededError } from './error';
+import { MetricsTimeoutError, RetakeExceededError } from './error';
 import type { ScreenshotHook } from './hook';
 import type {
   ScreenshotFlakinessParameters,
@@ -485,15 +485,17 @@ describe('createScreenshotFunction', () => {
     {
       flakiness: { retake: { retries: 0 } },
       message:
-        '`flakiness.retake.retries` must be 2 or more, got 0. Retake compares two consecutive captures, so it needs at least 2. To capture once without comparing, set `flakiness.retake.enabled` to `false`.',
+        'Invalid `flakiness.retake.retries` option in story "test-name" (test-id): expected 2 or more, got 0. Retake compares two consecutive captures, so it needs at least 2. To capture once without comparing, set the `flakiness.retake.enabled` option to `false`.',
     },
     {
       flakiness: { retake: { retries: 1 } },
-      message: '`flakiness.retake.retries` must be 2 or more, got 1.',
+      message:
+        'Invalid `flakiness.retake.retries` option in story "test-name" (test-id): expected 2 or more, got 1.',
     },
     {
       flakiness: { retake: { retries: Number.NaN } },
-      message: '`flakiness.retake.retries` must be 2 or more, got NaN.',
+      message:
+        'Invalid `flakiness.retake.retries` option in story "test-name" (test-id): expected 2 or more, got NaN.',
     },
   ])(
     'should reject $flakiness before any capture step runs',
@@ -621,22 +623,137 @@ describe('createScreenshotFunction', () => {
       {
         flakiness: { retake: { retries: 1 } },
         options: undefined,
-        got: 1,
+        message:
+          'Invalid `screenshot.flakiness.retake.retries` parameter in story "test-name" (test-id): expected 2 or more, got 1. Retake compares two consecutive captures, so it needs at least 2. To capture once without comparing, set the `flakiness.retake.enabled` option to `false`.',
       },
       // The option's count is checked as merged with the story's value too.
+      // The error points at the option for the count and at the story for
+      // `enabled`, since the story's value is the one in effect.
       {
         flakiness: { retake: { enabled: true } },
         options: { retake: { enabled: false, retries: 0 } },
-        got: 0,
+        message:
+          'Invalid `flakiness.retake.retries` option in story "test-name" (test-id): expected 2 or more, got 0. Retake compares two consecutive captures, so it needs at least 2. To capture once without comparing, set the `screenshot.flakiness.retake.enabled` parameter to `false`.',
       },
     ])(
       'should reject the merged retake count $flakiness over $options',
-      async ({ flakiness, options, got }) => {
-        await expect(run(flakiness, options)).rejects.toThrow(
-          `\`flakiness.retake.retries\` must be 2 or more, got ${got}.`,
-        );
+      async ({ flakiness, options, message }) => {
+        await expect(run(flakiness, options)).rejects.toThrow(message);
         expect(mockAdapter.waitForStable).not.toHaveBeenCalled();
         expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+      },
+    );
+
+    test.each([
+      {
+        flakiness: { metrics: { retries: 5 } },
+        options: undefined,
+        message:
+          'Invalid `screenshot.flakiness.metrics.retries` parameter in story "test-name" (test-id): expected 10 or more, got 5. Metrics monitoring needs 10 readings to confirm that even a static page is stable. To skip metrics monitoring, set the `flakiness.metrics.enabled` option to `false`.',
+      },
+      {
+        flakiness: { metrics: { enabled: true } },
+        options: { metrics: { retries: 5 } },
+        message:
+          'Invalid `flakiness.metrics.retries` option in story "test-name" (test-id): expected 10 or more, got 5. Metrics monitoring needs 10 readings to confirm that even a static page is stable. To skip metrics monitoring, set the `screenshot.flakiness.metrics.enabled` parameter to `false`.',
+      },
+    ])(
+      'should name the story when the adapter rejects metrics count $flakiness over $options',
+      async ({ flakiness, options, message }) => {
+        mockAdapter.waitForStable = vi
+          .fn<Adapter['waitForStable']>()
+          .mockImplementation(async (_page, _context, { retries }) => {
+            if (retries < 10) {
+              throw new RangeError('too few readings');
+            }
+          });
+
+        const result = run(flakiness, options);
+        await expect(result).rejects.toThrow(RangeError);
+        await expect(result).rejects.toThrow(message);
+        expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+      },
+    );
+
+    test.each([
+      { metrics: { retries: 50 } },
+      // Metrics are not read while they are off, so a small count is not
+      // what the RangeError is about.
+      { metrics: { enabled: false, retries: 5 } },
+    ])(
+      'should pass on a RangeError that is not about the metrics count with %o',
+      async (flakiness) => {
+        const error = new RangeError('Invalid array length');
+        mockAdapter.waitForStable = vi
+          .fn<Adapter['waitForStable']>()
+          .mockRejectedValue(error);
+
+        await expect(run(flakiness, undefined)).rejects.toBe(error);
+      },
+    );
+
+    test.each([
+      {
+        flakiness: { metrics: { retries: 20 } },
+        options: undefined,
+        message:
+          'Page metrics of story "test-name" (test-id) did not settle in 20 readings, the count set by the `screenshot.flakiness.metrics.retries` parameter. If the story takes a while to settle, raise it; if it never settles, as with an endless animation or timer, set the `flakiness.metrics.enabled` option to `false` to rely on retake alone.',
+      },
+      {
+        flakiness: null,
+        options: undefined,
+        message:
+          'Page metrics of story "test-name" (test-id) did not settle in 1000 readings, the count set by the `flakiness.metrics.retries` option. If the story takes a while to settle, raise it; if it never settles, as with an endless animation or timer, set the `flakiness.metrics.enabled` option to `false` to rely on retake alone.',
+      },
+      {
+        flakiness: { metrics: { enabled: true } },
+        options: { metrics: { enabled: false, retries: 30 } },
+        message:
+          'did not settle in 30 readings, the count set by the `flakiness.metrics.retries` option. If the story takes a while to settle, raise it; if it never settles, as with an endless animation or timer, set the `screenshot.flakiness.metrics.enabled` parameter to `false` to rely on retake alone.',
+      },
+    ])(
+      'should name the story and the count when metrics never settle with $flakiness',
+      async ({ flakiness, options, message }) => {
+        mockAdapter.waitForStable = vi
+          .fn<Adapter['waitForStable']>()
+          .mockRejectedValue(new MetricsTimeoutError('timed out'));
+
+        const result = run(flakiness, options);
+        await expect(result).rejects.toThrow(MetricsTimeoutError);
+        await expect(result).rejects.toThrow(message);
+      },
+    );
+
+    test.each([
+      {
+        flakiness: { retake: { retries: 3 } },
+        options: { retake: { interval: 0 } },
+        message:
+          'Could not capture a stable screenshot of story "test-name" (test-id): no two consecutive captures matched in 3 captures, the count set by the `screenshot.flakiness.retake.retries` parameter. If the story takes a while to settle, raise it or the `flakiness.retake.interval` option; if a part of the story keeps changing, hide it with the `screenshot.mask` parameter or wait for it with the `screenshot.delay` parameter.',
+      },
+      {
+        flakiness: null,
+        options: { retake: { retries: 2.5, interval: 0 } },
+        message:
+          'Could not capture a stable screenshot of story "test-name" (test-id): no two consecutive captures matched in 3 captures, the count set by the `flakiness.retake.retries` option. If the story takes a while to settle, raise it or the `flakiness.retake.interval` option;',
+      },
+      {
+        flakiness: { retake: { interval: 0 } },
+        options: { retake: { retries: 3 } },
+        message:
+          'no two consecutive captures matched in 3 captures, the count set by the `flakiness.retake.retries` option. If the story takes a while to settle, raise it or the `screenshot.flakiness.retake.interval` parameter;',
+      },
+    ])(
+      'should name the story and the count when retake never matches with $flakiness over $options',
+      async ({ flakiness, options, message }) => {
+        mockAdapter.createHash = vi
+          .fn<Adapter['createHash']>()
+          .mockImplementation(async () => String(Math.random()));
+
+        const result = run(flakiness, options);
+        await expect(result).rejects.toThrow(RetakeExceededError);
+        await expect(result).rejects.toThrow(message);
+        expect(mockAdapter.takeScreenshot).toHaveBeenCalledTimes(3);
       },
     );
 
@@ -1269,7 +1386,12 @@ describe('createScreenshotFunction', () => {
               ],
             },
           ),
-        ).rejects.toBe(error);
+          // A user hook's error comes back wrapped, with the error as `cause`.
+        ).rejects.toSatisfy(
+          (thrown) =>
+            thrown === error ||
+            (thrown instanceof Error && thrown.cause === error),
+        );
 
         expect(calls).toEqual([
           'mask-teardown',
@@ -1316,7 +1438,11 @@ describe('createScreenshotFunction', () => {
             ],
           },
         ),
-      ).rejects.toBe(error);
+      ).rejects.toMatchObject({
+        message:
+          '`hooks[0].teardown` threw in story "test-name" (test-id): teardown failed',
+        cause: error,
+      });
 
       expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
       expect(calls).toContain('animations-teardown');
@@ -1354,12 +1480,84 @@ describe('createScreenshotFunction', () => {
 
         expect(consoleError).toHaveBeenCalledWith(
           'Teardown hooks failed for story "test-name" (test-id) after its capture failed:',
-          teardownError,
+          expect.objectContaining({ cause: teardownError }),
         );
         expect(calls).toContain('cleanup');
       } finally {
         consoleError.mockRestore();
       }
+    });
+  });
+
+  describe('when a user hook throws', () => {
+    test.each(['setup', 'preCapture', 'postCapture', 'teardown'] as const)(
+      'should name the hook, %s, and the story, keeping the error as cause',
+      async (phase) => {
+        const error = new Error(`boom in ${phase}`);
+        const screenshotFn = createScreenshotFunction(mockAdapter);
+
+        const result = screenshotFn(
+          { id: 'page-1' },
+          { testId: 'test-1' },
+          {
+            hooks: [
+              {},
+              {
+                [phase]: async () => {
+                  throw error;
+                },
+              },
+            ],
+          },
+        );
+
+        await expect(result).rejects.toThrow(
+          `\`hooks[1].${phase}\` threw in story "test-name" (test-id): boom in ${phase}`,
+        );
+        await expect(result).rejects.toMatchObject({ cause: error });
+      },
+    );
+
+    test('should describe a thrown value that is not an Error', async () => {
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      const result = screenshotFn(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        {
+          hooks: [
+            {
+              setup: async () => {
+                throw 'plain string';
+              },
+            },
+          ],
+        },
+      );
+
+      await expect(result).rejects.toThrow(
+        '`hooks[0].setup` threw in story "test-name" (test-id): plain string',
+      );
+      await expect(result).rejects.toMatchObject({ cause: 'plain string' });
+    });
+
+    test('should call the phase on the hook object', async () => {
+      class Recorder {
+        calls: string[] = [];
+        async setup() {
+          this.calls.push('setup');
+        }
+      }
+      const hook = new Recorder();
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await screenshotFn(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        { hooks: [hook] },
+      );
+
+      expect(hook.calls).toEqual(['setup']);
     });
   });
 

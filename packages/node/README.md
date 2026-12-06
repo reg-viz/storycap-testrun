@@ -257,6 +257,8 @@ const highlight: NodeScreenshotHook = {
 
 If the capture failed, its error is the one `screenshot` throws, and an error from `teardown` is logged with `console.error`. Otherwise an error from `teardown` makes `screenshot` throw it.
 
+An error thrown by a hook in any phase reaches you wrapped in an `Error` that names the hook, the phase, and the story, such as `` `hooks[1].setup` threw in story "Primary" (example-button--primary): ... ``. The original error is its `cause`.
+
 The built-in functions like Masking and Removal are implemented using Hooks.
 
 ### `image.fullPage`
