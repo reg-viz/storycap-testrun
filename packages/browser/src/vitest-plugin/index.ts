@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import {
   describeStory,
+  isTemporaryScreenshotFilepath,
   resolveScreenshotFilepath,
   type ScreenshotImageType,
   type ScreenshotOutputOptions,
@@ -122,6 +123,12 @@ export type TakeScreenshotParams = [
 export type TakeScreenshotResult = Promise<string>;
 
 type Size = { width: number; height: number };
+
+export type MoveScreenshotParams = [from: string, to: string];
+export type MoveScreenshotResult = Promise<void>;
+
+export type RemoveScreenshotParams = [filepath: string];
+export type RemoveScreenshotResult = Promise<void>;
 
 export type PrepareViewportParams = [
   options: {
@@ -494,6 +501,45 @@ async function captureFullPage(
   return Buffer.from(stitchedB64, 'base64');
 }
 
+// Any code on the page can call a browser command, so moving and removing
+// are limited to the temporary files the take command wrote rather than any
+// path given.
+const writtenScreenshots = new Set<string>();
+
+const takesInFlight = new Set<Promise<unknown>>();
+
+/**
+ * Wraps the take command so that `removeLeftoverScreenshots` can wait for the
+ * takes still running.
+ */
+const trackTakes =
+  (
+    take: BrowserCommand<TakeScreenshotParams>,
+  ): BrowserCommand<TakeScreenshotParams> =>
+  async (context, filepath, options): TakeScreenshotResult => {
+    const taking = Promise.resolve(take(context, filepath, options));
+    takesInFlight.add(taking);
+    try {
+      return await taking;
+    } finally {
+      takesInFlight.delete(taking);
+    }
+  };
+
+/**
+ * Removes the temporary files no capture moved or removed. After a hook
+ * timeout in the last story of a test file, the take still running writes
+ * its file after the page has gone, so the page never asks to remove it.
+ */
+const removeLeftoverScreenshots = async (): Promise<void> => {
+  await Promise.allSettled(takesInFlight);
+  const leftovers = [...writtenScreenshots];
+  writtenScreenshots.clear();
+  await Promise.all(
+    leftovers.map((filepath) => fs.rm(filepath, { force: true })),
+  );
+};
+
 /**
  * Creates a browser command that takes screenshots.
  * The iframe wrapper CSS is already adjusted by prepareViewport before this
@@ -579,9 +625,51 @@ const createTakeScreenshot =
 
     await fs.mkdir(path.dirname(filepath), { recursive: true });
     await fs.writeFile(filepath, buffer);
+    if (isTemporaryScreenshotFilepath(filepath)) {
+      writtenScreenshots.add(filepath);
+    }
 
     return Buffer.from(buffer).toString('base64');
   };
+
+/**
+ * Moves a temporary screenshot the take command wrote to the output path `to`
+ * in the same directory, replacing any file there.
+ */
+const moveScreenshot: BrowserCommand<MoveScreenshotParams> = async (
+  _context,
+  from,
+  to,
+): MoveScreenshotResult => {
+  if (!writtenScreenshots.has(from)) {
+    throw new Error(
+      `Cannot move "${from}": it is not a temporary screenshot written by this plugin.`,
+    );
+  }
+  // A path the take command wrote may since have been rewritten by another
+  // program, so it may not leave the directory it was taken in.
+  if (!isTemporaryScreenshotFilepath(from, to)) {
+    throw new Error(
+      `Cannot move "${from}" to "${to}": it is not a temporary screenshot for that path.`,
+    );
+  }
+  await fs.rename(from, to);
+  writtenScreenshots.delete(from);
+};
+
+/**
+ * Removes a temporary screenshot the take command wrote. Any other path is left alone.
+ */
+const removeScreenshot: BrowserCommand<RemoveScreenshotParams> = async (
+  _context,
+  filepath,
+): RemoveScreenshotResult => {
+  if (!writtenScreenshots.has(filepath)) {
+    return;
+  }
+  await fs.rm(filepath, { force: true });
+  writtenScreenshots.delete(filepath);
+};
 
 /**
  * Configuration options for Vitest screenshot plugin
@@ -627,7 +715,11 @@ export default function vitestStorycapPluginOptions(
                 opts.output,
                 options.output?.dir == null ? cwd : null,
               ),
-              __storycap_takeScreenshot: createTakeScreenshot(opts.viewport),
+              __storycap_takeScreenshot: trackTakes(
+                createTakeScreenshot(opts.viewport),
+              ),
+              __storycap_moveScreenshot: moveScreenshot,
+              __storycap_removeScreenshot: removeScreenshot,
               __storycap_prepareViewport: createPrepareViewport(opts),
               __storycap_restoreViewport: restoreViewport,
               __storycap_resetPointer: resetPointer,
@@ -643,6 +735,9 @@ export default function vitestStorycapPluginOptions(
         warned.clear();
         owners.clear();
       });
+      // Not on rerun as well: Vitest may start a rerun before the previous
+      // run ends, and a capture still running would lose its temporary file.
+      vitest.onClose(removeLeftoverScreenshots);
     },
   };
 }

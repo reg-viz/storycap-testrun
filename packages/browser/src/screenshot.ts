@@ -12,6 +12,10 @@ import { createMaskingHook } from './hooks/masking';
 import { createRemovalHook } from './hooks/removal';
 import type { BrowserScreenshotOptions } from './options';
 import type {
+  MoveScreenshotParams,
+  MoveScreenshotResult,
+  RemoveScreenshotParams,
+  RemoveScreenshotResult,
   PrepareViewportParams,
   PrepareViewportResult,
   ResetPointerParams,
@@ -35,6 +39,12 @@ declare module 'vitest/browser' {
     __storycap_takeScreenshot: (
       ...params: TakeScreenshotParams
     ) => TakeScreenshotResult;
+    __storycap_moveScreenshot: (
+      ...params: MoveScreenshotParams
+    ) => MoveScreenshotResult;
+    __storycap_removeScreenshot: (
+      ...params: RemoveScreenshotParams
+    ) => RemoveScreenshotResult;
     __storycap_prepareViewport: (
       ...params: PrepareViewportParams
     ) => PrepareViewportResult;
@@ -170,6 +180,8 @@ const runsConcurrently = (task: TestContext['task']): boolean => {
 const PLUGIN_COMMANDS = [
   'resolveScreenshotFilepath',
   '__storycap_takeScreenshot',
+  '__storycap_moveScreenshot',
+  '__storycap_removeScreenshot',
   '__storycap_prepareViewport',
   '__storycap_restoreViewport',
   '__storycap_resetPointer',
@@ -324,6 +336,14 @@ export const createBrowserScreenshotAdapter = ({
       type: options.type,
       viewport: options.viewport,
     });
+  },
+
+  moveScreenshot: async (_page, from, to) => {
+    await commands.__storycap_moveScreenshot(from, to);
+  },
+
+  removeScreenshot: async (_page, filepath) => {
+    await commands.__storycap_removeScreenshot(filepath);
   },
 
   prepareCapture: async (_page, _context, viewport) => {

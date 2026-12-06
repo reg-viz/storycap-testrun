@@ -14,6 +14,7 @@ import {
   retakeScreenshotIfNeeded,
   createScreenshotFunction,
   getScreenshotImageType,
+  isTemporaryScreenshotFilepath,
   warnIfUnsupportedImageExtension,
   type ScreenshotOptions,
   type ScreenshotAdapter,
@@ -304,6 +305,29 @@ describe('getScreenshotImageType', () => {
     ['/out/.jpg', 'jpeg'],
   ])('%s -> %s', (filepath, expected) => {
     expect(getScreenshotImageType(filepath)).toBe(expected);
+  });
+});
+
+describe('isTemporaryScreenshotFilepath', () => {
+  test.each([
+    ['/out/.storycap-k3j9x0ab.tmp', '/out/A.png', true],
+    ['C:\\out\\.storycap-k3j9x0ab.tmp', 'C:\\out\\A.png', true],
+    ['.storycap-k3j9x0ab.tmp', 'A.png', true],
+    ['/out/.storycap-.tmp', '/out/A.png', false],
+    ['/out/.storycap-k3j9x0ab.tmp', '/out/sub/A.png', false],
+    ['/out/sub/.storycap-k3j9x0ab.tmp', '/out/A.png', false],
+    ['/out/.storycap-x/../../leak.tmp', '/out/A.png', false],
+    ['/out/A.png.k3j9x0ab.tmp', '/out/A.png', false],
+    ['/out/A.png', '/out/A.png', false],
+  ])('%s for %s is %s', (temporary, filepath, expected) => {
+    expect(isTemporaryScreenshotFilepath(temporary, filepath)).toBe(expected);
+  });
+
+  test('checks only the shape without an output path', () => {
+    expect(isTemporaryScreenshotFilepath('/out/.storycap-k3j9x0ab.tmp')).toBe(
+      true,
+    );
+    expect(isTemporaryScreenshotFilepath('/out/A.png')).toBe(false);
   });
 });
 
@@ -1037,6 +1061,235 @@ describe('createScreenshotFunction', () => {
       '/test/screenshot.png',
       expect.objectContaining({ type: 'png' }),
     );
+  });
+
+  describe('when the adapter moves screenshots', () => {
+    const temporaryPath = expect.stringMatching(
+      /^\/test\/\.storycap-[a-z0-9]+\.tmp$/,
+    );
+    let calls: string[];
+    let moveScreenshot: ReturnType<
+      typeof vi.fn<NonNullable<Adapter['moveScreenshot']>>
+    >;
+    let removeScreenshot: ReturnType<
+      typeof vi.fn<NonNullable<Adapter['removeScreenshot']>>
+    >;
+
+    beforeEach(() => {
+      calls = [];
+      moveScreenshot = vi
+        .fn<NonNullable<Adapter['moveScreenshot']>>()
+        .mockImplementation(async () => {
+          calls.push('move');
+        });
+      removeScreenshot = vi
+        .fn<NonNullable<Adapter['removeScreenshot']>>()
+        .mockImplementation(async () => {
+          calls.push('remove');
+        });
+      mockAdapter.moveScreenshot = moveScreenshot;
+      mockAdapter.removeScreenshot = removeScreenshot;
+    });
+
+    test('should take to a temporary path and move the verified image to the output path', async () => {
+      const postCapture = vi
+        .fn<NonNullable<Hook['postCapture']>>()
+        .mockImplementation(async () => {
+          calls.push('postCapture');
+        });
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await screenshotFn(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        { hooks: [{ postCapture }] },
+      );
+
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalledTimes(2);
+      expect(mockAdapter.takeScreenshot).toHaveBeenNthCalledWith(
+        1,
+        { id: 'page-1' },
+        temporaryPath,
+        expect.objectContaining({ type: 'png' }),
+      );
+      const [, temporary] = vi.mocked(mockAdapter.takeScreenshot).mock
+        .calls[0]!;
+      expect(vi.mocked(mockAdapter.takeScreenshot).mock.calls[1]![1]).toBe(
+        temporary,
+      );
+      expect(
+        isTemporaryScreenshotFilepath(temporary, '/test/screenshot.png'),
+      ).toBe(true);
+      expect(moveScreenshot).toHaveBeenCalledWith(
+        { id: 'page-1' },
+        temporary,
+        '/test/screenshot.png',
+      );
+      expect(removeScreenshot).not.toHaveBeenCalled();
+      expect(postCapture).toHaveBeenCalledWith(
+        { id: 'page-1' },
+        expect.anything(),
+        '/test/screenshot.png',
+      );
+      expect(calls).toEqual(['move', 'postCapture']);
+    });
+
+    test('should take each capture to a temporary path of its own', async () => {
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+      await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+
+      const [first, second] = moveScreenshot.mock.calls.map(([, from]) => from);
+      expect(first).not.toBe(second);
+    });
+
+    test('should read the format from the output path', async () => {
+      mockAdapter.resolveFilepath = vi
+        .fn<Adapter['resolveFilepath']>()
+        .mockResolvedValue('/test/screenshot.JPG');
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalledWith(
+        { id: 'page-1' },
+        expect.stringMatching(/\.tmp$/),
+        expect.objectContaining({ type: 'jpeg' }),
+      );
+    });
+
+    test('should move a single take when retake is disabled', async () => {
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await screenshotFn(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        { flakiness: { retake: { enabled: false } } },
+      );
+
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalledTimes(1);
+      expect(moveScreenshot).toHaveBeenCalledWith(
+        { id: 'page-1' },
+        temporaryPath,
+        '/test/screenshot.png',
+      );
+    });
+
+    test('should remove the temporary image and move nothing when the retakes never match', async () => {
+      let hash = 0;
+      mockAdapter.createHash = vi
+        .fn<Adapter['createHash']>()
+        .mockImplementation(async () => `hash-${(hash += 1)}`);
+      const postCapture = vi.fn<NonNullable<Hook['postCapture']>>();
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await expect(
+        screenshotFn(
+          { id: 'page-1' },
+          { testId: 'test-1' },
+          {
+            flakiness: { retake: { retries: 3, interval: 0 } },
+            hooks: [{ postCapture }],
+          },
+        ),
+      ).rejects.toThrow(RetakeExceededError);
+
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalledTimes(3);
+      expect(moveScreenshot).not.toHaveBeenCalled();
+      expect(removeScreenshot).toHaveBeenCalledWith(
+        { id: 'page-1' },
+        temporaryPath,
+      );
+      expect(postCapture).not.toHaveBeenCalled();
+    });
+
+    test('should remove the temporary image when a take fails', async () => {
+      mockAdapter.takeScreenshot = vi
+        .fn<Adapter['takeScreenshot']>()
+        .mockRejectedValue(new Error('take failed'));
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await expect(
+        screenshotFn({ id: 'page-1' }, { testId: 'test-1' }),
+      ).rejects.toThrow('take failed');
+
+      expect(removeScreenshot).toHaveBeenCalledWith(
+        { id: 'page-1' },
+        temporaryPath,
+      );
+    });
+
+    test('should remove the temporary image when the move fails', async () => {
+      moveScreenshot.mockRejectedValue(new Error('move failed'));
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await expect(
+        screenshotFn({ id: 'page-1' }, { testId: 'test-1' }),
+      ).rejects.toThrow('move failed');
+
+      expect(removeScreenshot).toHaveBeenCalledWith(
+        { id: 'page-1' },
+        temporaryPath,
+      );
+    });
+
+    test('should keep the capture error when the removal fails', async () => {
+      const consoleError = vi
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+      mockAdapter.takeScreenshot = vi
+        .fn<Adapter['takeScreenshot']>()
+        .mockRejectedValue(new Error('take failed'));
+      removeScreenshot.mockRejectedValue(new Error('remove failed'));
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      try {
+        await expect(
+          screenshotFn({ id: 'page-1' }, { testId: 'test-1' }),
+        ).rejects.toThrow('take failed');
+        expect(consoleError).toHaveBeenCalledTimes(1);
+        expect(consoleError.mock.calls[0]![0]).toContain(
+          'Failed to remove the temporary screenshot',
+        );
+      } finally {
+        consoleError.mockRestore();
+      }
+    });
+
+    test('should remove the temporary image only after a take in flight at an abort ends', async () => {
+      const controller = new AbortController();
+      const timeoutError = new Error('Hook timed out in 5000ms.');
+      mockAdapter.getSignal = vi
+        .fn<NonNullable<Adapter['getSignal']>>()
+        .mockReturnValue(controller.signal);
+      let finishTake = () => {};
+      mockAdapter.takeScreenshot = vi
+        .fn<Adapter['takeScreenshot']>()
+        .mockResolvedValueOnce('screenshot-data')
+        .mockImplementationOnce(() => {
+          controller.abort(timeoutError);
+          return new Promise<string>((resolve) => {
+            finishTake = () => {
+              calls.push('take');
+              resolve('screenshot-data');
+            };
+          });
+        });
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await expect(
+        screenshotFn({ id: 'page-1' }, { testId: 'test-1' }),
+      ).rejects.toBe(timeoutError);
+      expect(removeScreenshot).not.toHaveBeenCalled();
+
+      // The second take matches the first, yet the abort came first.
+      finishTake();
+      await sleep(0);
+
+      expect(calls).toEqual(['take', 'remove']);
+      expect(moveScreenshot).not.toHaveBeenCalled();
+    });
   });
 
   test('should add removal hook when remove parameter is provided', async () => {
