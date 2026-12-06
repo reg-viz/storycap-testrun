@@ -261,6 +261,44 @@ describe('createBrowserScreenshotAdapter', () => {
     );
   });
 
+  test.each([
+    { viewport: { width: -100, height: -50 }, key: 'width', got: '-100' },
+    { viewport: { width: 400.5 }, key: 'width', got: '400.5' },
+    { viewport: { height: 0 }, key: 'height', got: '0' },
+    { viewport: { height: 10_000_001 }, key: 'height', got: '10000001' },
+    { viewport: { width: Number.NaN }, key: 'width', got: 'NaN' },
+    { viewport: { width: '400' as any }, key: 'width', got: '"400"' },
+  ])(
+    'should reject an invalid viewport override $viewport before resizing',
+    async ({ viewport, key, got }) => {
+      const { commands } = await import('vitest/browser');
+      const adapter = createBrowserScreenshotAdapter();
+      const context = {
+        id: 'c2--negative-viewport',
+        name: 'Negative Viewport',
+        file: 'Repro.stories.js',
+      };
+
+      await expect(
+        adapter.prepareCapture?.(mockPage, context, viewport),
+      ).rejects.toThrow(
+        `Invalid \`screenshot.viewport.${key}\` parameter in story "Negative Viewport" (c2--negative-viewport): expected an integer from 1 to 10000000, got ${got}.`,
+      );
+      expect(commands.__storycap_prepareViewport).not.toHaveBeenCalled();
+    },
+  );
+
+  test('should accept viewport overrides at the size limits', async () => {
+    const { commands } = await import('vitest/browser');
+    const adapter = createBrowserScreenshotAdapter();
+    const context = { id: 'test-id', name: 'test-name', file: 'test.ts' };
+    const viewport = { width: 1, height: 10_000_000 };
+
+    await adapter.prepareCapture?.(mockPage, context, viewport);
+
+    expect(commands.__storycap_prepareViewport).toHaveBeenCalledWith(viewport);
+  });
+
   test('should not forward a null viewport override to the browser command', async () => {
     const { commands } = await import('vitest/browser');
     const adapter = createBrowserScreenshotAdapter();

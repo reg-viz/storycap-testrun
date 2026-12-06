@@ -493,6 +493,8 @@ The screenshot resolution scale. `'css'` produces screenshots at CSS pixel dimen
 
 Overrides the viewport the screenshot is captured at, for this story only. Both dimensions are optional — an omitted dimension falls back to the plugin's `viewport` option (or the Playwright context viewport when the plugin option is not set). Useful for stories such as dialogs that do not fit into the globally configured viewport.
 
+Each dimension you set must be an integer from 1 to 10000000. Any other value fails that story with an error naming the story and the parameter. Later stories are not affected.
+
 ```typescript
 export const TallDialog = {
   parameters: {
