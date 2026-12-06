@@ -8,6 +8,7 @@ import type { createRemovalHook } from './hooks/removal';
 import type { BrowserScreenshotHook } from './hooks/types';
 import {
   createBrowserScreenshotAdapter,
+  getStorybookViewport,
   screenshot,
   toSafeFilename,
 } from './screenshot';
@@ -82,6 +83,15 @@ Object.defineProperty(global, 'window', {
   },
   configurable: true,
 });
+
+// The `window` above is a stand-in without a frame size of its own.
+const setFrameSize = (width: number, height: number) => {
+  Object.assign(window, { innerWidth: width, innerHeight: height });
+};
+const clearFrameSize = () => {
+  Reflect.deleteProperty(window, 'innerWidth');
+  Reflect.deleteProperty(window, 'innerHeight');
+};
 
 Object.defineProperty(global, 'atob', {
   value: vi.fn<typeof atob>().mockImplementation((data: string) => {
@@ -507,7 +517,10 @@ describe('createBrowserScreenshotAdapter', () => {
 
     await adapter.prepareCapture?.(mockPage, context, viewport);
 
-    expect(commands.__storycap_prepareViewport).toHaveBeenCalledWith(viewport);
+    expect(commands.__storycap_prepareViewport).toHaveBeenCalledWith({
+      viewport,
+      storybookViewport: null,
+    });
 
     await adapter.takeScreenshot(mockPage, '/test/screenshot.png', {
       fullPage: true,
@@ -582,10 +595,13 @@ describe('createBrowserScreenshotAdapter', () => {
 
     await adapter.prepareCapture?.(mockPage, context, viewport);
 
-    expect(commands.__storycap_prepareViewport).toHaveBeenCalledWith(viewport);
+    expect(commands.__storycap_prepareViewport).toHaveBeenCalledWith({
+      viewport,
+      storybookViewport: null,
+    });
   });
 
-  test('should not forward a null viewport override to the browser command', async () => {
+  test('should not send a null viewport override as the first argument', async () => {
     const { commands } = await import('vitest/browser');
     const adapter = createBrowserScreenshotAdapter();
     const context = {
@@ -599,9 +615,32 @@ describe('createBrowserScreenshotAdapter', () => {
     await adapter.prepareCapture?.(mockPage, context, null);
 
     // Vitest 5 throws on a `null` first argument while probing for a Locator,
-    // so the resolved `viewport: null` default must not reach the command.
+    // so the resolved `viewport: null` default must travel inside an object.
     expect(commands.__storycap_prepareViewport).toHaveBeenCalledTimes(1);
-    expect(commands.__storycap_prepareViewport).toHaveBeenCalledWith();
+    expect(commands.__storycap_prepareViewport).toHaveBeenCalledWith({
+      viewport: null,
+      storybookViewport: null,
+    });
+  });
+
+  test('should forward the Storybook viewport it was created with', async () => {
+    const { commands } = await import('vitest/browser');
+    const storybookViewport = { width: 320, height: 568 };
+    const adapter = createBrowserScreenshotAdapter({ storybookViewport });
+    const context = {
+      id: 'test-id',
+      name: 'test-name',
+      displayName: 'Test Name',
+      testName: '',
+      file: 'test.ts',
+    };
+
+    await adapter.prepareCapture?.(mockPage, context, { width: 500 });
+
+    expect(commands.__storycap_prepareViewport).toHaveBeenCalledWith({
+      viewport: { width: 500 },
+      storybookViewport,
+    });
   });
 
   test('should return hook creation functions', async () => {
@@ -614,6 +653,74 @@ describe('createBrowserScreenshotAdapter', () => {
     expect(adapter.createAnimationsHook).toBe(createAnimationsHook);
     expect(adapter.createRemovalHook).toBe(createRemovalHook);
     expect(adapter.createMaskingHook).toBe(createMaskingHook);
+  });
+});
+
+describe('getStorybookViewport', () => {
+  const story = (
+    parameters: Record<string, any>,
+    globals?: Record<string, any>,
+  ) => ({
+    id: 'probe--story',
+    storyName: 'Story',
+    parameters,
+    ...(globals != null && { globals }),
+  });
+
+  beforeEach(() => {
+    setFrameSize(320, 568);
+  });
+
+  afterEach(() => {
+    clearFrameSize();
+  });
+
+  test.each([
+    ['a viewport global', story({}, { viewport: { value: 'mobile1' } })],
+    [
+      'a default viewport parameter',
+      story({ viewport: { defaultViewport: 'tablet' } }),
+    ],
+  ])('reads the frame size for %s', (_, input) => {
+    expect(getStorybookViewport(input)).toEqual({ width: 320, height: 568 });
+  });
+
+  // addon-vitest keeps its 1200x900 default frame for a viewport name it does
+  // not know, and its Storybook 11 version ignores `defaultViewport`.
+  test.each([
+    ['a viewport name Storybook does not know', {}, { value: 'unknown' }],
+    ['a default viewport parameter it ignores', { defaultViewport: 'tablet' }],
+  ])('returns null for %s', (_, viewport, global?: object) => {
+    setFrameSize(1200, 900);
+
+    expect(
+      getStorybookViewport(
+        story({ viewport }, global == null ? undefined : { viewport: global }),
+      ),
+    ).toBeNull();
+  });
+
+  test.each([
+    ['no viewport', story({})],
+    ['an empty viewport global', story({}, { viewport: { value: '' } })],
+    ['a viewport global that is a string', story({}, { viewport: 'mobile1' })],
+    [
+      'a disabled viewport parameter',
+      story(
+        { viewport: { disable: true, defaultViewport: 'tablet' } },
+        { viewport: { value: 'mobile1' } },
+      ),
+    ],
+    [
+      'a viewport parameter disabled with `disabled`',
+      story(
+        { viewport: { disabled: true } },
+        { viewport: { value: 'mobile1' } },
+      ),
+    ],
+    ['parameters that are missing', { ...story({}), parameters: undefined }],
+  ])('returns null for %s', (_, input) => {
+    expect(getStorybookViewport(input as any)).toBeNull();
   });
 });
 
@@ -674,6 +781,26 @@ describe('screenshot', () => {
       ).rejects.toThrow('The test context is not an object.');
     },
   );
+
+  test('sends the frame size of a story that sets a Storybook viewport', async () => {
+    const { commands } = await import('vitest/browser');
+    setFrameSize(320, 568);
+    const context = createStoryContext();
+    Object.assign((context as any).story, {
+      globals: { viewport: { value: 'mobile1', isRotated: false } },
+    });
+
+    try {
+      await screenshot({} as BrowserPage, context);
+    } finally {
+      clearFrameSize();
+    }
+
+    expect(commands.__storycap_prepareViewport).toHaveBeenCalledWith({
+      viewport: null,
+      storybookViewport: { width: 320, height: 568 },
+    });
+  });
 
   test('moves the pointer away after the capture, not before it', async () => {
     const { commands } = await import('vitest/browser');

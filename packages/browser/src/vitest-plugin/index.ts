@@ -121,8 +121,18 @@ export type TakeScreenshotParams = [
 ];
 export type TakeScreenshotResult = Promise<string>;
 
+type Size = { width: number; height: number };
+
 export type PrepareViewportParams = [
-  viewportOverride?: ScreenshotViewportConfig | null,
+  options: {
+    /** The story's `parameters.screenshot.viewport`. */
+    viewport?: ScreenshotViewportConfig | null;
+    /**
+     * The size of the frame the story rendered in, when Storybook set a
+     * viewport for it. Used only with the `storybookViewport` plugin option.
+     */
+    storybookViewport?: Size | null;
+  },
 ];
 export type PrepareViewportResult = Promise<void>;
 
@@ -142,7 +152,8 @@ type FrameStyles = {
 
 type CaptureState = {
   frameStyles: FrameStyles | null;
-  previousViewport: { width: number; height: number } | null;
+  previousViewport: Size | null;
+  viewport: Size;
 };
 
 // Test files get their own page and run concurrently, so prepareViewport and
@@ -155,15 +166,25 @@ const captureStates = new WeakMap<
 
 /**
  * Resolves the viewport a capture is taken at. A per-story override wins over
- * the plugin option, which wins over the live Playwright context viewport.
- * The override is partial, so a story can change only one dimension.
+ * Storybook's viewport (passed in only with the `storybookViewport` option),
+ * which wins over the plugin option, which wins over the live Playwright
+ * context viewport. The override is partial, so a story can change only one
+ * dimension.
  */
-const resolveCaptureViewport = (
-  pluginViewport: { width: number; height: number } | undefined,
-  pageViewport: { width: number; height: number } | null,
-  override: ScreenshotViewportConfig | null | undefined,
-): { width: number; height: number } => {
-  const base = pluginViewport ?? pageViewport ?? { width: 1280, height: 720 };
+const resolveCaptureViewport = ({
+  override,
+  storybookViewport,
+  pluginViewport,
+  pageViewport,
+}: {
+  override: ScreenshotViewportConfig | null | undefined;
+  storybookViewport: Size | null | undefined;
+  pluginViewport: Size | undefined;
+  pageViewport: Size | null;
+}): Size => {
+  const base = storybookViewport ??
+    pluginViewport ??
+    pageViewport ?? { width: 1280, height: 720 };
   return {
     width: override?.width ?? base.width,
     height: override?.height ?? base.height,
@@ -184,17 +205,24 @@ const resolveCaptureViewport = (
  * stories that already fit the viewport must leave it alone.
  */
 const createPrepareViewport =
-  (pluginViewport?: {
-    width: number;
-    height: number;
-  }): BrowserCommand<PrepareViewportParams> =>
-  async (context, viewportOverride): PrepareViewportResult => {
+  ({
+    viewport: pluginViewport,
+    storybookViewport: useStorybookViewport,
+  }: Pick<
+    VitestStorycapPluginOptions,
+    'viewport' | 'storybookViewport'
+  >): BrowserCommand<PrepareViewportParams> =>
+  async (context, options): PrepareViewportResult => {
+    const viewportOverride = options.viewport;
+    const storybookViewport =
+      useStorybookViewport === true ? options.storybookViewport : null;
     const previousViewport = context.page.viewportSize();
-    const viewport = resolveCaptureViewport(
+    const viewport = resolveCaptureViewport({
+      override: viewportOverride,
+      storybookViewport,
       pluginViewport,
-      previousViewport,
-      viewportOverride,
-    );
+      pageViewport: previousViewport,
+    });
 
     // Playwright intersects a screenshot `clip` with the browser viewport, so a
     // configured viewport wider or taller than the Playwright context viewport
@@ -208,7 +236,7 @@ const createPrepareViewport =
       viewportOverride?.width != null || viewportOverride?.height != null;
     const resized =
       previousViewport == null
-        ? pluginViewport != null || hasOverride
+        ? pluginViewport != null || storybookViewport != null || hasOverride
         : previousViewport.width !== viewport.width ||
           previousViewport.height !== viewport.height;
 
@@ -234,6 +262,7 @@ const createPrepareViewport =
     const state: CaptureState = {
       frameStyles: null,
       previousViewport: resized ? previousViewport : null,
+      viewport,
     };
     captureStates.set(context.page, state);
 
@@ -467,19 +496,20 @@ async function captureFullPage(
 
 /**
  * Creates a browser command that takes screenshots.
- * The iframe wrapper CSS is already adjusted by prepareViewport before this runs.
+ * The iframe wrapper CSS is already adjusted by prepareViewport before this
+ * runs, and the viewport it resolved is the one the capture is taken at.
  */
 const createTakeScreenshot =
-  (pluginViewport?: {
-    width: number;
-    height: number;
-  }): BrowserCommand<TakeScreenshotParams> =>
+  (pluginViewport?: Size): BrowserCommand<TakeScreenshotParams> =>
   async (context, filepath, options): TakeScreenshotResult => {
-    const viewport = resolveCaptureViewport(
-      pluginViewport,
-      context.page.viewportSize(),
-      options.viewport,
-    );
+    const viewport =
+      captureStates.get(context.page)?.viewport ??
+      resolveCaptureViewport({
+        override: options.viewport,
+        storybookViewport: null,
+        pluginViewport,
+        pageViewport: context.page.viewportSize(),
+      });
 
     let buffer: Buffer;
 
@@ -559,6 +589,15 @@ const createTakeScreenshot =
 export type VitestStorycapPluginOptions = {
   output?: ScreenshotOutputOptions<BrowserScreenshotContext>;
   viewport?: { width: number; height: number };
+  /**
+   * Captures a story at the viewport Storybook rendered it in, when
+   * `@storybook/addon-vitest` applies one from `globals.viewport` or
+   * `parameters.viewport.defaultViewport`.
+   * A story's `parameters.screenshot.viewport` still wins, and stories without
+   * a Storybook viewport use `viewport`.
+   * @default false
+   */
+  storybookViewport?: boolean;
 };
 
 /**
@@ -589,7 +628,7 @@ export default function vitestStorycapPluginOptions(
                 options.output?.dir == null ? cwd : null,
               ),
               __storycap_takeScreenshot: createTakeScreenshot(opts.viewport),
-              __storycap_prepareViewport: createPrepareViewport(opts.viewport),
+              __storycap_prepareViewport: createPrepareViewport(opts),
               __storycap_restoreViewport: restoreViewport,
               __storycap_resetPointer: resetPointer,
               __storycap_warn: warn,

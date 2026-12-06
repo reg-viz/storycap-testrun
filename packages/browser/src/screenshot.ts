@@ -53,6 +53,7 @@ type TestContextWithStory = TestContext & {
     id: string;
     storyName: string;
     parameters: Record<string, any>;
+    globals?: Record<string, any>;
   };
 };
 
@@ -215,11 +216,51 @@ const failIfUnawaited = (
   }
 };
 
+// The frame size `@storybook/addon-vitest` sets when it applies no viewport.
+const ADDON_VITEST_DEFAULT_FRAME = { width: 1200, height: 900 };
+
+/**
+ * Returns the size of the frame the story rendered in when Storybook applied
+ * a viewport to it, or `null` when it did not. The viewport is picked the way
+ * `@storybook/addon-vitest` picks the one it applies before the story runs,
+ * and the size is read from the frame rather than resolved again from the
+ * viewport options.
+ */
+export const getStorybookViewport = (
+  story: TestContextWithStory['story'],
+): { width: number; height: number } | null => {
+  const parameter = story.parameters?.['viewport'] ?? {};
+  const global = story.globals?.['viewport'] ?? {};
+  if (parameter.disable || parameter.disabled) {
+    return null;
+  }
+  if (!global.value && !parameter.defaultViewport) {
+    return null;
+  }
+  const { innerWidth: width, innerHeight: height } = window;
+  // addon-vitest keeps the default frame for a viewport name it does not
+  // know, and the Storybook 11 version no longer reads `defaultViewport`.
+  // The parameters cannot tell whether it applied one, the frame can; a
+  // named viewport of exactly this size is captured at the plugin viewport.
+  if (
+    width === ADDON_VITEST_DEFAULT_FRAME.width &&
+    height === ADDON_VITEST_DEFAULT_FRAME.height
+  ) {
+    return null;
+  }
+  return { width, height };
+};
+
 /**
  * Creates screenshot adapter for Vitest browser environment with Storybook integration
  * TODO: unit test
  */
-export const createBrowserScreenshotAdapter = (): ScreenshotAdapter<
+export const createBrowserScreenshotAdapter = ({
+  storybookViewport = null,
+}: {
+  /** From `getStorybookViewport`, read before the capture resizes the frame. */
+  storybookViewport?: { width: number; height: number } | null;
+} = {}): ScreenshotAdapter<
   BrowserPage,
   TestContextWithStory,
   BrowserScreenshotContext
@@ -287,13 +328,12 @@ export const createBrowserScreenshotAdapter = (): ScreenshotAdapter<
 
   prepareCapture: async (_page, _context, viewport) => {
     // Vitest 5 checks whether the first command argument is a Locator with
-    // `'selector' in args[0]`, which throws on `null`. Send no argument when
-    // there is no per-story override instead of forwarding the `null` default.
-    if (viewport == null) {
-      await commands.__storycap_prepareViewport();
-      return;
-    }
-    await commands.__storycap_prepareViewport(viewport);
+    // `'selector' in args[0]`, which throws on `null`, so the values travel
+    // in an object rather than as arguments that may be `null`.
+    await commands.__storycap_prepareViewport({
+      viewport,
+      storybookViewport,
+    });
   },
 
   cleanupCapture: async () => {
@@ -335,7 +375,9 @@ export const screenshot = async (
 ): Promise<void> => {
   assertTestContextWithStory(context);
 
-  const adapter = createBrowserScreenshotAdapter();
+  const adapter = createBrowserScreenshotAdapter({
+    storybookViewport: getStorybookViewport(context.story),
+  });
   const story = describeStory(adapter.createContext(context));
 
   assertPluginCommandsRegistered(story);
