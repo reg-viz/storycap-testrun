@@ -3,6 +3,7 @@ import { RetakeExceededError } from './error';
 import type { ScreenshotHook } from './hook';
 import { createHookProcessor } from './hook';
 import type {
+  ScreenshotFlakinessParameters,
   ScreenshotParameters,
   ScreenshotMaskConfig,
   ScreenshotViewportConfig,
@@ -121,6 +122,30 @@ export const resolveScreenshotOptions = <
     image: {
       ...defaultPartialScreenshotOptions.image,
       ...options.image,
+    },
+  };
+};
+
+/**
+ * Applies a story's `flakiness` parameter over the resolved `flakiness`
+ * option, key by key within `metrics` and `retake`. A key the story leaves
+ * out or sets to `null` keeps the option's value.
+ */
+export const mergeFlakinessParameters = (
+  options: RequiredDeep<ScreenshotFlakinessOptions>,
+  parameters: ScreenshotFlakinessParameters | null,
+): RequiredDeep<ScreenshotFlakinessOptions> => {
+  const metrics = parameters?.metrics;
+  const retake = parameters?.retake;
+  return {
+    metrics: {
+      enabled: metrics?.enabled ?? options.metrics.enabled,
+      retries: metrics?.retries ?? options.metrics.retries,
+    },
+    retake: {
+      enabled: retake?.enabled ?? options.retake.enabled,
+      interval: retake?.interval ?? options.retake.interval,
+      retries: retake?.retries ?? options.retake.retries,
     },
   };
 };
@@ -434,7 +459,11 @@ export const createScreenshotFunction = <
       return;
     }
 
-    validateRetakeOptions(opts.flakiness.retake);
+    const flakiness = mergeFlakinessParameters(
+      opts.flakiness,
+      params.flakiness,
+    );
+    validateRetakeOptions(flakiness.retake);
 
     const builtInHooks: ScreenshotHook<Page, Context>[] = [
       adapter.createAnimationsHook(),
@@ -540,7 +569,7 @@ export const createScreenshotFunction = <
 
       await step(() =>
         adapter.waitForStable(page, ctx, {
-          ...opts.flakiness.metrics,
+          ...flakiness.metrics,
           ...(signal != null && { signal }),
         }),
       );
@@ -574,7 +603,7 @@ export const createScreenshotFunction = <
             });
           },
           adapter.createHash,
-          opts.flakiness,
+          flakiness,
           signal,
         ),
       );

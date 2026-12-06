@@ -334,6 +334,27 @@ A `mask` without a selector, such as `''` or `{ color: '#00ff00' }`, fails the c
 
 Removes elements corresponding to the CSS selector.
 
+### `flakiness`
+
+**Type:** `{ metrics?: { enabled?: boolean; retries?: number }; retake?: { enabled?: boolean; interval?: number; retries?: number } }`  
+**Default:** None
+
+Overrides the [`flakiness`](#flakinessmetricsenabled) option passed to `screenshot()`, for this story only. Each key you set replaces the same key of the option, and the others keep the option's value. Set a key to `null` to use the option's value again, for example to undo a value from the meta.
+
+The same rules as for the option apply to the merged value: `retake.retries` must be `2` or more while retake is enabled, and `metrics.retries` must be `10` or more while metrics monitoring runs.
+
+```typescript
+export const LoopingVideo = {
+  parameters: {
+    screenshot: {
+      // The video never stops changing, so skip both checks and mask it.
+      flakiness: { metrics: { enabled: false }, retake: { enabled: false } },
+      mask: 'video',
+    },
+  },
+};
+```
+
 ## CHANGELOG
 
 See [CHANGELOG.md](./CHANGELOG.md).
