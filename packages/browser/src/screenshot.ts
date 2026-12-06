@@ -1,11 +1,14 @@
 import {
   createScreenshotFunction,
   describeStory,
+  extendResourceTimingBuffer,
+  inspectCapturePage,
   inspectPage,
   type DefaultStabilityTimeout,
   type ScreenshotAdapter,
 } from '@storycap-testrun/internal';
 import type { RunnerTask, TestContext } from 'vitest';
+import { inject } from 'vitest';
 import type { BrowserPage } from 'vitest/browser';
 import { commands, server } from 'vitest/browser';
 import type { BrowserScreenshotContext } from './context';
@@ -26,6 +29,8 @@ import type {
   PrepareRepeatResult,
   ReadRepeatEnvironmentParams,
   ReadRepeatEnvironmentResult,
+  PrepareRecordParams,
+  PrepareRecordResult,
   PrepareViewportParams,
   PrepareViewportResult,
   ReadStrictEnvironmentParams,
@@ -46,12 +51,23 @@ import type {
   WriteDiagnosticsResult,
   WriteRepeatReportParams,
   WriteRepeatReportResult,
+  WriteRecordParams,
+  WriteRecordResult,
 } from './vitest-plugin';
 import {
   readMetrics,
   waitForLoadingResources,
   waitForStable,
 } from './wait-for-stable';
+
+// At import, from the setup file, rather than when records are found on at
+// the first capture: by then the first story of the file has rendered, and
+// one loading hundreds of images has already filled the default buffer. Not
+// with records off, since a page that reads its own entries would render
+// differently.
+if (inject('storycapRecords') === true) {
+  extendResourceTimingBuffer();
+}
 
 declare module 'vitest/browser' {
   interface BrowserCommands {
@@ -98,6 +114,10 @@ declare module 'vitest/browser' {
     __storycap_writeRepeatReport: (
       ...params: WriteRepeatReportParams
     ) => WriteRepeatReportResult;
+    __storycap_prepareRecord: (
+      ...params: PrepareRecordParams
+    ) => PrepareRecordResult;
+    __storycap_writeRecord: (...params: WriteRecordParams) => WriteRecordResult;
   }
 }
 
@@ -238,6 +258,8 @@ const PLUGIN_COMMANDS = [
   '__storycap_readRepeatEnvironment',
   '__storycap_prepareRepeat',
   '__storycap_writeRepeatReport',
+  '__storycap_prepareRecord',
+  '__storycap_writeRecord',
 ] as const;
 
 /**
@@ -492,6 +514,15 @@ export const createBrowserScreenshotAdapter = ({
       write: (_page, context, files) =>
         commands.__storycap_writeDiagnostics(context, files),
     },
+
+    records: {
+      prepare: (context) => commands.__storycap_prepareRecord(context),
+      // The story renders in this window, so the page is read here.
+      inspectPage: async () => inspectCapturePage(),
+      getPendingRequests: () => pendingRequests,
+      write: (_page, context, content) =>
+        commands.__storycap_writeRecord(context, content),
+    },
   };
 };
 
@@ -525,11 +556,12 @@ export const screenshot = async (
   // Stories in one file render into one shared document, so concurrent tests
   // would each capture whichever story rendered last and still pass.
   if (runsConcurrently(context.task)) {
-    // A report of an earlier run would otherwise sit next to this error.
+    // A report or record of an earlier run would otherwise sit next to this
+    // error.
     const adapter = createAdapter();
-    await adapter.diagnostics
-      ?.prepare(adapter.createContext(context))
-      .catch(() => {});
+    const ctx = adapter.createContext(context);
+    await adapter.diagnostics?.prepare(ctx).catch(() => {});
+    await adapter.records?.prepare(ctx).catch(() => {});
     throw new Error(
       `Cannot capture ${story}: its test runs concurrently with other tests in the same file, and those stories render into one shared page, so every screenshot would show whichever story rendered last. Run the Storybook tests in sequence: do not pass \`--sequence.concurrent\`, and set \`sequence.concurrent\` to \`false\` in the Vitest project that runs them (Vitest 4 reads it only from the root config).`,
     );
@@ -541,15 +573,27 @@ export const screenshot = async (
   failIfUnawaited(context, story, () => running);
 
   try {
-    const repeat = await readRepeatSettings();
+    // A story that fails before `createScreenshotFunction`, or whose repeat
+    // ends before a capture or fails after one, writes no record of its own,
+    // so the earlier record is removed then: what is left is never a
+    // `captured` record of a story that failed. Each repeated capture
+    // rewrites the record.
+    const adapter = createAdapter();
+    const ctx = adapter.createContext(context);
+    const removeRecord = async () => {
+      await adapter.records?.prepare(ctx).catch(() => {});
+    };
+    const repeat = await readRepeatSettings().catch(async (error: unknown) => {
+      await removeRecord();
+      throw error;
+    });
     // `createScreenshotFunction` would take a signal aborted by now for an
     // earlier failure, and go on capturing the next story's page.
     if (signal?.aborted) {
+      await removeRecord();
       if (repeat == null) {
         // What `createScreenshotFunction` removes first, so that a story whose
         // hook timed out keeps no image or report of an earlier run.
-        const adapter = createAdapter();
-        const ctx = adapter.createContext(context);
         await adapter.diagnostics?.prepare(ctx).catch(() => false);
         const params = await Promise.resolve(
           adapter.getParameters(page, context),
@@ -565,6 +609,7 @@ export const screenshot = async (
     }
     if (repeat != null) {
       const { run } = context.story;
+      await removeRecord();
       await repeatScreenshot({
         page,
         context,
@@ -581,6 +626,9 @@ export const screenshot = async (
         },
         startedAt,
         signal,
+      }).catch(async (error: unknown) => {
+        await removeRecord();
+        throw error;
       });
       return;
     }
@@ -595,7 +643,10 @@ export const screenshot = async (
       await commands.__storycap_resetPointer().catch(() => {});
       throw error;
     }
-    await commands.__storycap_resetPointer();
+    await commands.__storycap_resetPointer().catch(async (error: unknown) => {
+      await removeRecord();
+      throw error;
+    });
   } finally {
     running = false;
   }

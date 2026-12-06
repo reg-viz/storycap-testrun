@@ -70,6 +70,12 @@ vi.mock('vitest/browser', () => ({
     __storycap_writeRepeatReport: vi
       .fn<Commands['__storycap_writeRepeatReport']>()
       .mockResolvedValue([]),
+    __storycap_prepareRecord: vi
+      .fn<Commands['__storycap_prepareRecord']>()
+      .mockResolvedValue(false),
+    __storycap_writeRecord: vi
+      .fn<Commands['__storycap_writeRecord']>()
+      .mockResolvedValue(''),
   },
   server: { config: { hookTimeout: 30_000 }, browser: 'chromium' },
 }));
@@ -893,8 +899,11 @@ describe('screenshot', () => {
       },
     }) as unknown as TestContext;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks();
+    // Records are off unless a test turns them on; clearAllMocks keeps that.
+    const { commands } = await import('vitest/browser');
+    vi.mocked(commands.__storycap_prepareRecord).mockResolvedValue(false);
   });
 
   // Vitest's own test context is a function object.
@@ -1065,6 +1074,7 @@ describe('screenshot', () => {
       expect(commands.resolveScreenshotFilepath).not.toHaveBeenCalled();
       expect(commands.__storycap_takeScreenshot).not.toHaveBeenCalled();
       expect(commands.__storycap_prepareDiagnostics).toHaveBeenCalledTimes(1);
+      expect(commands.__storycap_prepareRecord).toHaveBeenCalledTimes(1);
     });
 
     test('fails with the same error when removing the earlier report fails', async () => {
@@ -1221,6 +1231,7 @@ describe('screenshot', () => {
         expect.stringMatching(/\.png$/),
       );
       expect(commands.__storycap_prepareDiagnostics).toHaveBeenCalled();
+      expect(commands.__storycap_prepareRecord).toHaveBeenCalled();
     });
 
     test('captures when Vitest refuses to register the check', async () => {
@@ -1251,6 +1262,24 @@ describe('screenshot', () => {
     ).rejects.toThrow('capture failed');
   });
 
+  test('removes the record of a captured story when the reset after it fails', async () => {
+    const { commands } = await import('vitest/browser');
+    vi.mocked(commands.__storycap_prepareRecord).mockResolvedValue(true);
+    vi.mocked(commands.__storycap_resetPointer).mockRejectedValueOnce(
+      new Error('reset failed'),
+    );
+
+    await expect(
+      screenshot({} as BrowserPage, createStoryContext()),
+    ).rejects.toThrow('reset failed');
+
+    const prepares = vi.mocked(commands.__storycap_prepareRecord).mock
+      .invocationCallOrder;
+    const [write] = vi.mocked(commands.__storycap_writeRecord).mock
+      .invocationCallOrder;
+    expect(prepares.at(-1)).toBeGreaterThan(write!);
+  });
+
   test('captures repeatedly into the diagnostics directory when STORYCAP_REPEAT is set', async () => {
     const { commands } = await import('vitest/browser');
     vi.mocked(commands.__storycap_readRepeatEnvironment).mockResolvedValueOnce({
@@ -1279,6 +1308,54 @@ describe('screenshot', () => {
         'Repeated capture of story "B No Hover" (hover--b-no-hover): all 2 captures are identical',
       ),
     );
+  });
+
+  test('removes the earlier record before a repeated capture and again when it fails', async () => {
+    const { commands } = await import('vitest/browser');
+    vi.mocked(commands.__storycap_prepareRecord).mockResolvedValue(true);
+    vi.mocked(commands.__storycap_readRepeatEnvironment).mockResolvedValueOnce({
+      repeat: '2',
+      cpuSlowdown: undefined,
+    });
+    vi.mocked(commands.__storycap_prepareRepeat).mockResolvedValueOnce([
+      '/diagnostics/capture-01.png',
+      '/diagnostics/capture-02.png',
+    ]);
+    const context = createStoryContext();
+    const run = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValue(new Error('render failed'));
+    Object.assign((context as any).story, { run });
+
+    await expect(screenshot({} as BrowserPage, context)).rejects.toThrow(
+      'render failed',
+    );
+
+    const prepares = vi.mocked(commands.__storycap_prepareRecord).mock
+      .invocationCallOrder;
+    const repeats = vi.mocked(commands.__storycap_prepareRepeat).mock
+      .invocationCallOrder;
+    const writes = vi.mocked(commands.__storycap_writeRecord).mock
+      .invocationCallOrder;
+    expect(prepares[0]).toBeLessThan(repeats[0]!);
+    // The first capture wrote a `captured` record before the second failed.
+    expect(writes).toHaveLength(1);
+    expect(prepares.at(-1)).toBeGreaterThan(writes[0]!);
+  });
+
+  test('removes the earlier record when the repeat settings are invalid', async () => {
+    const { commands } = await import('vitest/browser');
+    vi.mocked(commands.__storycap_readRepeatEnvironment).mockResolvedValueOnce({
+      repeat: 'many',
+      cpuSlowdown: undefined,
+    });
+
+    await expect(
+      screenshot({} as BrowserPage, createStoryContext()),
+    ).rejects.toThrow('STORYCAP_REPEAT="many" is not a number of captures.');
+
+    expect(commands.__storycap_prepareRecord).toHaveBeenCalledTimes(1);
+    expect(commands.__storycap_takeScreenshot).not.toHaveBeenCalled();
   });
 
   test('moves only a verified image to the output path', async () => {

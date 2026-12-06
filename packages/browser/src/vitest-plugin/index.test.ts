@@ -1418,3 +1418,125 @@ describe('__storycap_prepareRepeat and __storycap_writeRepeatReport', () => {
     await expect(fs.readdir(dir)).resolves.toEqual([]);
   });
 });
+
+describe('__storycap_prepareRecord and __storycap_writeRecord', () => {
+  let dir: string;
+  const story = {
+    id: 'example--primary',
+    name: 'Primary',
+    file: 'Example.stories.tsx',
+    displayName: 'Primary',
+    testName: '',
+  };
+  const project = (name: string) => ({ project: { name } });
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-records-'));
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  test('writes nothing unless the option or STORYCAP_RECORDS turns records on', async () => {
+    vi.stubEnv('STORYCAP_RECORDS', undefined);
+    const commands = getCommands({ diagnostics: { dir } });
+
+    await expect(
+      commands.__storycap_prepareRecord(project(''), story),
+    ).resolves.toBe(false);
+    await expect(
+      commands.__storycap_writeRecord(project(''), story, '{}'),
+    ).rejects.toThrow('Capture records are turned off.');
+    await expect(fs.readdir(dir)).resolves.toEqual([]);
+  });
+
+  test.each([
+    { option: true, env: undefined, expected: true },
+    { option: false, env: '1', expected: true },
+    { option: true, env: '0', expected: false },
+    { option: undefined, env: '', expected: false },
+  ])(
+    'reads records $option with STORYCAP_RECORDS=$env as $expected',
+    async ({ option, env, expected }) => {
+      vi.stubEnv('STORYCAP_RECORDS', env);
+      const commands = getCommands({
+        diagnostics: { dir, ...(option != null && { records: option }) },
+      });
+
+      await expect(
+        commands.__storycap_prepareRecord(project(''), story),
+      ).resolves.toBe(expected);
+      const plugin = storycap({
+        diagnostics: { dir, ...(option != null && { records: option }) },
+      }) as any;
+      expect(plugin.config().test.provide).toEqual({
+        storycapRecords: expected,
+      });
+    },
+  );
+
+  test('writes one file per story under records, by project, replacing an earlier one', async () => {
+    const commands = getCommands({ diagnostics: { dir, records: true } });
+    const child = { ...story, testName: 'has a child' };
+
+    await commands.__storycap_writeRecord(
+      project('storybook (chromium)'),
+      child,
+      'old',
+    );
+    const file = await commands.__storycap_writeRecord(
+      project('storybook (chromium)'),
+      child,
+      '{"status":"captured"}\n',
+    );
+
+    expect(file).toBe(
+      path.join(
+        dir,
+        'records',
+        'storybook (chromium)',
+        'example--primary--has a child.json',
+      ),
+    );
+    await expect(fs.readFile(file, 'utf8')).resolves.toBe(
+      '{"status":"captured"}\n',
+    );
+  });
+
+  test('removes the record of an earlier run when records are on, and keeps it when they are off', async () => {
+    const file = await getCommands({
+      diagnostics: { dir, records: true },
+    }).__storycap_writeRecord(project(''), story, '{}');
+
+    vi.stubEnv('STORYCAP_RECORDS', '0');
+    await getCommands({
+      diagnostics: { dir, records: true },
+    }).__storycap_prepareRecord(project(''), story);
+    await expect(fs.readFile(file, 'utf8')).resolves.toBe('{}');
+
+    vi.stubEnv('STORYCAP_RECORDS', '1');
+    await expect(
+      getCommands({ diagnostics: { dir } }).__storycap_prepareRecord(
+        project(''),
+        story,
+      ),
+    ).resolves.toBe(true);
+    await expect(fs.access(file)).rejects.toThrow('ENOENT');
+  });
+
+  test('keeps a story id from the page inside the records directory', async () => {
+    const commands = getCommands({ diagnostics: { dir, records: true } });
+
+    const file = await commands.__storycap_writeRecord(
+      project('../..'),
+      { ...story, id: '../../escape' },
+      '{}',
+    );
+
+    expect(path.relative(path.join(dir, 'records'), file)).toBe(
+      path.join('..___', '.._.._escape.json'),
+    );
+  });
+});

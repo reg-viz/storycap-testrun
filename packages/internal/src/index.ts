@@ -1,3 +1,4 @@
+export * from './capture-record';
 export * from './context';
 export * from './diagnostics';
 export * from './error';

@@ -25,6 +25,15 @@ export type ScreenshotDiagnosticsOptions = {
    * Defaults to `true`.
    */
   failures?: boolean;
+  /**
+   * Writes a record of every capture, passing or failing, to
+   * `<dir>/records/`, so that the records of two runs can be compared to find
+   * what differed between them: the story's text, the images, fonts and
+   * requests it loaded, the time spent in each wait, and the number of
+   * captures. `RECORDS_ENVIRONMENT_VARIABLE` wins over this option. Defaults
+   * to `false`.
+   */
+  records?: boolean;
 };
 
 /**
@@ -35,11 +44,19 @@ export type ScreenshotDiagnosticsOptions = {
 export const STRICT_ENVIRONMENT_VARIABLE = 'STORYCAP_STRICT';
 
 /**
- * Reads the value of `STRICT_ENVIRONMENT_VARIABLE`: `undefined` when it is
- * unset, so the `strict` option applies; `false` for an empty string, `0` or
- * `false`; `true` for anything else.
+ * Environment variable that turns capture records off (`0`, `false` or an
+ * empty value) or on (any other value, such as `1`) for a run without editing
+ * the config. It wins over the `diagnostics.records` option.
  */
-export const parseStrictEnvironment = (
+export const RECORDS_ENVIRONMENT_VARIABLE = 'STORYCAP_RECORDS';
+
+/**
+ * Reads the value of an on/off environment variable, such as
+ * `STRICT_ENVIRONMENT_VARIABLE` or `RECORDS_ENVIRONMENT_VARIABLE`:
+ * `undefined` when it is unset, so the option applies; `false` for an empty
+ * string, `0` or `false`; `true` for anything else.
+ */
+export const parseEnvironmentFlag = (
   value: string | undefined,
 ): boolean | undefined => {
   if (value === undefined) {

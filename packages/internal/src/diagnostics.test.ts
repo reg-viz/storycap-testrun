@@ -1,7 +1,7 @@
 import { describe, test, expect } from 'vitest';
-import { parseStrictEnvironment } from './diagnostics';
+import { parseEnvironmentFlag } from './diagnostics';
 
-describe('parseStrictEnvironment', () => {
+describe('parseEnvironmentFlag', () => {
   test.each([
     [undefined, undefined],
     ['', false],
@@ -12,6 +12,6 @@ describe('parseStrictEnvironment', () => {
     ['true', true],
     ['yes', true],
   ])('should read %o as %o', (value, expected) => {
-    expect(parseStrictEnvironment(value)).toBe(expected);
+    expect(parseEnvironmentFlag(value)).toBe(expected);
   });
 });

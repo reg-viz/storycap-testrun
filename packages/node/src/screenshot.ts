@@ -6,10 +6,16 @@ import { getStoryContext } from '@storybook/test-runner';
 import {
   createScreenshotFunction,
   DEFAULT_DIAGNOSTICS_DIR,
+  extendResourceTimingBuffer,
+  inspectCapturePage,
   inspectPage,
+  parseEnvironmentFlag,
+  RECORDS_ENVIRONMENT_VARIABLE,
+  resolveCaptureRecordPath,
   resolveFailureDiagnosticsDir,
   resolveScreenshotFilepath,
   STRICT_ENVIRONMENT_VARIABLE,
+  type CaptureRecordsAdapter,
   type FailureDiagnosticsAdapter,
   type ScreenshotAdapter,
   type ScreenshotDiagnosticsOptions,
@@ -74,8 +80,39 @@ const createDiagnosticsAdapter = (
 };
 
 /**
+ * Creates the part of the adapter that writes a capture record to
+ * `<dir>/records/<story id>.json`
+ */
+const createRecordsAdapter = (
+  dir: string,
+  getPendingRequests: () => string[] | null,
+): CaptureRecordsAdapter<Page, NodeScreenshotContext> => ({
+  prepare: async (context) => {
+    await fs.rm(resolveCaptureRecordPath(dir, [context.id], path), {
+      force: true,
+    });
+    return true;
+  },
+  // Raised only now, after the first story of the page rendered, since the
+  // test-runner renders it before `screenshot()` is called; that story's
+  // record says so in `requestsCut` when the default buffer was already full.
+  inspectPage: async (page) => {
+    await page.evaluate(extendResourceTimingBuffer);
+    return page.evaluate(inspectCapturePage);
+  },
+  getPendingRequests,
+  write: async (_page, context, content) => {
+    const file = resolveCaptureRecordPath(dir, [context.id], path);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, content);
+    return file;
+  },
+});
+
+/**
  * Creates screenshot adapter for Node.js environment with Storybook test-runner integration.
- * Failures are diagnosed only when `diagnostics` is passed with `failures` on.
+ * Failures are diagnosed only when `diagnostics` is passed with `failures` on,
+ * and captures are recorded only when it is passed with `records` on.
  * TODO: unit test
  */
 export const createNodeScreenshotAdapter = (
@@ -217,12 +254,17 @@ export const createNodeScreenshotAdapter = (
         () => pendingRequests,
       ),
     }),
+
+    ...(diagnostics?.records === true && {
+      records: createRecordsAdapter(diagnostics.dir, () => pendingRequests),
+    }),
   };
 };
 
 /**
  * Resolves the `diagnostics` option of `screenshot()`: failures are recorded
- * unless it turns them off
+ * unless it turns them off, and captures only when it or `STORYCAP_RECORDS`
+ * turns them on
  */
 export const resolveDiagnosticsOptions = (
   diagnostics: ScreenshotDiagnosticsOptions | undefined,
@@ -230,6 +272,10 @@ export const resolveDiagnosticsOptions = (
   // An empty string would resolve to the current directory.
   dir: path.resolve(diagnostics?.dir || DEFAULT_DIAGNOSTICS_DIR),
   failures: diagnostics?.failures ?? true,
+  records:
+    parseEnvironmentFlag(process.env[RECORDS_ENVIRONMENT_VARIABLE]) ??
+    diagnostics?.records ??
+    false,
 });
 
 /**
