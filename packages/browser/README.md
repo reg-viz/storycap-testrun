@@ -877,10 +877,11 @@ Images in the page (except `loading="lazy"` ones) and web fonts that are still l
 1. Resizes the page to the plugin's [`viewport`](#viewport) option, to the story's Storybook viewport with [`storybookViewport`](#storybookviewport), or to the story's [`viewport` parameter](#viewport-1). With the [`layout`](#layout) option, also lays the story out by its `layout` parameter.
 2. `setup`: the built-in hooks end CSS animations and remove the elements matching the `remove` parameter, then your hooks run in the order of `hooks`.
 3. Waits for the page to load and settle. In Chromium, it waits until the rendering metrics stop changing ([`flakiness.metrics`](#flakinessmetricsenabled)) and the requests in flight finish ([`flakiness.network`](#flakinessnetworkenabled)), both at the same time. Then it waits for the [`delay`](#delay) parameter, and then, in Chromium with `flakiness.network.enabled`, for the `<img>` elements and web fonts still loading, within what is left of [`flakiness.network.timeout`](#flakinessnetworktimeout). The story fails if the page has not settled within [`flakiness.timeout`](#flakinesstimeout).
-4. `preCapture`: the built-in hook removes the `remove` elements again, your hooks run, and then the built-in hook places the [`mask`](#mask) boxes.
-5. Takes the screenshot, and takes it again until two consecutive images match ([`flakiness.retake`](#flakinessretakeenabled)).
+4. `preCapture`: the built-in hook removes the `remove` elements again, your hooks run, and then the built-in hook places the [`mask`](#mask) boxes. Then the page is read, without changing it, for the [`emptyRender` and `unloadedResource` checks](#checks), for up to 1 s.
+5. Takes the screenshot, and takes it again until two consecutive images match ([`flakiness.retake`](#flakinessretakeenabled)). When it took a retake, two images that differed are compared in the page for the [`flakyCapture` check](#checks), for up to about 1.5 s and only within the time left before the test's timeout.
 6. `postCapture`: the built-in hooks take the mask boxes and the animation style off the page, then your hooks run with the path of the saved image.
 7. `teardown`: the built-in hooks, then your hooks in the reverse order of `hooks`. This step runs even when an earlier one failed.
+8. Reports the [warnings](#for-coding-agents) of the `emptyRender`, `unloadedResource` and `flakyCapture` checks, only when every step before passed.
 
 A story whose test already failed is not captured at all, unless [`captureFailed`](#capturefailed) is set, and neither is a story with the [`skip`](#skip) parameter: no hook runs for them.
 
@@ -888,7 +889,7 @@ A story whose test already failed is not captured at all, unless [`captureFailed
 
 Make a change in `setup` when the page needs time to show it. The wait in step 3 follows `setup`, so the re-render, image loads, and font loads that the change starts are waited for, and the mask boxes are placed where the elements end up. An update that a timer delays is in the image for certain only when the hook awaits it.
 
-`preCapture` runs right before the screenshot, and nothing waits for the page after it. A change that is not complete when the hook's promise resolves, such as a state update that a component applies a few hundred milliseconds later, can be missing from the image: when the images that the retake compares are all taken before the update, they match and the capture ends. A `preCapture` that changes the page has to await the result itself. The mask boxes are placed after your `preCapture` hooks, so they cover an element that your hook moved, at its new position. The `remove` parameter is applied before your hooks, so it does not remove an element that your `preCapture` adds.
+`preCapture` runs right before the screenshot, and nothing waits for the page after it (the read for the checks only reads it). A change that is not complete when the hook's promise resolves, such as a state update that a component applies a few hundred milliseconds later, can be missing from the image: when the images that the retake compares are all taken before the update, they match and the capture ends. A `preCapture` that changes the page has to await the result itself. The mask boxes are placed after your `preCapture` hooks, so they cover an element that your hook moved, at its new position. The `remove` parameter is applied before your hooks, so it does not remove an element that your `preCapture` adds.
 
 ### Reading story parameters in a hook
 

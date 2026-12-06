@@ -4017,6 +4017,47 @@ describe('createScreenshotFunction suspicious capture checks', () => {
     expect(reportWarning).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ['postCapture', { postCapture: () => Promise.reject(new Error('hook')) }],
+    ['teardown', { teardown: () => Promise.reject(new Error('hook')) }],
+  ])('should not warn about anything when a %s hook fails', async (_, hook) => {
+    inspectCapture.mockResolvedValue({
+      empty: { root: 'body', elements: 0 },
+      images: [],
+      fonts: [],
+      origin: 'http://127.0.0.1',
+    });
+
+    await expect(run({ hooks: [hook] })).rejects.toThrow('hook');
+
+    expect(reportWarning).not.toHaveBeenCalled();
+  });
+
+  test('should report the warnings after the postCapture hooks', async () => {
+    const calls: string[] = [];
+    inspectCapture.mockResolvedValue({
+      empty: { root: 'body', elements: 0 },
+      images: [],
+      fonts: [],
+      origin: 'http://127.0.0.1',
+    });
+    reportWarning.mockImplementation(async () => {
+      calls.push('report');
+    });
+
+    await run({
+      hooks: [
+        {
+          postCapture: async () => {
+            calls.push('postCapture');
+          },
+        },
+      ],
+    });
+
+    expect(calls).toEqual(['postCapture', 'report']);
+  });
+
   test('should not run a check the story turns off', async () => {
     const diagnostics = createDiagnostics();
     adapter.diagnostics = diagnostics;

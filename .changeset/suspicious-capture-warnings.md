@@ -33,8 +33,11 @@ Warn about a capture that passes but looks wrong, and about `parameters.screenSh
 - The browser summary says which warnings strict mode would fail, and leaves
   out the `STORYCAP_STRICT=1` hint when none would.
 - Images and paths of captures are unchanged. Each capture reads the page once
-  more right before its first take, and a capture that matched only after a
-  retake compares two of its takes in the page, for up to about a second.
+  more right before its first take, for up to 1 s, and a capture that matched
+  only after a retake compares two of its takes in the page, for up to about
+  1.5 s within the time left before the test's timeout. The warnings are
+  reported after the postCapture and teardown hooks, only for a capture that
+  passed.
 - `ScreenshotAdapter` gains the optional `getParameterKeys` and
   `inspectCapture` members. The node package now always passes its
   `diagnostics` adapter (with `diagnostics.failures: false` it removes and

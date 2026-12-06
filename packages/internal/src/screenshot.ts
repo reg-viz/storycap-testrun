@@ -1731,6 +1731,9 @@ export const createScreenshotFunction = <
     ]);
     let prepared: Promise<void> = Promise.resolve();
     let failed = false;
+    // Reported once the postCapture and teardown hooks have passed too, so
+    // that a story that fails reports none of them.
+    const warnings: [ScreenshotCheckName, string][] = [];
 
     try {
       // Runs before the hooks so that mask positions and user hooks read the
@@ -1939,15 +1942,15 @@ export const createScreenshotFunction = <
       await recorder.readPage();
 
       if (content?.empty != null) {
-        await report(
+        warnings.push([
           'emptyRender',
           emptyRenderMessage({ context: ctx, ...content.empty }),
-        );
+        ]);
       }
       const loading = content?.loading ?? [];
       const failedToLoad = content?.failed ?? [];
       if (loading.length > 0 || failedToLoad.length > 0) {
-        await report(
+        warnings.push([
           'unloadedResource',
           unloadedResourceMessage({
             context: ctx,
@@ -1955,11 +1958,12 @@ export const createScreenshotFunction = <
             failed: failedToLoad,
             network: flakiness.network,
           }),
-        );
+        ]);
       }
       // Two takes match at once; more mean that two consecutive ones differed.
+      // Compared before the postCapture hooks, which may change the page.
       if (flakiness.retake.enabled && takes > 2 && checks('flakyCapture')) {
-        await report(
+        warnings.push([
           'flakyCapture',
           flakyCaptureMessage({
             context: ctx,
@@ -1970,7 +1974,7 @@ export const createScreenshotFunction = <
               fullPage: imageOptions.fullPage !== false,
             }),
           }),
-        );
+        ]);
       }
 
       await step(() => processor.postCapture(page, ctx, filepath));
@@ -2009,6 +2013,9 @@ export const createScreenshotFunction = <
         await adapter.cleanupCapture?.(page, ctx);
       }
       await tornDown;
+    }
+    for (const [check, message] of warnings) {
+      await report(check, message);
     }
   };
 
