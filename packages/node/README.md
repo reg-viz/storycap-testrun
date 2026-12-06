@@ -77,6 +77,8 @@ export default config;
 > [!IMPORTANT]
 > Since the `screenshot` function automatically performs stability checks internally, waiting functions like `waitForPageReady` are unnecessary.
 
+Await `screenshot()` in `postVisit`. Without `await`, the test-runner moves on and closes the page while the capture still runs: the run fails with `page.evaluate: Target page, context or browser has been closed`, which does not name the cause, and images are missing.
+
 ```bash
 $ test-storybook
 ```
@@ -523,8 +525,50 @@ export const LoggedOut = {
 
 This section is for coding agents (and people) who write or change stories and need to tell from the test output whether the screenshots are right.
 
+### From a failed CI run
+
+storycap writes the reports of failed captures, and the capture records when they are on, to the [diagnostics directory](#where-storycap-reports), so the CI workflow has to keep that directory as an artifact. In GitHub Actions, upload it after the tests, also when they failed, next to the screenshots that reg-suit compares:
+
+```yaml
+- run: npx playwright install --with-deps chromium
+- run: npx storybook build --quiet --test
+- run: |
+    npx concurrently -k -s first -n "SB,TEST" \
+      "npx http-server storybook-static --port 6006 --silent" \
+      "npx wait-on tcp:127.0.0.1:6006 && npx test-storybook"
+  env:
+    # A record of every story, to compare two runs (see "Comparing two runs").
+    # Leave it out to keep only the failure reports.
+    STORYCAP_RECORDS: 1
+- uses: actions/upload-artifact@v7
+  if: ${{ !cancelled() }}
+  with:
+    name: screenshots
+    path: __screenshots__/
+- uses: actions/upload-artifact@v7
+  if: ${{ !cancelled() }}
+  with:
+    # The attempt number keeps a re-run's artifact apart from the first run's.
+    name: storycap-diagnostics-${{ github.run_attempt }}
+    path: __storycap_diagnostics__/
+    if-no-files-found: ignore
+```
+
+The diagnostics directory sits outside `__screenshots__`, so reg-suit compares only the screenshots. A run that writes no diagnostics (no failed capture, records off) uploads no artifact.
+
+Given a failed run:
+
+1. Read the log of the failed job: `gh run view <run-id> --log-failed`. Each failed story's error names the story, as in `"Timer" (example-feed--timer)`, what failed, and what to change. [When a capture fails](#when-a-capture-fails) lists the errors and their usual fixes. The warnings of the run are in the log too, each prefixed with `[storycap-testrun]`. When the page did not settle or the retakes never matched, the error ends with the path of a report on the CI machine; in the artifact, the same file is at the part of the path after `__storycap_diagnostics__/`.
+2. Download the artifact: `gh run download <run-id> --name storycap-diagnostics-1 --dir storycap-diagnostics`, with the run attempt in place of `1`. The reports of failed captures are under `failures/`.
+3. Run the story's file locally against a running Storybook: `npx test-storybook src/Feed.stories.tsx`, with `--url` when Storybook is not at `http://127.0.0.1:6006`. The test-runner takes the paths of story files but has no option to pick one story of a file by name. If a story fails, fix it and run the command again until it passes; with a static build of Storybook, build it again first. If it passes locally but failed in CI, [compare the records](#comparing-two-runs) of the failed run and a re-run of it. Capturing a story repeatedly to find a flake is available only in `@storycap-testrun/browser`.
+
+### Where storycap reports
+
 - **Errors** fail the story's test. The message names the story and the parameter or option at fault. When the page does not settle or the retakes never match, it also summarizes what kept changing and points to a report (see [When a capture fails](#when-a-capture-fails)).
 - **Warnings** are for captures that passed but may be wrong. They do not fail the test, except in [strict mode](#strict), where those of `unmatchedSelector` and `misspelledKey` do. Each warning is written to stderr while its story is captured, prefixed with `[storycap-testrun]`, once per story file. There is no end-of-run summary or list file for this package. Other warnings, such as an unsupported image extension or a capture taken with requests still in flight, do not fail in strict mode.
+- **The diagnostics directory** (`__storycap_diagnostics__` by default, see [`diagnostics.dir`](#diagnosticsdir)) holds a report under `failures/` for a capture that failed (see [When a capture fails](#when-a-capture-fails)), and with records on, a record of every capture under `records/` (see [Comparing two runs](#comparing-two-runs)).
+
+### Acting on a warning
 
 | Check               | Usual fix                                                                                                                                                                                                                                                                |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -554,6 +598,17 @@ When the error is `MetricsTimeoutError`, `StabilityTimeoutError` or `RetakeExcee
 
 ### When a capture fails
 
+These are the usual errors that fail a story, and the usual fix for each. Each message names the story and what to change.
+
+| Error                                                                                                                       | Usual fix                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ``Invalid `screenshot.<name>` parameter in story …: expected …, got …``                                                     | Set the parameter, or the option when the message says ``Invalid `<name>` option``, to a value of the kind after "expected". It is a `TypeError` or a `RangeError`.                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `StabilityTimeoutError`                                                                                                     | The page did not settle within [`flakiness.timeout`](#flakinesstimeout) (12 s by default). Fix the URL of an image or font the message lists as still loading, or serve a response for it. If the story takes long to settle, raise `flakiness.timeout` and the test-runner's `--testTimeout` with it, keeping the limit below the timeout. If it never settles, as with an endless animation or timer, stop that in the story, or set [`flakiness.metrics.enabled`](#flakinessmetricsenabled) to `false` to rely on the retakes alone. The report below names what kept changing. |
+| `MetricsTimeoutError`                                                                                                       | The page metrics kept changing for [`flakiness.metrics.retries`](#flakinessmetricsretries) readings. Stop what the report names, raise the count for a story that settles slowly, or set `flakiness.metrics.enabled` to `false` for one that never does.                                                                                                                                                                                                                                                                                                                           |
+| `RetakeExceededError`                                                                                                       | No two consecutive captures matched in [`flakiness.retake.retries`](#flakinessretakeretries) captures. Compare the two frames of the report and make the regions where they differ the same in every capture, or hide them with [`mask`](#mask).                                                                                                                                                                                                                                                                                                                                   |
+| `ScreenshotCheckError`                                                                                                      | A warning that [strict mode](#strict) turned into a failure. Fix it as in [Acting on a warning](#acting-on-a-warning).                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `page.evaluate: Target page, context or browser has been closed`, with `Jest worker encountered … child process exceptions` | Check that `postVisit` awaits `screenshot()` (see [Getting Started](#getting-started)). Without `await`, the capture still runs when the test-runner moves on and closes the page.                                                                                                                                                                                                                                                                                                                                                                                                 |
+
 When a story fails because its page does not settle (`MetricsTimeoutError`, or `StabilityTimeoutError` from [`flakiness.timeout`](#flakinesstimeout)) or no two consecutive captures match (`RetakeExceededError`), storycap watches the page for one more second and records what kept it from settling. The error then ends with a one-line summary and the path of the full report:
 
 ```
@@ -575,13 +630,13 @@ The report is in `<diagnostics.dir>/failures/<story id>/`. It holds:
 | Regions where the last captures differ | Make what the elements there show the same in every capture (fixed data, a fixed date, no random values), or hide them with `mask`.                                                                                                                       |
 | Page metrics changed, nothing else     | Something changes style or layout without changing the DOM or running an animation, such as a script that edits style sheet rules. Look for timers and `requestAnimationFrame` loops in the story.                                                        |
 
-When `screenshot()` runs for a story, the report an earlier run wrote for it is removed, so a story that captures, fails in its play function, is skipped, or fails parameter validation leaves none. A report stays only for a story whose capture failed in the latest run, or that did not reach `screenshot()` in it: one that was deleted, renamed or filtered out of the run. A story that captures is not watched and spends no extra time. Page metrics and requests are read only in Chromium. Set [`diagnostics.failures`](#diagnosticsfailures) to `false` to fail as before, without watching the page. In CI, upload the diagnostics directory as an artifact to read the reports after the run.
+When `screenshot()` runs for a story, the report an earlier run wrote for it is removed, so a story that captures, fails in its play function, is skipped, or fails parameter validation leaves none. A report stays only for a story whose capture failed in the latest run, or that did not reach `screenshot()` in it: one that was deleted, renamed or filtered out of the run. A story that captures is not watched and spends no extra time. Page metrics and requests are read only in Chromium. Set [`diagnostics.failures`](#diagnosticsfailures) to `false` to fail as before, without watching the page. In CI, keep the diagnostics directory as an artifact to read the reports after the run (see [From a failed CI run](#from-a-failed-ci-run)).
 
 ### Comparing two runs
 
 Some flakes appear only in CI, and only sometimes: a web font arrives late on one run, a request answers slowly, data comes back in another order. Capturing the story again locally does not reproduce a first load, and the run that produced the odd image is gone by the time someone looks at it. With [`diagnostics.records`](#diagnosticsrecords) on, or `STORYCAP_RECORDS=1` set for the run, storycap writes a record of every story it runs for, passing or failing, to `<diagnostics.dir>/records/<story id>.json`. The record of the odd run can then be compared with that of a normal run.
 
-To investigate a CI flake after the fact, keep records on in CI and upload the diagnostics directory as an artifact on every run, passing or failing: only a run that kept its records can be compared. Records are not written next to the screenshots, since reg-suit copies only the image files of its actual directory to its storage.
+To investigate a CI flake after the fact, keep records on in CI and upload the diagnostics directory as an artifact on every run, passing or failing, as in the [workflow above](#from-a-failed-ci-run): only a run that kept its records can be compared. Records are not written next to the screenshots, since reg-suit copies only the image files of its actual directory to its storage.
 
 A record holds, in this order:
 
@@ -593,9 +648,12 @@ A record holds, in this order:
 
 Everything outside `run` stays the same between two runs that rendered the story the same way. URLs of the page's own origin are written without it, so a different port does not show as a difference, and every URL keeps the names of its query parameters but not their values (`/api/items?page=…&token=…`), which may be keys or cache busters, nor a user name and password in it; a query part without a value becomes `…`, and the error message under `run` gets the same treatment for the URLs it quotes. A record still holds the visible text of the story, so give the artifact no wider access than the screenshots. `screenshot()` removes the story's record from an earlier run when it starts for the story. A story that `screenshot()` is not called for, such as one that no longer runs, keeps its old record. Compare the directories of two runs rather than one directory over time.
 
-Compare two runs of the same commit, such as the flaky run and a re-run of the same job: the code is the same, so every difference in the records is non-determinism. Comparing with the run that produced reg-suit's expected image also works, as long as that run's artifact still exists. With the diagnostics directory of each run downloaded into `flaky/` and `rerun/`:
+Compare two runs of the same commit, such as the flaky run and a re-run of the same job: the code is the same, so every difference in the records is non-determinism. Comparing with the run that produced reg-suit's expected image also works, as long as that run's artifact still exists. With the diagnostics directory of each run downloaded into `flaky/` and `rerun/`, here the artifacts that the [workflow above](#from-a-failed-ci-run) kept for the first attempt of a run and for its re-run:
 
 ```bash
+gh run download <run-id> --name storycap-diagnostics-1 --dir flaky
+gh run download <run-id> --name storycap-diagnostics-2 --dir rerun
+
 # The stories that rendered differently
 cd flaky/records && find . -name '*.json' | while read -r file; do
   cmp -s <(jq 'del(.run)' "$file") <(jq 'del(.run)' "../../rerun/records/$file") || echo "$file"
