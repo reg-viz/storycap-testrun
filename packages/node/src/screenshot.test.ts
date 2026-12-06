@@ -97,6 +97,23 @@ describe('createNodeScreenshotAdapter', () => {
     });
   });
 
+  test.each([
+    { hasFailure: undefined, expected: false },
+    { hasFailure: true, expected: true },
+  ])(
+    'should report a failure from the postVisit context (hasFailure: $hasFailure)',
+    ({ hasFailure, expected }) => {
+      const adapter = createNodeScreenshotAdapter(mockOutput);
+
+      const failed = adapter.hasFailed?.({
+        ...mockContext,
+        ...(hasFailure != null && { hasFailure }),
+      });
+
+      expect(failed).toBe(expected);
+    },
+  );
+
   test('should get parameters from getStoryContext', async () => {
     const { getStoryContext } = await import('@storybook/test-runner');
     const adapter = createNodeScreenshotAdapter(mockOutput);

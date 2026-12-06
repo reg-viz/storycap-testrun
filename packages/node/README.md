@@ -121,6 +121,17 @@ This enables IntelliSense and type checking when defining screenshot parameters 
 
 Options that can be specified as the third argument in the `screenshot` function.
 
+### `captureFailed`
+
+**Type:** `boolean`  
+**Default:** `false`
+
+By default, a story whose play function threw is not captured: `@storybook/test-runner` still calls `postVisit`, and passes `hasFailure: true` in the context. The image would show a broken state, which should not become a baseline, and the failure already shows in the test result. Set it to `true` to capture such a story anyway, for example to see the broken state while debugging.
+
+`hasFailure` is passed by `@storybook/test-runner` 0.21.0 and later. With an earlier version, every story is captured as before.
+
+A story that is not captured writes no file, and `screenshot()` does not remove an image an earlier run left at its path. Start from an empty output directory when you compare or update baselines from it.
+
 ### `output.dir`
 
 **Type:** `string`  
