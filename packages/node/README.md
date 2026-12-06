@@ -168,7 +168,7 @@ When set to `true`, it monitors several metrics related to the rendering of the 
 
 The number of retries during metrics monitoring. It continues monitoring for the specified number of frames (1 frame = 16ms) and ensures that the metrics stabilize.
 
-Must be `10` or more, because even a page that never changes needs 10 readings to be confirmed stable. A smaller value is rejected with an error. To skip metrics monitoring, set `flakiness.metrics.enabled` to `false`.
+Must be `10` or more, because even a page that never changes needs 10 readings to be confirmed stable. When metrics monitoring runs (Chromium only), a smaller value is rejected with an error. To skip metrics monitoring, set `flakiness.metrics.enabled` to `false`.
 
 ### `flakiness.retake.enabled`
 

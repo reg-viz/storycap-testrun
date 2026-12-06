@@ -32,6 +32,14 @@ export const waitForStableMetrics = async (
   retries: number,
   errorContextId: string,
 ): Promise<void> => {
+  // Checked here rather than with the other options: adapters skip metrics
+  // monitoring outside Chromium, where the value is never used.
+  if (!(retries >= MIN_STABLE_METRICS_RETRIES)) {
+    throw new RangeError(
+      `\`flakiness.metrics.retries\` must be ${MIN_STABLE_METRICS_RETRIES} or more, got ${retries}. Metrics monitoring needs ${MIN_STABLE_METRICS_RETRIES} readings to confirm that even a static page is stable. To skip metrics monitoring, set \`flakiness.metrics.enabled\` to \`false\`.`,
+    );
+  }
+
   await session.send('Performance.enable');
 
   const previous = new Map<string, number[]>();

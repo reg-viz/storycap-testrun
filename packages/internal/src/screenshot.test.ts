@@ -259,13 +259,8 @@ describe('createScreenshotFunction', () => {
       message: '`flakiness.retake.retries` must be 2 or more, got 1.',
     },
     {
-      flakiness: { metrics: { retries: 9 } },
-      message:
-        '`flakiness.metrics.retries` must be 10 or more, got 9. Metrics monitoring needs 10 readings to confirm that even a static page is stable. To skip metrics monitoring, set `flakiness.metrics.enabled` to `false`.',
-    },
-    {
-      flakiness: { metrics: { retries: Number.NaN } },
-      message: '`flakiness.metrics.retries` must be 10 or more, got NaN.',
+      flakiness: { retake: { retries: Number.NaN } },
+      message: '`flakiness.retake.retries` must be 2 or more, got NaN.',
     },
   ])(
     'should reject $flakiness before any capture step runs',
@@ -285,16 +280,34 @@ describe('createScreenshotFunction', () => {
       await expect(result).rejects.toThrow(RangeError);
       await expect(result).rejects.toThrow(message);
 
-      expect(mockAdapter.getParameters).not.toHaveBeenCalled();
       expect(prepareCapture).not.toHaveBeenCalled();
       expect(mockAdapter.waitForStable).not.toHaveBeenCalled();
       expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
     },
   );
 
+  test('should not reject a small retake count for a skipped story', async () => {
+    mockAdapter.getParameters = vi
+      .fn<NonNullable<Adapter['getParameters']>>()
+      .mockResolvedValue({ skip: true });
+
+    const screenshotFn = createScreenshotFunction(mockAdapter);
+
+    await screenshotFn(
+      { id: 'page-1' },
+      { testId: 'test-1' },
+      { flakiness: { retake: { retries: 1 } } },
+    );
+
+    expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+  });
+
+  // The mock waitForStable never reads metrics, like the adapters outside
+  // Chromium, so a small metrics count must not stop the capture.
   test.each([
     { retake: { retries: 2 }, metrics: { retries: 10 } },
     { retake: { enabled: false, retries: 0 } },
+    { metrics: { retries: 5 } },
     { metrics: { enabled: false, retries: 0 } },
   ])('should accept flakiness options %o', async (flakiness) => {
     const screenshotFn = createScreenshotFunction(mockAdapter);

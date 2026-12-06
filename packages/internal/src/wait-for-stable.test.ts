@@ -39,11 +39,44 @@ describe('waitForStableMetrics', () => {
     expect(getMetrics).toHaveBeenCalledTimes(MIN_STABLE_METRICS_RETRIES);
   });
 
-  test('should never confirm a static page with fewer readings', async () => {
-    const { session } = createStaticSession();
+  test('should time out on a page that keeps changing', async () => {
+    let nodes = 0;
+    const session = {
+      send: (method: string) =>
+        method === 'Performance.getMetrics'
+          ? Promise.resolve({ metrics: [{ name: 'Nodes', value: nodes++ }] })
+          : Promise.resolve(undefined),
+    } as CDPSession;
 
     await expect(
-      waitForStableMetrics(session, MIN_STABLE_METRICS_RETRIES - 1, 'story'),
+      waitForStableMetrics(session, MIN_STABLE_METRICS_RETRIES, 'story'),
     ).rejects.toThrow(MetricsTimeoutError);
   });
+
+  test.each([
+    {
+      retries: MIN_STABLE_METRICS_RETRIES - 1,
+      message:
+        '`flakiness.metrics.retries` must be 10 or more, got 9. Metrics monitoring needs 10 readings to confirm that even a static page is stable. To skip metrics monitoring, set `flakiness.metrics.enabled` to `false`.',
+    },
+    {
+      retries: 0,
+      message: '`flakiness.metrics.retries` must be 10 or more, got 0.',
+    },
+    {
+      retries: Number.NaN,
+      message: '`flakiness.metrics.retries` must be 10 or more, got NaN.',
+    },
+  ])(
+    'should reject $retries retries before reading any metric',
+    async ({ retries, message }) => {
+      const { session, getMetrics } = createStaticSession();
+
+      const result = waitForStableMetrics(session, retries, 'story');
+      await expect(result).rejects.toThrow(RangeError);
+      await expect(result).rejects.toThrow(message);
+
+      expect(getMetrics).not.toHaveBeenCalled();
+    },
+  );
 });

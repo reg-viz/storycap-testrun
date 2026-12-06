@@ -11,7 +11,10 @@ every capture fail, even of a static story, with `RetakeExceededError` or
 `MetricsTimeoutError` and no hint that the value was the cause. With `retries: 1`
 the image was also written before the error.
 
-These values are now rejected with a `RangeError` before any capture step runs.
-The message gives the minimum and says that `flakiness.retake.enabled: false` or
-`flakiness.metrics.enabled: false` turns the check off. When a check is disabled,
-its `retries` is not checked. The README states both minimums.
+These values now fail with a `RangeError` that gives the minimum and says that
+`flakiness.retake.enabled: false` or `flakiness.metrics.enabled: false` turns the
+check off. A small `retake.retries` is rejected before the capture starts. A
+small `metrics.retries` is rejected when metrics monitoring starts, so it is
+still accepted where monitoring is skipped (browsers other than Chromium).
+Skipped stories and disabled checks are not affected. The README states both
+minimums.
