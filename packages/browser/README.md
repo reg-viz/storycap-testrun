@@ -392,7 +392,7 @@ When set to `true`, the capture waits for requests that are still in flight, see
 - Fetch and XHR requests hold it until no request has started or finished for [`flakiness.network.quietPeriod`](#flakinessnetworkquietperiod), because a story showing a loading state may leave one pending on purpose.
 - EventSource, WebSocket and media requests stay open, so they are not waited for.
 
-Requests are tracked from the start of each capture, after the story has rendered, so a request the story started before that is not seen. Images in the page that are still loading are waited for anyway, except `loading="lazy"` ones; a font, a CSS background image or a fetch that started before the capture is not.
+Requests are tracked from the start of each capture, after the story has rendered, so a request the story started before that is not seen. Images in the page that are still loading are waited for anyway, except `loading="lazy"` ones, and so are web fonts still loading, through `document.fonts.ready`; a CSS background image or a fetch that started before the capture is not.
 
 Works only in Chromium. In other browsers it is skipped without a warning.
 
@@ -420,7 +420,7 @@ Keep it well below the test framework's timeout, since the capture also spends t
 Before the checks start, every capture waits until no request has finished for 500 ms, so it takes at least 500 ms. Set this to `false` to skip that wait when the wait for in-flight requests runs (Chromium with `flakiness.network.enabled`); elsewhere it is kept, because it is then the only wait for the network.
 
 > [!WARNING]
-> Skipping it makes captures faster but can change images that are correct today. Requests are tracked only from the start of the capture, so this wait is what covers the requests the story started while rendering. Without it, a story is captured before its content appears when that content waits for a fetch, a font or a CSS background image the story started before the capture, or for a timer within those 500 ms. A `<img>` still loading is waited for either way.
+> Skipping it makes captures faster but can change images that are correct today. Requests are tracked only from the start of the capture, so this wait is what covers the requests the story started while rendering. Without it, a story is captured before its content appears when that content waits for a fetch or a CSS background image the story started before the capture, or for a timer within those 500 ms. An `<img>` still loading (except `loading="lazy"` ones) and a web font still loading are waited for either way.
 
 ### `flakiness.retake.enabled`
 

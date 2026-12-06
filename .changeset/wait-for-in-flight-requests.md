@@ -36,9 +36,10 @@ New option `flakiness.network.minimumWait: false` in
 `@storycap-testrun/browser` skips the 500 ms every capture waited for no
 request to finish before the checks. It makes captures faster, but can change
 images of stories whose content appears on a timer within that time, or waits
-for a fetch, a font or a CSS background image the story started before the
-capture (requests are tracked only from the start of the capture; a loading
-`<img>` is still waited for), so it is off by default. It applies only while the wait for in-flight requests runs.
+for a fetch or a CSS background image the story started before the capture
+(requests are tracked only from the start of the capture; a loading `<img>`
+that is not `loading="lazy"`, and a loading web font, are still waited for),
+so it is off by default. It applies only while the wait for in-flight requests runs.
 It has no effect in `@storycap-testrun/node`, whose only fixed wait is the
 test-runner's `networkidle` step after a page load: the story of that capture
 renders before requests are tracked, so the step stays.
