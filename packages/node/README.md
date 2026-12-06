@@ -200,7 +200,7 @@ The number of times to repeat capturing the screenshot until the hash values of 
 Hooks for interrupting processes before and after screenshot capture. Please specify an object that implements the following interface.
 
 ```typescript
-export type BrowserScreenshotHook = {
+export type NodeScreenshotHook = {
   setup?: (page: Page, context: NodeScreenshotContext) => Promise<void>;
   preCapture?: (page: Page, context: NodeScreenshotContext) => Promise<void>;
   postCapture?: (
@@ -213,29 +213,39 @@ export type BrowserScreenshotHook = {
 
 Each is executed in the following lifecycle:
 
-| Method        | Description                                                 |
-| :------------ | :---------------------------------------------------------- |
-| `setup`       | Immediately after the `screenshot` function is executed     |
-| `preCapture`  | After `waitForPageReady` is executed                        |
-| `postCapture` | After the screenshot is captured, before the image is saved |
+| Method        | Description                                             |
+| :------------ | :------------------------------------------------------ |
+| `setup`       | Immediately after the `screenshot` function is executed |
+| `preCapture`  | After `waitForPageReady` is executed                    |
+| `postCapture` | After the screenshot is saved to `filepath`             |
 
 The built-in functions like Masking and Removal are implemented using Hooks.
 
-### `fullPage`
+### `image.fullPage`
 
 **Type:** `boolean`  
 **Default:** `true`
 
 See [Page | Playwright][playwright-screenshot].
 
-### `omitBackground`
+The image options are nested under `image`:
+
+```typescript
+screenshot(page, context, {
+  image: {
+    fullPage: false,
+  },
+});
+```
+
+### `image.omitBackground`
 
 **Type:** `boolean`  
 **Default:** `false`
 
 See [Page | Playwright][playwright-screenshot].
 
-### `scale`
+### `image.scale`
 
 **Type:** `'css' | 'device'`  
 **Default:** `'device'`

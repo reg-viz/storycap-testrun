@@ -369,29 +369,39 @@ export type BrowserScreenshotHook = {
 
 Each is executed in the following lifecycle:
 
-| Method        | Description                                                 |
-| :------------ | :---------------------------------------------------------- |
-| `setup`       | Immediately after the `screenshot` function is executed     |
-| `preCapture`  | After stability checks are completed                        |
-| `postCapture` | After the screenshot is captured, before the image is saved |
+| Method        | Description                                             |
+| :------------ | :------------------------------------------------------ |
+| `setup`       | Immediately after the `screenshot` function is executed |
+| `preCapture`  | After stability checks are completed                    |
+| `postCapture` | After the screenshot is saved to `filepath`             |
 
 The built-in functions like Masking and Removal are implemented using Hooks.
 
-### `fullPage`
+### `image.fullPage`
 
 **Type:** `boolean`  
 **Default:** `true`
 
 See [Page | Playwright][playwright-screenshot].
 
-### `omitBackground`
+The image options are nested under `image`:
+
+```typescript
+await screenshot(page, context, {
+  image: {
+    fullPage: false,
+  },
+});
+```
+
+### `image.omitBackground`
 
 **Type:** `boolean`  
 **Default:** `false`
 
 See [Page | Playwright][playwright-screenshot].
 
-### `scale`
+### `image.scale`
 
 **Type:** `'css' | 'device'`  
 **Default:** `'device'`
@@ -447,7 +457,7 @@ Removes elements corresponding to the CSS selector.
 **Type:** `boolean`
 **Default:** `true`
 
-Captures the full scrollable content when `true`. When `false`, captures only the viewport area. Can be set per-story to override the global default set in `screenshot()` options.
+Captures the full scrollable content when `true`. When `false`, captures only the viewport area. Can be set per-story to override the global [`image.fullPage`](#imagefullpage) option.
 
 ```typescript
 export const ViewportOnly = {
