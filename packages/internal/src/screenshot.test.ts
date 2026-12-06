@@ -685,6 +685,74 @@ describe('createScreenshotFunction', () => {
       expect(mockAdapter.waitForStable).not.toHaveBeenCalled();
     });
 
+    test('should wait for loading images and fonts before each screenshot', async () => {
+      const waitForLoadingResources = vi
+        .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+        .mockResolvedValue([]);
+      mockAdapter.waitForLoadingResources = waitForLoadingResources;
+
+      await run(null, { network: { timeout: 2000 } });
+
+      const takes = vi.mocked(mockAdapter.takeScreenshot).mock
+        .invocationCallOrder;
+      const waits = waitForLoadingResources.mock.invocationCallOrder;
+      expect(takes.length).toBeGreaterThan(0);
+      expect(waits).toHaveLength(takes.length);
+      waits.forEach((wait, i) => {
+        expect(wait).toBeLessThan(takes[i] ?? 0);
+      });
+      const timeout = waitForLoadingResources.mock.calls[0]?.[1].timeout;
+      expect(timeout).toBeGreaterThan(0);
+      expect(timeout).toBeLessThanOrEqual(2000);
+    });
+
+    test('should not wait for loading images and fonts when the story turns network off', async () => {
+      const waitForLoadingResources = vi
+        .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+        .mockResolvedValue([]);
+      mockAdapter.waitForLoadingResources = waitForLoadingResources;
+
+      await run({ network: { enabled: false } }, undefined);
+
+      expect(waitForLoadingResources).not.toHaveBeenCalled();
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
+    });
+
+    test('should warn once when images or fonts are still loading at the timeout', async () => {
+      const warn = vi.fn<NonNullable<Adapter['warn']>>();
+      mockAdapter.warn = warn;
+      mockAdapter.waitForLoadingResources = vi
+        .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+        .mockResolvedValue(['http://127.0.0.1/a.png', 'font "Late"']);
+
+      await run(null, { network: { timeout: 2000 } });
+
+      expect(vi.mocked(mockAdapter.takeScreenshot).mock.calls.length).toBe(2);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        '[storycap-testrun] "test-id" was captured with 2 image(s) or font(s) still loading after `flakiness.network.timeout` (2000 ms): http://127.0.0.1/a.png, font "Late"',
+      );
+    });
+
+    test('should share the timeout with waitForStable, so a resource that never loads holds the story once', async () => {
+      const warn = vi.fn<NonNullable<Adapter['warn']>>();
+      mockAdapter.warn = warn;
+      mockAdapter.waitForStable = vi
+        .fn<Adapter['waitForStable']>()
+        .mockImplementation(
+          () => new Promise((resolve) => setTimeout(resolve, 30)),
+        );
+      const waitForLoadingResources = vi
+        .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+        .mockResolvedValue(['http://127.0.0.1/never.png']);
+      mockAdapter.waitForLoadingResources = waitForLoadingResources;
+
+      await run(null, { network: { timeout: 10 } });
+
+      expect(waitForLoadingResources.mock.calls[0]?.[1].timeout).toBe(0);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
     test('should capture once when the story turns retake off', async () => {
       mockAdapter.createHash = vi
         .fn<Adapter['createHash']>()

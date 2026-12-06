@@ -392,7 +392,7 @@ When set to `true`, the capture waits for requests that are still in flight, see
 - Fetch and XHR requests hold it until no request has started or finished for [`flakiness.network.quietPeriod`](#flakinessnetworkquietperiod), because a story showing a loading state may leave one pending on purpose.
 - EventSource, WebSocket and media requests stay open, so they are not waited for.
 
-Requests are tracked from the start of each capture, after the story has rendered, so a request the story started before that is not seen. Images in the page that are still loading are waited for anyway, except `loading="lazy"` ones, and so are web fonts still loading, through `document.fonts.ready`; a CSS background image or a fetch that started before the capture is not.
+Requests are tracked from the start of each capture, after the story has rendered, so a request the story started before that is not seen. Images in the page that are still loading are waited for anyway, except `loading="lazy"` ones, and so are web fonts still loading; a CSS background image or a fetch that started before the capture is not. Right before each screenshot, images and web fonts still loading are waited for again, within what is left of the timeout, so that an element that mounts after the wait has ended, like one shown by a timer, is not captured with its image missing or its text in the fallback font. Content that appears only after the screenshot is taken is not waited for; use the [`delay`](#delay) parameter for it.
 
 Works only in Chromium. In other browsers it is skipped without a warning.
 

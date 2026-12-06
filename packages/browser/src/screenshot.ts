@@ -25,7 +25,7 @@ import type {
   WarnParams,
   WarnResult,
 } from './vitest-plugin';
-import { waitForStable } from './wait-for-stable';
+import { waitForLoadingResources, waitForStable } from './wait-for-stable';
 
 declare module 'vitest/browser' {
   interface BrowserCommands {
@@ -219,6 +219,8 @@ export const createBrowserScreenshotAdapter = (): ScreenshotAdapter<
   waitForStable: async (_, context, options) => {
     await waitForStable(context, options);
   },
+
+  waitForLoadingResources: (_page, options) => waitForLoadingResources(options),
 
   takeScreenshot: async (_page, filepath, options) => {
     return commands.__storycap_takeScreenshot(filepath, {

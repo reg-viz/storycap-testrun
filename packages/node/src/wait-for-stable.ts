@@ -35,6 +35,41 @@ const memoize = <T>(
 };
 
 /**
+ * Waits up to `timeout` ms for the images and web fonts in the page that are
+ * still loading, and returns the ones still loading after it. Chromium only,
+ * like the wait for in-flight requests.
+ */
+export const waitForLoadingResources = async (
+  page: Page,
+  { timeout, signal }: { timeout: number; signal?: AbortSignal | undefined },
+): Promise<string[]> => {
+  if (page.context().browser()?.browserType().name() !== 'chromium') {
+    return [];
+  }
+  const deadline = performance.now() + timeout;
+  for (;;) {
+    const loading = await page.evaluate(() => {
+      // Text that has just mounted starts loading its font only once it is
+      // laid out, which reading its layout does at once.
+      document.documentElement.getBoundingClientRect();
+      return [
+        ...Array.from(document.images)
+          .filter((image) => !image.complete && image.loading !== 'lazy')
+          .map((image) => image.currentSrc || image.src),
+        ...Array.from(document.fonts)
+          .filter((font) => font.status === 'loading')
+          .map((font) => `font "${font.family.replace(/^["']|["']$/g, '')}"`),
+      ];
+    });
+    if (loading.length === 0 || performance.now() >= deadline) {
+      return loading;
+    }
+    signal?.throwIfAborted();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+};
+
+/**
  * Waits for the page to be ready, then for in-flight requests and metrics
  * monitoring (Chromium only), using Playwright. `network.minimumWait` is not
  * read: the 500 ms `networkidle` step of the test-runner's page-ready wait

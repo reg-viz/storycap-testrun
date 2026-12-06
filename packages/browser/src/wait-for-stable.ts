@@ -91,6 +91,46 @@ const getLoadingImages = (): string[] =>
     .map((image) => image.currentSrc || image.src);
 
 /**
+ * Returns the web fonts in the document that are still loading. A font starts
+ * loading when text using it is laid out, and its request reaches the tracker
+ * only through a CDP event that can arrive after the final check, so the
+ * text would be captured in the fallback font.
+ */
+const getLoadingFonts = (): string[] =>
+  Array.from(document.fonts)
+    .filter((font) => font.status === 'loading')
+    .map((font) => `font "${font.family.replace(/^["']|["']$/g, '')}"`);
+
+/**
+ * Waits up to `timeout` ms for the images and web fonts in the page that are
+ * still loading, and returns the ones still loading after it. Chromium only,
+ * like the wait for in-flight requests.
+ */
+export const waitForLoadingResources = async ({
+  timeout,
+  signal,
+}: {
+  timeout: number;
+  signal?: AbortSignal | undefined;
+}): Promise<string[]> => {
+  if (server.browser !== 'chromium') {
+    return [];
+  }
+  const deadline = performance.now() + timeout;
+  for (;;) {
+    // Text that has just mounted starts loading its font only once it is
+    // laid out, which reading its layout does at once.
+    document.documentElement.getBoundingClientRect();
+    const loading = [...getLoadingImages(), ...getLoadingFonts()];
+    if (loading.length === 0 || performance.now() >= deadline) {
+      return loading;
+    }
+    signal?.throwIfAborted();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+};
+
+/**
  * Waits for the page to be ready, then for in-flight requests and metrics
  * monitoring (Chromium only)
  */
@@ -139,6 +179,7 @@ export const waitForStable = async (
         getBlockingRequests: waitsForRequests
           ? () => [
               ...getLoadingImages(),
+              ...getLoadingFonts(),
               ...(tracker?.getBlockingRequests(network.quietPeriod) ?? []),
             ]
           : null,

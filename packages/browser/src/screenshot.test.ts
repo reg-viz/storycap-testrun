@@ -11,7 +11,7 @@ import {
   screenshot,
   toSafeFilename,
 } from './screenshot';
-import type { waitForStable } from './wait-for-stable';
+import type { waitForLoadingResources, waitForStable } from './wait-for-stable';
 
 type Commands = typeof commands;
 type SetupHook = NonNullable<BrowserScreenshotHook['setup']>;
@@ -61,6 +61,9 @@ vi.mock('./hooks/masking', () => ({
 
 vi.mock('./wait-for-stable', () => ({
   waitForStable: vi.fn<typeof waitForStable>().mockResolvedValue(undefined),
+  waitForLoadingResources: vi
+    .fn<typeof waitForLoadingResources>()
+    .mockResolvedValue([]),
 }));
 
 // Mock crypto.subtle for hash function

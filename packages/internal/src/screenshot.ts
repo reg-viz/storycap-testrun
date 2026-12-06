@@ -493,6 +493,18 @@ export type ScreenshotAdapter<
   warn?: (message: string) => Promise<void> | void;
 
   /**
+   * Waits up to `timeout` ms for images and web fonts in the page that are
+   * still loading, and resolves with the ones still loading after it. Called
+   * right before each screenshot while `flakiness.network.enabled`, because
+   * an element that mounts after `waitForStable` returns starts its requests
+   * too late for that wait.
+   */
+  waitForLoadingResources?: (
+    page: Page,
+    options: { timeout: number; signal?: AbortSignal },
+  ) => Promise<string[]>;
+
+  /**
    * Prepares the capture environment before hooks run (e.g., adjust viewport/iframe).
    * Called before hooks.setup() so that all user hooks see the correct layout.
    * `viewport` carries the per-story viewport override, if any.
@@ -793,6 +805,10 @@ export const createScreenshotFunction = <
 
       await step(() => processor.setup(page, ctx));
 
+      // The waits for requests before each screenshot share this deadline
+      // with `waitForStable`, so a request that never finishes holds the
+      // story for `flakiness.network.timeout` once, not once per screenshot.
+      const networkDeadline = performance.now() + flakiness.network.timeout;
       await step(() =>
         adapter.waitForStable(page, ctx, {
           metrics: flakiness.metrics,
@@ -830,9 +846,33 @@ export const createScreenshotFunction = <
         ...(params.scale != null && { scale: params.scale }),
       };
 
+      const { waitForLoadingResources } = adapter;
+      let warnedLoading = false;
+      const waitForLoading = async (): Promise<void> => {
+        if (!flakiness.network.enabled || waitForLoadingResources == null) {
+          return;
+        }
+        const timeout = Math.max(0, networkDeadline - performance.now());
+        const loading = await waitForLoadingResources(page, {
+          timeout,
+          ...(signal != null && { signal }),
+        });
+        // With no time left, `waitForStable` has already warned.
+        if (loading.length > 0 && timeout > 0 && !warnedLoading) {
+          warnedLoading = true;
+          const message = `[storycap-testrun] "${ctx.id}" was captured with ${loading.length} image(s) or font(s) still loading after \`flakiness.network.timeout\` (${flakiness.network.timeout} ms): ${loading.join(', ')}`;
+          if (warn != null) {
+            await warn(message);
+          } else {
+            console.warn(message);
+          }
+        }
+      };
+
       await step(() =>
         retakeScreenshotIfNeeded(
           async () => {
+            await waitForLoading();
             return adapter.takeScreenshot(page, filepath, {
               ...imageOptions,
               type,

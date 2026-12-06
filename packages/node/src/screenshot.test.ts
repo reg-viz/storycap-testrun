@@ -7,7 +7,7 @@ import type { createMaskingHook } from './hooks/masking';
 import type { createRemovalHook } from './hooks/removal';
 import type { NodeScreenshotHook } from './hooks/types';
 import { createNodeScreenshotAdapter } from './screenshot';
-import type { waitForStable } from './wait-for-stable';
+import type { waitForLoadingResources, waitForStable } from './wait-for-stable';
 
 type SetupHook = NonNullable<NodeScreenshotHook['setup']>;
 type MockHash = { update: (data: string) => MockHash; digest: () => string };
@@ -43,6 +43,9 @@ vi.mock('./hooks/masking', () => ({
 
 vi.mock('./wait-for-stable', () => ({
   waitForStable: vi.fn<typeof waitForStable>().mockResolvedValue(undefined),
+  waitForLoadingResources: vi
+    .fn<typeof waitForLoadingResources>()
+    .mockResolvedValue([]),
 }));
 
 vi.mock('node:crypto', () => ({

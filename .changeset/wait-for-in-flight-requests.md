@@ -17,9 +17,12 @@ the metrics check, and repeats both until they settle at the same time.
   pending on purpose, like a loading state, is not held until the timeout.
 - `flakiness.network.timeout` (10000 ms) bounds the wait. When it passes, the
   screenshot is taken anyway and a warning lists the requests still in flight.
-- In `@storycap-testrun/browser`, `<img>` elements still loading are waited
-  for too, since requests are tracked from the start of each capture and the
-  requests of a story's first render are not seen.
+- In `@storycap-testrun/browser`, `<img>` elements and web fonts still
+  loading are waited for too, since requests are tracked from the start of
+  each capture and the requests of a story's first render are not seen.
+- Right before each screenshot, in both packages, `<img>` elements and web
+  fonts still loading are waited for again, within what is left of the
+  timeout, for an element that mounts after the wait above has ended.
 
 This only makes the wait longer, so only images captured while something was
 still loading change. In other browsers than Chromium nothing changes.
@@ -50,3 +53,5 @@ change the wait for one story.
 For adapter implementors: `ScreenshotAdapter.waitForStable` now receives
 `{ metrics, network, signal }` instead of `{ enabled, retries, signal }`, and
 the `CDPSession` type also requires `on` and `off` for the `Network` events.
+The new optional `ScreenshotAdapter.waitForLoadingResources` is called before
+each screenshot while `flakiness.network.enabled`.
