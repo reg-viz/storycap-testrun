@@ -14,7 +14,8 @@ could compare the unverified frame, or accept it as a new baseline.
 directory of the output path (`.storycap-<random>.tmp`) and moves it to the
 output path only after two consecutive takes match. When the takes never
 match, a take fails, or the Vitest hook calling `screenshot()` times out, the
-temporary file is removed and the output path is left as it was; a timeout
+temporary file is removed and nothing is moved to the output path (an image
+an earlier run left there is removed when the capture starts); a timeout
 during the move of a verified image still leaves that image. A temporary
 file the page could not remove, such as after a timeout in the last story of
 a test file, is removed when Vitest closes, or when its process exits after
@@ -25,6 +26,6 @@ The image format is still chosen by the output path's extension.
 `ScreenshotAdapter` in `@storycap-testrun/internal` gains the optional
 `moveScreenshot` and `removeScreenshot` members that do this, and
 `isTemporaryScreenshotFilepath` to check that a move keeps a temporary file in
-the directory it was taken in. An adapter without these members, such as
+the directory it was taken in. An adapter without `moveScreenshot`, such as
 the one in `@storycap-testrun/node`, still writes every take to the output
-path.
+path, and removes it with `removeScreenshot` when the capture fails.

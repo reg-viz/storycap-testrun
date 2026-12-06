@@ -817,8 +817,11 @@ const removeScreenshot: BrowserCommand<RemoveScreenshotParams> = async (
     writtenScreenshots.delete(filepath);
     return;
   }
-  if (resolvedScreenshots.has(path.resolve(filepath))) {
-    await fs.rm(filepath, { force: true });
+  // The checked string is the one removed: given `L/../X.png`, the file
+  // system would follow a symbolic link `L` instead of dropping it.
+  const resolved = path.resolve(filepath);
+  if (resolvedScreenshots.has(resolved)) {
+    await fs.rm(resolved, { force: true });
   }
 };
 

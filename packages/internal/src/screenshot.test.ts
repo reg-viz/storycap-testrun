@@ -2645,6 +2645,23 @@ describe('createScreenshotFunction', () => {
       mockAdapter.cleanupCapture = cleanupCapture;
     });
 
+    test('should stop when it aborts while the image at the output path is removed', async () => {
+      mockAdapter.removeScreenshot = vi
+        .fn<NonNullable<Adapter['removeScreenshot']>>()
+        .mockImplementation(async () => {
+          controller.abort(timeoutError);
+        });
+
+      await expect(
+        createScreenshotFunction(mockAdapter)(
+          { id: 'page-1' },
+          { testId: 'test-1' },
+        ),
+      ).rejects.toBe(timeoutError);
+
+      expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+    });
+
     test('should stop while waiting for loading images and fonts and write nothing', async () => {
       const preCapture = vi.fn<NonNullable<Hook['preCapture']>>();
       mockAdapter.waitForLoadingResources = vi

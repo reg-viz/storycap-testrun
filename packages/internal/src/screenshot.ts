@@ -892,6 +892,14 @@ export const createScreenshotFunction = <
     options: ScreenshotOptions<Page, Context> = {},
   ): Promise<void> => {
     const opts = resolveScreenshotOptions(options);
+    // A signal that is already aborted belongs to an earlier failure of this
+    // test (its own timeout, a cancelled run), not to this call. Honoring it
+    // would stop the capture `captureFailed` asks for of a story that timed
+    // out. Read before the first wait, so that this call's own timeout during
+    // that wait is not taken for an earlier one.
+    const providedSignal = adapter.getSignal?.(context);
+    const signal = providedSignal?.aborted ? undefined : providedSignal;
+
     const ctx = adapter.createContext(context);
     if (!opts.captureFailed && adapter.hasFailed?.(context) === true) {
       // The story fails, so an image from an earlier run must not pass for
@@ -917,7 +925,8 @@ export const createScreenshotFunction = <
       isValidSelector:
         isValidSelector && ((selector) => isValidSelector(page, selector)),
     }).catch(async (error: unknown) => {
-      // Whether the story is skipped is not known yet, but it fails all the same.
+      // The story fails, so its image goes as with any other failure. A valid
+      // `skip: true` is checked alone and never gets here.
       await adapter
         .resolveFilepath(ctx)
         .then((filepath) => removeScreenshot?.(page, filepath))
@@ -1080,12 +1089,6 @@ export const createScreenshotFunction = <
       nameHookErrors(hook, index),
     );
     const hooks = [...builtInHooks, ...userHooks];
-
-    // A signal that is already aborted belongs to an earlier failure of this
-    // test (its own timeout, a cancelled run), not to this call. Honoring it
-    // would stop the capture `captureFailed` asks for of a story that timed out.
-    const providedSignal = adapter.getSignal?.(context);
-    const signal = providedSignal?.aborted ? undefined : providedSignal;
 
     const { mask } = params;
     if (mask != null && countElements != null) {

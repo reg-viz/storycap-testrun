@@ -21,9 +21,7 @@ whose take or `setup`/`preCapture` hook fails, or, in browser, whose Vitest
 hook times out, leaves no image at its output path, so reg-suit reports it as
 deleted. A story that is not captured because its test already failed (the
 default without `captureFailed`) also has the image an earlier run left
-removed; with `--retry`, an attempt that passes writes its image again. Before,
-that image stayed, and the README advised starting from an empty output
-directory. In `@storycap-testrun/node`, this needs `@storybook/test-runner`
+removed; with `--retry`, an attempt that passes writes its image again. In `@storycap-testrun/node`, this needs `@storybook/test-runner`
 0.21.0 or later, which reports the failure; with an earlier version the story
 is captured as before. Stories that pass keep the same images at the same
 paths, and a story skipped with `skip: true` keeps the image from an earlier

@@ -24,7 +24,8 @@ for it:
   (`@storybook/test-runner` 0.21.0 and later; earlier versions capture every
   story as before).
 
-An image an earlier run wrote at the same path is not removed.
+An image an earlier run wrote at the same path is removed, so it is not
+compared as this run's result.
 
 Set the new `captureFailed` option to `true` to capture failed stories as
 before, for example to see the broken state while debugging:
