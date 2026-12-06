@@ -184,11 +184,11 @@ settings:
 catalogs:
   default:
     playwright:
-      specifier: 1.65.0
-      version: 1.65.0
+      specifier: 1.65.1
+      version: 1.65.1
 
 overrides:
-  playwright-core: 1.65.0
+  playwright-core: 1.65.1
 
 importers:
 
@@ -226,7 +226,7 @@ importers:
         version: 1.95.0
       playwright:
         specifier: 'catalog:'
-        version: 1.65.0
+        version: 1.65.1
       rimraf:
         specifier: 6.1.4
         version: 6.1.4
@@ -254,7 +254,7 @@ importers:
     devDependencies:
       '@vitest/browser-playwright':
         specifier: 5.1.2
-        version: 5.1.2(playwright@1.65.0)(vite@7.1.10(@types/node@22.20.7)(jiti@2.6.1)(yaml@2.9.0))(vitest@5.1.2)
+        version: 5.1.2(playwright@1.65.1)(vite@7.1.10(@types/node@22.20.7)(jiti@2.6.1)(yaml@2.9.0))(vitest@5.1.2)
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@types/node@22.20.7)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(happy-dom@21.0.4)(vite@7.1.10(@types/node@22.20.7)(jiti@2.6.1)(yaml@2.9.0))
@@ -268,7 +268,7 @@ importers:
         version: link:../internal
       playwright:
         specifier: '*'
-        version: 1.65.0
+        version: 1.65.1
     devDependencies:
       '@storybook/test-runner':
         specifier: 0.23.0
@@ -3177,13 +3177,13 @@ packages:
     resolution: {integrity: sha512-HRDzbaKjC+AOWVXxAU/x54COGeIv9eb+6CkDSQoNTt4XyWoIJvuPsXizxu/Fr23EiekbtZwmh1IcIG/l/a10GQ==}
     engines: {node: '>=8'}
 
-  playwright-core@1.65.0:
-    resolution: {integrity: sha512-vNSKgH6YqtN7cdT/L334zo0a+YwkrpicyrHJlWWPIm/Q+Nn2SWInil01oT0mbu96U4GgoRtCYQD9CzJQgju+lA==}
+  playwright-core@1.65.1:
+    resolution: {integrity: sha512-hqPpz7blSMPxWVdoeE1yiBSzXsKiVOd2k+kjCvmUywD2GPO2Dd9HfcWnq9NN0GHbNZDFgZ9JfBFr+X5/BLo0qw==}
     engines: {node: '>=20'}
     hasBin: true
 
-  playwright@1.65.0:
-    resolution: {integrity: sha512-F3AMWcR44qMBt4kq+6Kb6mX7bjGXshktKFOPULd7reED6ZJWevjbNRqysP7q+AATE9kdPEZBibex1BYsvpVoeA==}
+  playwright@1.65.1:
+    resolution: {integrity: sha512-vJ1FuoOrNwOKHUIVEvSt3jT1L+wjjDpwhwIstKtfvTh8XIG4FG4bIFuvNdMxi81LGfAhUgUZleVFaOLY4RIUUw==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -3753,18 +3753,6 @@ packages:
 
   ws@8.21.3:
     resolution: {integrity: sha512-201TZ/kPWxoPr/OKWjquZR1SWKXcvxdH+e1xrx89b3YbmzLMFCLfnaG1HFIgWzJOEWZ7MvpK++odZufgYR50Rw==}
-    engines: {node: '>=10.0.0'}
-    peerDependencies:
-      bufferutil: ^4.0.1
-      utf-8-validate: '>=5.0.2'
-    peerDependenciesMeta:
-      bufferutil:
-        optional: true
-      utf-8-validate:
-        optional: true
-
-  ws@8.22.1:
-    resolution: {integrity: sha512-oyL6OPYme/CmiFvNuGzeoxCJ4nOrZE2O1FwM9MWM1AsGri6nLXB2pg+lNA8aLeXMSav0J6eIVS1j6vUPzUtK9g==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -4864,7 +4852,7 @@ snapshots:
       jest-serializer-html: 7.1.0
       jest-watch-typeahead: 2.2.2(jest@29.7.0(@types/node@22.20.7)(supports-color@8.1.1))
       nyc: 15.1.0(supports-color@8.1.1)
-      playwright: 1.65.0
+      playwright: 1.65.1
       storybook: 9.1.13(@testing-library/dom@10.4.1)(prettier@3.8.1)(supports-color@8.1.1)(vite@7.1.10(@types/node@22.20.7)(jiti@2.6.1)(yaml@2.9.0))
     transitivePeerDependencies:
       - '@swc/helpers'
@@ -5118,11 +5106,11 @@ snapshots:
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
 
-  '@vitest/browser-playwright@5.1.2(playwright@1.65.0)(vite@7.1.10(@types/node@22.20.7)(jiti@2.6.1)(yaml@2.9.0))(vitest@5.1.2)':
+  '@vitest/browser-playwright@5.1.2(playwright@1.65.1)(vite@7.1.10(@types/node@22.20.7)(jiti@2.6.1)(yaml@2.9.0))(vitest@5.1.2)':
     dependencies:
       '@vitest/browser': 5.1.2(vite@7.1.10(@types/node@22.20.7)(jiti@2.6.1)(yaml@2.9.0))(vitest@5.1.2)
       '@vitest/mocker': 5.1.2(vite@7.1.10(@types/node@22.20.7)(jiti@2.6.1)(yaml@2.9.0))
-      playwright: 1.65.0
+      playwright: 1.65.1
       tinyrainbow: 3.2.0
       vitest: 5.1.2(@types/node@22.20.7)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(happy-dom@21.0.4)(vite@7.1.10(@types/node@22.20.7)(jiti@2.6.1)(yaml@2.9.0))
     transitivePeerDependencies:
@@ -6180,7 +6168,7 @@ snapshots:
       jest-process-manager: 0.4.0(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
       jest-runner: 29.7.0(supports-color@8.1.1)
       nyc: 15.1.0(supports-color@8.1.1)
-      playwright-core: 1.65.0
+      playwright-core: 1.65.1
       rimraf: 3.0.2
       uuid: 8.3.2
     transitivePeerDependencies:
@@ -6716,11 +6704,11 @@ snapshots:
     dependencies:
       find-up: 4.1.0
 
-  playwright-core@1.65.0: {}
+  playwright-core@1.65.1: {}
 
-  playwright@1.65.0:
+  playwright@1.65.1:
     dependencies:
-      playwright-core: 1.65.0
+      playwright-core: 1.65.1
 
   pngjs@7.0.0: {}
 
@@ -6989,7 +6977,7 @@ snapshots:
       esbuild-register: 3.6.0(esbuild@0.25.11)(supports-color@8.1.1)
       recast: 0.23.11
       semver: 7.8.5
-      ws: 8.22.1
+      ws: 8.23.1
     optionalDependencies:
       prettier: 3.8.1
     transitivePeerDependencies:
@@ -7224,7 +7212,7 @@ snapshots:
       why-is-node-running: 3.2.1
     optionalDependencies:
       '@types/node': 22.20.7
-      '@vitest/browser-playwright': 5.1.2(playwright@1.65.0)(vite@7.1.10(@types/node@22.20.7)(jiti@2.6.1)(yaml@2.9.0))(vitest@5.1.2)
+      '@vitest/browser-playwright': 5.1.2(playwright@1.65.1)(vite@7.1.10(@types/node@22.20.7)(jiti@2.6.1)(yaml@2.9.0))(vitest@5.1.2)
       '@vitest/ui': 5.1.2(vitest@5.1.2)
       happy-dom: 21.0.4
     transitivePeerDependencies:
@@ -7293,8 +7281,6 @@ snapshots:
       signal-exit: 3.0.7
 
   ws@8.21.3: {}
-
-  ws@8.22.1: {}
 
   ws@8.23.1: {}
 
