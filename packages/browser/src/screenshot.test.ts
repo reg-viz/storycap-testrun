@@ -9,6 +9,7 @@ import type { BrowserScreenshotHook } from './hooks/types';
 import {
   createBrowserScreenshotAdapter,
   getStorybookViewport,
+  getDefaultStabilityTimeout,
   screenshot,
   toSafeFilename,
 } from './screenshot';
@@ -45,6 +46,7 @@ vi.mock('vitest/browser', () => ({
       .fn<Commands['__storycap_warn']>()
       .mockResolvedValue(undefined),
   },
+  server: { config: { hookTimeout: 30_000 } },
 }));
 
 // Mock the hook modules
@@ -745,6 +747,37 @@ describe('toSafeFilename', () => {
   ])('%j becomes %j', (input, expected) => {
     expect(toSafeFilename(input)).toBe(expected);
   });
+});
+
+describe('getDefaultStabilityTimeout', () => {
+  test('should take 80% of the Vitest hookTimeout the adapter reads', () => {
+    expect(
+      createBrowserScreenshotAdapter().getDefaultStabilityTimeout(),
+    ).toEqual({
+      timeout: 24_000,
+      basis: '80% of the Vitest `hookTimeout` of 30000 ms',
+    });
+  });
+
+  test.each([
+    { hookTimeout: 10_000, timeout: 8000 },
+    { hookTimeout: 1001, timeout: 800 },
+  ])(
+    'should take $timeout ms for a hookTimeout of $hookTimeout ms',
+    ({ hookTimeout, timeout }) => {
+      expect(getDefaultStabilityTimeout(hookTimeout).timeout).toBe(timeout);
+    },
+  );
+
+  test.each([0, -1, Number.POSITIVE_INFINITY])(
+    'should fall back to 80% of the Vitest default for a hookTimeout of %o, which sets no limit',
+    (hookTimeout) => {
+      expect(getDefaultStabilityTimeout(hookTimeout)).toEqual({
+        timeout: 24_000,
+        basis: `80% of the 30000 ms default Vitest \`hookTimeout\`, since the configured \`hookTimeout\` of ${hookTimeout} sets no limit`,
+      });
+    },
+  );
 });
 
 describe('screenshot', () => {

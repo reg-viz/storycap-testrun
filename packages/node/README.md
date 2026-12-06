@@ -212,7 +212,7 @@ When set to `true`, the capture waits for requests that are still in flight, see
 - Fetch and XHR requests hold it until no request has started or finished for [`flakiness.network.quietPeriod`](#flakinessnetworkquietperiod), because a story showing a loading state may leave one pending on purpose.
 - EventSource, WebSocket and media requests stay open, so they are not waited for.
 
-Requests are tracked on each page from the first capture that waits for them, so the requests a later story starts while it renders are seen too. The requests of the story rendered before that are covered only by the test-runner's page-ready wait, whose `networkidle` step waits once after the page loads. A request still in flight when the wait of a capture ends is forgotten, so that it does not hold the next story. A request a story starts after that (during `delay`, hooks or retakes), or that a skipped story or one whose play function fails leaves pending, can hold the next story on the page until it finishes or the timeout passes. Before the screenshot (after [`delay`](#delay), before the preCapture hooks), images and web fonts still loading are waited for again, within what is left of the timeout, so that an element that mounts after the wait has ended is not captured with its image missing or its text in the fallback font. Content that appears only after the screenshot is taken is not waited for; use the [`delay`](#delay) parameter for it.
+Requests are tracked on each page from the first capture that waits for them, so the requests a later story starts while it renders are seen too. The requests of the story rendered before that are covered only by the test-runner's page-ready wait, whose `networkidle` step waits once after the page loads. A request still in flight when the wait of a capture ends is forgotten, so that it does not hold the next story. A request a story starts after that (during `delay`, hooks or retakes), or that a skipped story or one whose play function fails leaves pending, can hold the next story on the page until it finishes or the timeout passes. Before the screenshot (after [`delay`](#delay), before the preCapture hooks), images and web fonts still loading are waited for again, within what is left of the timeout and of [`flakiness.timeout`](#flakinesstimeout), so that an element that mounts after the wait has ended is not captured with its image missing or its text in the fallback font. Content that appears only after the screenshot is taken is not waited for; use the [`delay`](#delay) parameter for it.
 
 Works only in Chromium. In other browsers it is skipped without a warning.
 
@@ -230,7 +230,7 @@ Milliseconds without a request starting or finishing after which pending fetch a
 
 The longest the capture waits for requests, in milliseconds. When it passes, the screenshot is taken anyway, and a warning lists the requests still in flight. Requests that never finish, like an image whose server never answers, make every capture of that story wait this long; turn the wait off for that story with the [`flakiness`](#flakiness) parameter.
 
-Keep it well below the test framework's timeout, since the capture also spends time on metrics monitoring, retakes and hooks: the test-runner's test timeout defaults to 15 s, so a story that waits the full 10 s and takes several seconds more to render can fail with a timeout before the warning.
+Keep it well below the test framework's timeout, since the capture also spends time on metrics monitoring, retakes and hooks: the test-runner's test timeout defaults to 15 s, so a story that waits the full 10 s and takes several seconds more to render can fail with a timeout before the warning. The whole wait, this one included, is also bounded by [`flakiness.timeout`](#flakinesstimeout): when it passes first, the story fails instead of being captured with a warning.
 
 ### `flakiness.network.minimumWait`
 
@@ -264,6 +264,17 @@ The interval in milliseconds before attempting to capture the screenshot again. 
 The number of times to repeat capturing the screenshot until the hash values of the images are identical. A value of 3 or more is recommended to achieve the effect of retries.
 
 Must be `2` or more, because each capture is compared with the one before it. A smaller value is rejected with an error. To capture only once without comparing, set `flakiness.retake.enabled` to `false`.
+
+### `flakiness.timeout`
+
+**Type:** `number`  
+**Default:** `12000`
+
+The time limit in milliseconds for the wait for the page to settle before the screenshot: the page load, the wait for in-flight requests ([`flakiness.network`](#flakinessnetworkenabled)), metrics monitoring, and the check for images and fonts still loading before the preCapture hooks. The [`delay`](#delay) parameter and the retakes ([`flakiness.retake`](#flakinessretakeenabled)) come after it and do not count against it. A story that has not settled by then fails with a `StabilityTimeoutError` that names the story, the limit and where it was set, the images and fonts still loading, and the options that change it, rather than with Jest's `Exceeded timeout of 15000 ms for a test`, which names neither the story nor what to change.
+
+The default is 80% of the test-runner's default test timeout of 15 s, which also covers rendering the story, its play function, the retakes and the hooks. The test-runner does not let the test read its timeout, so if you raise it with `--testTimeout` or `testTimeout` in `test-runner-jest.config.js`, raise this option too.
+
+Must be a number above `0`. Raise it, keeping it below the test timeout, for a story that takes long to settle. The wait for in-flight requests ends by itself after `flakiness.network.timeout` with a warning, so a request that never finishes reaches this limit only when `flakiness.network.timeout` is not below it.
 
 ### `hooks`
 
@@ -416,12 +427,12 @@ The page is resized with Playwright's `page.setViewportSize()` before the `setup
 
 ### `flakiness`
 
-**Type:** `{ metrics?: { enabled?: boolean; retries?: number }; network?: { enabled?: boolean; quietPeriod?: number; timeout?: number; minimumWait?: boolean }; retake?: { enabled?: boolean; interval?: number; retries?: number } }`  
+**Type:** `{ metrics?: { enabled?: boolean; retries?: number }; network?: { enabled?: boolean; quietPeriod?: number; timeout?: number; minimumWait?: boolean }; retake?: { enabled?: boolean; interval?: number; retries?: number }; timeout?: number }`  
 **Default:** None
 
 Overrides the [`flakiness`](#flakinessmetricsenabled) option passed to `screenshot()`, for this story only. Each key you set replaces the same key of the option, and the others keep the option's value. Set a key to `null` to use the option's value again, for example to undo a value from the meta.
 
-The same rules as for the option apply to the merged value: `retake.retries` must be `2` or more while retake is enabled, `metrics.retries` must be `10` or more while metrics monitoring runs, and `network.quietPeriod` and `network.timeout` must be `0` or more while `network.enabled` is `true`.
+The same rules as for the option apply to the merged value: `retake.retries` must be `2` or more while retake is enabled, `metrics.retries` must be `10` or more while metrics monitoring runs, `network.quietPeriod` and `network.timeout` must be `0` or more while `network.enabled` is `true`, and `timeout` must be above `0`.
 
 ```typescript
 export const LoopingVideo = {

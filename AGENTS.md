@@ -69,6 +69,8 @@ Multi-layer approach:
 3. **Hash Retake**: Takes two consecutive screenshots, compares hashes. Retries up to 10 times if they differ
 4. **DOM Readiness** (browser-specific): DOMContentLoaded + load + network idle (the fixed 500 ms wait, skipped by `flakiness.network.minimumWait: false`) + font loading
 
+`flakiness.timeout` bounds the whole wait before the capture (`waitForStable` plus the `waitForLoadingResources` check, not `delay`) and fails the story with `StabilityTimeoutError`. Its default comes from `ScreenshotAdapter.getDefaultStabilityTimeout`, kept below the runner's own timeout: 80% of Vitest's `hookTimeout` in browser, 12 s (80% of the test-runner's 15 s) in node.
+
 ## Code Conventions
 
 - **ESM**: `"type": "module"` throughout. Dual ESM+CJS output via tsdown

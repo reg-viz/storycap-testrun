@@ -154,9 +154,10 @@ export const waitForStable = async (
   // channel that closes with the test file, and an event arriving after that
   // crashes the run.
   const tracker = waitsForRequests ? await trackRequests(session, warn) : null;
-  // An abort (the hook timed out) moves on without waiting for this step, and
-  // after the last story of a file the channel closes soon after, so tracking
-  // stops at once rather than when the loop next checks the signal.
+  // An abort (the hook or the `flakiness.timeout` limit timed out) moves on
+  // without waiting for this step, and after the last story of a file the
+  // channel closes soon after, so tracking stops at once rather than when the
+  // loop next checks the signal.
   const stopTracking = () => {
     void tracker?.dispose().catch(() => {});
   };

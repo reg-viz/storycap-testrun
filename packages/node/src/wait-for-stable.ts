@@ -79,7 +79,7 @@ export const waitForLoadingResources = async (
 export const waitForStable = async (
   page: Page,
   context: NodeScreenshotContext,
-  { metrics, network }: WaitForStableOptions,
+  { metrics, network, signal }: WaitForStableOptions,
 ): Promise<void> => {
   const chromium =
     page.context().browser()?.browserType().name() === 'chromium';
@@ -97,24 +97,30 @@ export const waitForStable = async (
     (await trackers.get(page)?.catch(() => null))?.clear();
   };
 
-  if (!chromium || !(metrics.enabled || network.enabled)) {
-    await waitForPageReady(page);
-    await clearTracker();
-    return;
-  }
+  const wait = async () => {
+    if (!chromium || !(metrics.enabled || network.enabled)) {
+      await waitForPageReady(page);
+      return;
+    }
 
-  const warn = (message: string) => {
-    console.warn(message);
-  };
-  const session = await memoize(sessions, page, () =>
-    page.context().newCDPSession(page),
-  );
-  const tracker = network.enabled
-    ? await memoize(trackers, page, () => trackRequests(session, warn))
-    : null;
+    const warn = (message: string) => {
+      console.warn(message);
+    };
+    const session = await memoize(sessions, page, () =>
+      page.context().newCDPSession(page),
+    );
+    const tracker = network.enabled
+      ? await memoize(trackers, page, () => trackRequests(session, warn))
+      : null;
+    // An abort before the tracker was cached found nothing to clear. After
+    // it was cached, the abort clears it too; clearing twice is harmless.
+    if (signal?.aborted) {
+      tracker?.clear();
+      signal.throwIfAborted();
+    }
 
-  try {
     await waitForPageReady(page);
+    signal?.throwIfAborted();
     await waitForStableRequestsAndMetrics(session, {
       metrics,
       getBlockingRequests:
@@ -123,9 +129,25 @@ export const waitForStable = async (
           : () => tracker.getBlockingRequests(network.quietPeriod),
       timeout: network.timeout,
       errorContextId: context.id,
+      signal,
       warn,
     });
+  };
+
+  // After an abort (the time limit passed) the capture moves on without this
+  // wait, which may end while the next story on the page is being captured,
+  // and clearing then would drop that story's requests. So the tracker is
+  // cleared at the abort instead.
+  const clearOnAbort = () => {
+    void clearTracker();
+  };
+  signal?.addEventListener('abort', clearOnAbort, { once: true });
+  try {
+    await wait();
   } finally {
-    await clearTracker();
+    signal?.removeEventListener('abort', clearOnAbort);
+    if (!signal?.aborted) {
+      await clearTracker();
+    }
   }
 };

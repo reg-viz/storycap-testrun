@@ -38,6 +38,14 @@ export const createNodeScreenshotAdapter = (
     // play function threw; earlier versions never set it.
     hasFailed: (context) => context.hasFailure === true,
 
+    // Jest does not expose the test timeout to the test, so `--testTimeout`
+    // cannot be read and the limit follows the test-runner's default.
+    getDefaultStabilityTimeout: () => ({
+      timeout: 12_000,
+      basis:
+        '80% of the 15000 ms default test timeout of @storybook/test-runner; if you raised `--testTimeout`, raise this too',
+    }),
+
     getParameters: async (page, context) => {
       const { parameters } = await getStoryContext(page, context);
       return parameters['screenshot'] ?? {};

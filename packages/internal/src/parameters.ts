@@ -39,6 +39,7 @@ export type ScreenshotFlakinessParameters = {
     interval?: number | null;
     retries?: number | null;
   } | null;
+  timeout?: number | null;
 };
 
 /**
