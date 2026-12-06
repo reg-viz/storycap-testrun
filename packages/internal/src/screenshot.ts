@@ -1,5 +1,5 @@
 import type { ScreenshotContext } from './context';
-import { RetakeExceededError } from './error';
+import { MetricsTimeoutError, RetakeExceededError } from './error';
 import type { ScreenshotHook } from './hook';
 import { createHookProcessor } from './hook';
 import type {
@@ -11,8 +11,11 @@ import type {
 import { resolveScreenshotParameters } from './parameters';
 import { sleep, type RequiredDeep } from './utility';
 import {
-  validateRetakeOptions,
+  describeSetting,
+  describeStory,
+  validateFlakinessRetries,
   validateScreenshotParameters,
+  type ScreenshotSettingSource,
 } from './validate';
 
 /**
@@ -370,7 +373,9 @@ export type ScreenshotAdapter<
   getSignal?: (context: TContext) => AbortSignal | undefined;
 
   /**
-   * Waits for page metrics to stabilize before screenshot capture
+   * Waits for page metrics to stabilize before screenshot capture. Rejecting
+   * with `MetricsTimeoutError`, or with a `RangeError` for a `retries` count
+   * below the minimum, lets the error name the story and the setting.
    */
   waitForStable: (
     page: Page,
@@ -497,7 +502,72 @@ const noMatchMessage = ({
   name: 'mask' | 'remove';
   selector: string;
 }): string =>
-  `The \`screenshot.${name}\` selector ${JSON.stringify(selector)} in story "${context.name}" (${context.id}) matched no element, so nothing was ${name === 'mask' ? 'masked' : 'removed'}.`;
+  `The \`screenshot.${name}\` selector ${JSON.stringify(selector)} in ${describeStory(context)} matched no element, so nothing was ${name === 'mask' ? 'masked' : 'removed'}.`;
+
+/**
+ * A `flakiness` group (`metrics` or `retake`) as used for one story. Each key
+ * may come from the story or the option independently, so the setting an
+ * error points at is looked up key by key.
+ */
+type FlakinessFailure = {
+  context: ScreenshotContext;
+  retries: number;
+  sourceOf: (
+    key: 'enabled' | 'interval' | 'retries',
+  ) => ScreenshotSettingSource;
+};
+
+const metricsTimeoutMessage = ({
+  context,
+  retries,
+  sourceOf,
+}: FlakinessFailure): string =>
+  `Page metrics of ${describeStory(context)} did not settle in ${Math.ceil(retries)} readings, the count set by the ${describeSetting('flakiness.metrics.retries', sourceOf('retries'))}. If the story takes a while to settle, raise it; if it never settles, as with an endless animation or timer, set the ${describeSetting('flakiness.metrics.enabled', sourceOf('enabled'))} to \`false\` to rely on retake alone.`;
+
+const retakeExceededMessage = ({
+  context,
+  retries,
+  sourceOf,
+}: FlakinessFailure): string =>
+  `Could not capture a stable screenshot of ${describeStory(context)}: no two consecutive captures matched in ${Math.ceil(retries)} captures, the count set by the ${describeSetting('flakiness.retake.retries', sourceOf('retries'))}. If the story takes a while to settle, raise it or the ${describeSetting('flakiness.retake.interval', sourceOf('interval'))}; if a part of the story keeps changing, hide it with the \`screenshot.mask\` parameter or wait for it with the \`screenshot.delay\` parameter.`;
+
+/**
+ * Wraps the hook at `index` in the `hooks` option so that an error it throws
+ * names the hook, the phase, and the story, and keeps the error as `cause`.
+ * The phases are called on `hook` itself, so a hook that reads `this` works.
+ */
+const nameHookErrors = <Page, Context extends ScreenshotContext>(
+  hook: ScreenshotHook<Page, Context>,
+  index: number,
+): ScreenshotHook<Page, Context> => {
+  const run = async (
+    phase: keyof ScreenshotHook<Page, Context>,
+    context: Context,
+    call: () => Promise<void> | undefined,
+  ): Promise<void> => {
+    try {
+      await call();
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `\`hooks[${index}].${phase}\` threw in ${describeStory(context)}: ${reason}`,
+        { cause: error },
+      );
+    }
+  };
+  return {
+    setup: (page, context) =>
+      run('setup', context, () => hook.setup?.(page, context)),
+    preCapture: (page, context) =>
+      run('preCapture', context, () => hook.preCapture?.(page, context)),
+    postCapture: (page, context, filepath) =>
+      run('postCapture', context, () =>
+        hook.postCapture?.(page, context, filepath),
+      ),
+    teardown: (page, context) =>
+      run('teardown', context, () => hook.teardown?.(page, context)),
+  };
+};
 
 /**
  * Creates screenshot function that orchestrates the complete capture workflow with hooks and options
@@ -537,7 +607,23 @@ export const createScreenshotFunction = <
       opts.flakiness,
       params.flakiness,
     );
-    validateRetakeOptions(flakiness.retake);
+    const metricsFailure: FlakinessFailure = {
+      context: ctx,
+      retries: flakiness.metrics.retries,
+      sourceOf: (key) =>
+        key !== 'interval' && params.flakiness?.metrics?.[key] != null
+          ? 'parameter'
+          : 'option',
+    };
+    const retakeFailure: FlakinessFailure = {
+      context: ctx,
+      retries: flakiness.retake.retries,
+      sourceOf: (key) =>
+        params.flakiness?.retake?.[key] != null ? 'parameter' : 'option',
+    };
+    if (flakiness.retake.enabled) {
+      validateFlakinessRetries({ group: 'retake', ...retakeFailure });
+    }
 
     const builtInHooks: ScreenshotHook<Page, Context>[] = [
       adapter.createAnimationsHook(),
@@ -581,7 +667,10 @@ export const createScreenshotFunction = <
     const { preCapture: placeMask, ...maskOtherPhases } = maskHook;
 
     builtInHooks.push(maskOtherPhases);
-    const hooks = [...builtInHooks, ...opts.hooks];
+    const userHooks = opts.hooks.map((hook, index) =>
+      nameHookErrors(hook, index),
+    );
+    const hooks = [...builtInHooks, ...userHooks];
 
     // A signal that is already aborted belongs to an earlier failure of this
     // test (its own timeout, a cancelled run), not to this call; honoring it
@@ -625,7 +714,7 @@ export const createScreenshotFunction = <
     // first: they only remove nodes, while a user teardown may wait on browser
     // commands and, after an abort, the next story may already be rendering.
     const teardownProcessor = createHookProcessor([
-      ...opts.hooks,
+      ...userHooks,
       ...builtInHooks,
     ]);
     let prepared: Promise<void> = Promise.resolve();
@@ -646,7 +735,17 @@ export const createScreenshotFunction = <
           ...flakiness.metrics,
           ...(signal != null && { signal }),
         }),
-      );
+      ).catch((error: unknown) => {
+        // The adapter checks the count only where metrics are read (Chromium),
+        // and its errors know neither the story nor where the count is set.
+        if (error instanceof RangeError && flakiness.metrics.enabled) {
+          validateFlakinessRetries({ group: 'metrics', ...metricsFailure });
+        }
+        if (error instanceof MetricsTimeoutError) {
+          throw new MetricsTimeoutError(metricsTimeoutMessage(metricsFailure));
+        }
+        throw error;
+      });
 
       const { delay } = params;
       if (delay != null) {
@@ -680,7 +779,12 @@ export const createScreenshotFunction = <
           flakiness,
           signal,
         ),
-      );
+      ).catch((error: unknown) => {
+        if (error instanceof RetakeExceededError) {
+          throw new RetakeExceededError(retakeExceededMessage(retakeFailure));
+        }
+        throw error;
+      });
 
       await step(() => processor.postCapture(page, ctx, filepath));
     } catch (error) {
@@ -698,7 +802,7 @@ export const createScreenshotFunction = <
             throw error;
           }
           console.error(
-            `Teardown hooks failed for story "${ctx.name}" (${ctx.id}) after its capture failed:`,
+            `Teardown hooks failed for ${describeStory(ctx)} after its capture failed:`,
             error,
           );
         });

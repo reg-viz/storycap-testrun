@@ -1,6 +1,6 @@
 import { describe, test, expect, vi } from 'vitest';
 import {
-  validateRetakeOptions,
+  validateFlakinessRetries,
   validateScreenshotParameters,
 } from './validate';
 
@@ -230,20 +230,76 @@ describe('validateScreenshotParameters', () => {
   );
 });
 
-describe('validateRetakeOptions', () => {
+describe('validateFlakinessRetries', () => {
   test.each([
-    { enabled: true, retries: 0 },
-    { enabled: true, retries: 1 },
-    { enabled: true, retries: Number.NaN },
-  ])('should reject %o', (retake) => {
-    expect(() => validateRetakeOptions(retake)).toThrow(RangeError);
-  });
+    {
+      group: 'retake' as const,
+      retries: 1,
+      source: 'option' as const,
+      message:
+        'Invalid `flakiness.retake.retries` option in story "Repro" (c2--repro): expected 2 or more, got 1. Retake compares two consecutive captures, so it needs at least 2. To capture once without comparing, set the `flakiness.retake.enabled` option to `false`.',
+    },
+    {
+      group: 'retake' as const,
+      retries: Number.NaN,
+      source: 'parameter' as const,
+      message:
+        'Invalid `screenshot.flakiness.retake.retries` parameter in story "Repro" (c2--repro): expected 2 or more, got NaN. Retake compares two consecutive captures, so it needs at least 2. To capture once without comparing, set the `screenshot.flakiness.retake.enabled` parameter to `false`.',
+    },
+    {
+      group: 'metrics' as const,
+      retries: 9,
+      source: 'parameter' as const,
+      message:
+        'Invalid `screenshot.flakiness.metrics.retries` parameter in story "Repro" (c2--repro): expected 10 or more, got 9. Metrics monitoring needs 10 readings to confirm that even a static page is stable. To skip metrics monitoring, set the `screenshot.flakiness.metrics.enabled` parameter to `false`.',
+    },
+    {
+      group: 'metrics' as const,
+      retries: 0,
+      source: 'option' as const,
+      message:
+        'Invalid `flakiness.metrics.retries` option in story "Repro" (c2--repro): expected 10 or more, got 0. Metrics monitoring needs 10 readings to confirm that even a static page is stable. To skip metrics monitoring, set the `flakiness.metrics.enabled` option to `false`.',
+    },
+    // A story that turns the step on overrides the option's `enabled`, so it
+    // has to be turned off in the story too.
+    {
+      group: 'metrics' as const,
+      retries: 5,
+      source: 'option' as const,
+      enabledSource: 'parameter' as const,
+      message:
+        'Invalid `flakiness.metrics.retries` option in story "Repro" (c2--repro): expected 10 or more, got 5. Metrics monitoring needs 10 readings to confirm that even a static page is stable. To skip metrics monitoring, set the `screenshot.flakiness.metrics.enabled` parameter to `false`.',
+    },
+  ])(
+    'should reject $group retries $retries from the $source',
+    ({ group, retries, source, message, ...rest }) => {
+      const enabledSource =
+        'enabledSource' in rest ? rest.enabledSource : source;
+      const run = () =>
+        validateFlakinessRetries({
+          group,
+          retries,
+          context,
+          sourceOf: (key) => (key === 'enabled' ? enabledSource : source),
+        });
+      expect(run).toThrow(RangeError);
+      expect(run).toThrow(message);
+    },
+  );
 
   test.each([
-    { enabled: true, retries: 2 },
-    { enabled: true, retries: 1.5 },
-    { enabled: false, retries: 0 },
-  ])('should accept %o', (retake) => {
-    expect(() => validateRetakeOptions(retake)).not.toThrow();
+    { group: 'retake' as const, retries: 2 },
+    { group: 'retake' as const, retries: 1.5 },
+    { group: 'metrics' as const, retries: 10 },
+    { group: 'metrics' as const, retries: 9.5 },
+  ])('should accept $group retries $retries', ({ group, retries }) => {
+    expect(() =>
+      validateFlakinessRetries({
+        group,
+        retries,
+        context,
+        sourceOf: () => 'option',
+      }),
+    ).not.toThrow();
   });
 });

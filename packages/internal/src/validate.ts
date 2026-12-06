@@ -1,4 +1,30 @@
 import type { ScreenshotContext } from './context';
+import { MIN_STABLE_METRICS_RETRIES } from './wait-for-stable';
+
+/**
+ * Names a story in an error message, since the stack points into storycap.
+ */
+export const describeStory = (context: ScreenshotContext): string =>
+  `story "${context.name}" (${context.id})`;
+
+/**
+ * Where a setting used for a story came from: the story's
+ * `parameters.screenshot`, or an option passed to `screenshot()`.
+ */
+export type ScreenshotSettingSource = 'parameter' | 'option';
+
+/**
+ * Names a setting in an error message the way the user sets it: `delay` as
+ * the `screenshot.delay` parameter, or `flakiness.retake.retries` as the
+ * `flakiness.retake.retries` option.
+ */
+export const describeSetting = (
+  name: string,
+  source: ScreenshotSettingSource,
+): string =>
+  source === 'parameter'
+    ? `\`screenshot${name === '' ? '' : `.${name}`}\` parameter`
+    : `\`${name}\` option`;
 
 /**
  * Formats a value read from a story file for an error message. Story files
@@ -31,26 +57,32 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 const isNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim() !== '';
 
-/**
- * Creates the error for an invalid `parameters.screenshot` value. The message
- * names the story and the parameter, since the stack points into storycap.
- */
-const invalidParameter = ({
-  context,
-  name,
-  expected,
-  value,
-  hint = '',
-}: {
+type InvalidSetting = {
   context: ScreenshotContext;
   name: string;
   expected: string;
   value: unknown;
   hint?: string;
-}): TypeError =>
-  new TypeError(
-    `Invalid \`screenshot${name === '' ? '' : `.${name}`}\` parameter in story "${context.name}" (${context.id}): expected ${expected}, got ${describeValue(value)}.${hint}`,
-  );
+};
+
+/**
+ * Describes an invalid setting, naming the story and where the value is set
+ */
+const invalidSettingMessage = ({
+  context,
+  name,
+  source,
+  expected,
+  value,
+  hint = '',
+}: InvalidSetting & { source: ScreenshotSettingSource }): string =>
+  `Invalid ${describeSetting(name, source)} in ${describeStory(context)}: expected ${expected}, got ${describeValue(value)}.${hint}`;
+
+/**
+ * Creates the error for an invalid `parameters.screenshot` value
+ */
+const invalidParameter = (setting: InvalidSetting): TypeError =>
+  new TypeError(invalidSettingMessage({ ...setting, source: 'parameter' }));
 
 // Chromium's Emulation.setDeviceMetricsOverride rejects sizes above this.
 const MAX_VIEWPORT_DIMENSION = 10_000_000;
@@ -290,22 +322,52 @@ export const validateScreenshotParameters = async ({
   }
 };
 
-// Retake returns once two consecutive captures hash the same.
-const MIN_RETAKE_RETRIES = 2;
+const RETRIES_RULES = {
+  // Retake returns once two consecutive captures hash the same.
+  retake: {
+    min: 2,
+    reason: 'Retake compares two consecutive captures, so it needs at least 2.',
+    off: 'capture once without comparing',
+  },
+  metrics: {
+    min: MIN_STABLE_METRICS_RETRIES,
+    reason: `Metrics monitoring needs ${MIN_STABLE_METRICS_RETRIES} readings to confirm that even a static page is stable.`,
+    off: 'skip metrics monitoring',
+  },
+} as const;
 
 /**
- * Rejects a retake count that can never get two equal captures, so the error
- * names the minimum and how to turn retake off instead of every capture failing
- * with `RetakeExceededError`.
+ * Rejects a `flakiness.retake.retries` or `flakiness.metrics.retries` count
+ * that can never confirm a stable capture, so the error names the story, where
+ * the count is set, the minimum, and how to turn the step off, instead of
+ * every capture failing with `RetakeExceededError` or `MetricsTimeoutError`.
+ * Call it only for a step that is enabled.
  */
-export const validateRetakeOptions = (retake: {
-  enabled: boolean;
+export const validateFlakinessRetries = ({
+  group,
+  retries,
+  context,
+  sourceOf,
+}: {
+  group: 'metrics' | 'retake';
   retries: number;
+  context: ScreenshotContext;
+  // Each key may come from the story or the option independently.
+  sourceOf: (key: 'enabled' | 'retries') => ScreenshotSettingSource;
 }): void => {
-  // The retake loop runs `Math.ceil(retries)` times, so 1.5 still works.
-  if (retake.enabled && !(Math.ceil(retake.retries) >= MIN_RETAKE_RETRIES)) {
-    throw new RangeError(
-      `\`flakiness.retake.retries\` must be ${MIN_RETAKE_RETRIES} or more, got ${retake.retries}. Retake compares two consecutive captures, so it needs at least ${MIN_RETAKE_RETRIES}. To capture once without comparing, set \`flakiness.retake.enabled\` to \`false\`.`,
-    );
+  const { min, reason, off } = RETRIES_RULES[group];
+  // The loops run `Math.ceil(retries)` times, so 1.5 retakes still work.
+  if (Math.ceil(retries) >= min) {
+    return;
   }
+  throw new RangeError(
+    invalidSettingMessage({
+      context,
+      name: `flakiness.${group}.retries`,
+      source: sourceOf('retries'),
+      expected: `${min} or more`,
+      value: retries,
+      hint: ` ${reason} To ${off}, set the ${describeSetting(`flakiness.${group}.enabled`, sourceOf('enabled'))} to \`false\`.`,
+    }),
+  );
 };
