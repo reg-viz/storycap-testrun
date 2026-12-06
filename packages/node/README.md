@@ -135,6 +135,9 @@ Specifies the root directory for saving screenshot images.
 
 Specifies the file name for the screenshot image of each Story.
 
+The suffix selects JPEG for `.jpg`, `.jpeg`, `.jpe`, `.jfif`, `.jfi`, and `.jif`
+(case-insensitive). All other names produce PNG data; use `.png` for PNG output.
+
 When specifying a `string`, the following templates can be used:
 
 - `[id]`: Story ID

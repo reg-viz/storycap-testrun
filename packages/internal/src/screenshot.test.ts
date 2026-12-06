@@ -313,10 +313,17 @@ describe('createScreenshotFunction', () => {
     expect(mockAdapter.createMaskingHook).toHaveBeenCalledWith(maskConfig);
   });
 
-  test('should determine JPEG type from file extension', async () => {
+  test.each([
+    ['/test/screenshot.jpg', 'jpeg'],
+    ['/test/screenshot.JPG', 'jpeg'],
+    ['/test/screenshot.JpEg', 'jpeg'],
+    ['/test/screenshot.JFIF', 'jpeg'],
+    ['/test/screenshot.webp', 'png'],
+    ['/test/screenshot', 'png'],
+  ])('should capture %s as %s', async (filepath, type) => {
     mockAdapter.resolveFilepath = vi
-      .fn<NonNullable<Adapter['resolveFilepath']>>()
-      .mockResolvedValue('/test/screenshot.jpg');
+      .fn<Adapter['resolveFilepath']>()
+      .mockResolvedValue(filepath);
 
     const screenshotFn = createScreenshotFunction(mockAdapter);
     const mockPage = { id: 'page-1' };
@@ -326,8 +333,8 @@ describe('createScreenshotFunction', () => {
 
     expect(mockAdapter.takeScreenshot).toHaveBeenCalledWith(
       mockPage,
-      '/test/screenshot.jpg',
-      expect.objectContaining({ type: 'jpeg' }),
+      filepath,
+      expect.objectContaining({ type }),
     );
   });
 

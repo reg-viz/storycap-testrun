@@ -327,7 +327,7 @@ export const createScreenshotFunction = <
 
       const filepath = await adapter.resolveFilepath(ctx);
       const type = JPEG_EXTENSIONS.has(
-        filepath.slice(filepath.lastIndexOf('.')),
+        filepath.slice(filepath.lastIndexOf('.')).toLowerCase(),
       )
         ? 'jpeg'
         : 'png';
