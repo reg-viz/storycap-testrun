@@ -101,6 +101,53 @@ describe('__storycap_prepareViewport', () => {
     expect(context.page.setViewportSize).not.toHaveBeenCalled();
   });
 
+  test('a rejected resize does not leak into the next capture on the page', async () => {
+    const commands = getCommands();
+    const context = createMockContext({ width: 1280, height: 720 });
+    let browserViewport: Viewport = { width: 1280, height: 720 };
+    let recordedViewport: Viewport = browserViewport;
+    // Mirrors Playwright's client: the size is recorded before the browser
+    // rejects it, and the browser itself stays at the previous size.
+    context.page.viewportSize.mockImplementation(() => recordedViewport);
+    context.page.setViewportSize.mockImplementation(
+      async (viewport: Viewport) => {
+        recordedViewport = viewport;
+        if (viewport.width < 1 || viewport.height < 1) {
+          throw new Error('Screen width and height values must be positive');
+        }
+        browserViewport = viewport;
+      },
+    );
+
+    await expect(
+      commands.__storycap_prepareViewport(context, { width: -100 }),
+    ).rejects.toThrow('Screen width and height values must be positive');
+    await commands.__storycap_restoreViewport(context);
+
+    expect(context.page.viewportSize()).toEqual({ width: 1280, height: 720 });
+
+    await commands.__storycap_prepareViewport(context, { width: 400 });
+    await commands.__storycap_restoreViewport(context);
+
+    expect(context.page.setViewportSize).toHaveBeenLastCalledWith({
+      width: 1280,
+      height: 720,
+    });
+    expect(browserViewport).toEqual({ width: 1280, height: 720 });
+  });
+
+  test('a failed resync keeps the original resize error', async () => {
+    const commands = getCommands();
+    const context = createMockContext({ width: 1280, height: 720 });
+    context.page.setViewportSize
+      .mockRejectedValueOnce(new Error('rejected size'))
+      .mockRejectedValueOnce(new Error('page closed'));
+
+    await expect(
+      commands.__storycap_prepareViewport(context, { width: -100 }),
+    ).rejects.toThrow('rejected size');
+  });
+
   test('restoreViewport undoes an override resize', async () => {
     const commands = getCommands({
       viewport: { width: 1366, height: 600 },

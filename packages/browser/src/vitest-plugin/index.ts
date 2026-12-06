@@ -120,7 +120,20 @@ const createPrepareViewport =
           previousViewport.height !== viewport.height;
 
     if (resized) {
-      await context.page.setViewportSize(viewport);
+      try {
+        await context.page.setViewportSize(viewport);
+      } catch (error) {
+        // Playwright's client records the size before the browser rejects it,
+        // so `viewportSize()` would keep reporting the rejected size and every
+        // later capture on this page would try to restore to it. Setting the
+        // previous size again puts that record back in step with the browser.
+        // Without emulation there is no previous size, and Playwright offers
+        // no way to clear the record.
+        if (previousViewport != null) {
+          await context.page.setViewportSize(previousViewport).catch(() => {});
+        }
+        throw error;
+      }
     }
 
     // Recorded before the wrapper is touched so a failure there still leaves
