@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import type { TestContext } from '@storybook/test-runner';
 import { getStoryContext } from '@storybook/test-runner';
@@ -89,6 +90,10 @@ export const createNodeScreenshotAdapter = (
         type: options.type,
       });
       return data;
+    },
+
+    removeScreenshot: async (_page, filepath) => {
+      await fs.rm(filepath, { force: true });
     },
 
     prepareCapture: async (page, _context, viewport) => {
