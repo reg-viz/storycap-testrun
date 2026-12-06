@@ -9,6 +9,14 @@ const getCommands = (options?: Parameters<typeof storycap>[0]) => {
   return plugin.config().test.browser.commands;
 };
 
+// The paths written in a run are shared by every plugin instance, as they are
+// across projects, so each test starts a run of its own the way a rerun does.
+const startNewRun = () => {
+  const onTestsRerun = vi.fn<(callback: () => void) => void>();
+  (storycap() as any).configureVitest({ vitest: { onTestsRerun } });
+  onTestsRerun.mock.calls[0]![0]();
+};
+
 const createMockContext = (initialViewport: Viewport | null) => {
   let current = initialViewport;
   const page = {
@@ -282,12 +290,17 @@ describe('__storycap_prepareViewport', () => {
 });
 
 describe('resolveScreenshotFilepath', () => {
+  beforeEach(startNewRun);
+
   test('warns once for a file name that selects no image format', async () => {
     const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const resolve = (file: string) =>
       getCommands({
         output: { dir: '/out', file },
-      }).resolveScreenshotFilepath({}, { id: 'a', name: 'A', file: 'a' });
+      }).resolveScreenshotFilepath(
+        { project: { name: '' } },
+        { id: 'a', name: 'A', file: 'a', testName: '' },
+      );
 
     try {
       await expect(resolve('[name].JPG')).resolves.toBe('/out/A.JPG');
@@ -308,8 +321,8 @@ describe('resolveScreenshotFilepath', () => {
 
     await expect(
       commands.resolveScreenshotFilepath(
-        {},
-        { id: 'a', name: 'A', file: '../shared/a.stories.tsx' },
+        { project: { name: '' } },
+        { id: 'a', name: 'A', file: '../shared/a.stories.tsx', testName: '' },
       ),
     ).rejects.toThrow(
       'Screenshot path "/shared/a.stories.tsx/A.png" falls outside `output.dir` "/out"',
@@ -317,7 +330,7 @@ describe('resolveScreenshotFilepath', () => {
   });
 
   describe('when output.dir is not set', () => {
-    const story = { id: 'a', name: 'A', file: 'a.stories.tsx' };
+    const story = { id: 'a', name: 'A', file: 'a.stories.tsx', testName: '' };
     const commandContext = (name: string, root: string) => ({
       project: { name, config: { root } },
     });
@@ -347,7 +360,7 @@ describe('resolveScreenshotFilepath', () => {
 
       await commands.resolveScreenshotFilepath(
         commandContext('docs', '/repo/packages/docs'),
-        story,
+        { ...story, file: 'b.stories.tsx' },
       );
       expect(consoleWarn).toHaveBeenCalledTimes(2);
     });
@@ -391,6 +404,181 @@ describe('resolveScreenshotFilepath', () => {
       onTestsRerun.mock.calls[0]![0]();
       await commands.resolveScreenshotFilepath(rerun, story);
       expect(consoleWarn).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('when two stories resolve to one path', () => {
+    const inProject = (name: string) => ({ project: { name } });
+    const story = (id: string, name: string, testName = '') => ({
+      id,
+      name,
+      displayName: name.split('/')[0],
+      file: `${id.split('--')[0]}.stories.tsx`,
+      testName,
+    });
+    let consoleWarn: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    test('warns, naming both stories, and still returns the path', async () => {
+      const commands = getCommands({
+        output: { dir: '/out', file: '[displayName].png' },
+      });
+
+      await commands.resolveScreenshotFilepath(
+        inProject(''),
+        story('header--logged-in', 'LoggedIn'),
+      );
+      expect(consoleWarn).not.toHaveBeenCalled();
+
+      await expect(
+        commands.resolveScreenshotFilepath(
+          inProject(''),
+          story('page--logged-in', 'LoggedIn'),
+        ),
+      ).resolves.toBe('/out/LoggedIn.png');
+      expect(consoleWarn).toHaveBeenCalledTimes(1);
+      expect(consoleWarn.mock.calls[0]![0]).toBe(
+        '[storycap-testrun] story "LoggedIn" (page--logged-in) writes its screenshot to "/out/LoggedIn.png", the file of story "LoggedIn" (header--logged-in) earlier in this run, so one image replaces the other. Put `[id]` in `output.file`, and `[testName]` too when a story has `.test()` children, so that each story gets its own file.',
+      );
+    });
+
+    test('does not warn when the same test writes again, as on a retry', async () => {
+      const commands = getCommands({
+        output: { dir: '/out', file: '[displayName].png' },
+      });
+
+      await commands.resolveScreenshotFilepath(
+        inProject('chromium'),
+        story('button--primary', 'Primary'),
+      );
+      await commands.resolveScreenshotFilepath(
+        inProject('chromium'),
+        story('button--primary', 'Primary'),
+      );
+      expect(consoleWarn).not.toHaveBeenCalled();
+    });
+
+    test('warns once when the second story writes again', async () => {
+      const commands = getCommands({
+        output: { dir: '/out', file: '[displayName].png' },
+      });
+
+      await commands.resolveScreenshotFilepath(
+        inProject(''),
+        story('header--logged-in', 'LoggedIn'),
+      );
+      await commands.resolveScreenshotFilepath(
+        inProject(''),
+        story('page--logged-in', 'LoggedIn'),
+      );
+      await commands.resolveScreenshotFilepath(
+        inProject(''),
+        story('page--logged-in', 'LoggedIn'),
+      );
+      expect(consoleWarn).toHaveBeenCalledTimes(1);
+    });
+
+    test('warns for a story and its .test() child when the template names neither', async () => {
+      const commands = getCommands({
+        output: { dir: '/out', file: '[id].png' },
+      });
+
+      await commands.resolveScreenshotFilepath(
+        inProject(''),
+        story('button--primary', 'Primary'),
+      );
+      await commands.resolveScreenshotFilepath(
+        inProject(''),
+        story('button--primary', 'Primary/reaches state A', 'reaches state A'),
+      );
+      expect(consoleWarn).toHaveBeenCalledTimes(1);
+      expect(consoleWarn.mock.calls[0]![0]).toContain(
+        'story "Primary/reaches state A" (button--primary) writes its screenshot to "/out/button--primary.png", the file of story "Primary" (button--primary) earlier',
+      );
+    });
+
+    test('does not warn for a story and its .test() child named by testName', async () => {
+      const commands = getCommands({
+        output: {
+          dir: '/out',
+          file: (context) =>
+            context.testName === ''
+              ? `${context.id}.png`
+              : `${context.id}--${context.testName}.png`,
+        },
+      });
+
+      await commands.resolveScreenshotFilepath(
+        inProject(''),
+        story('button--primary', 'Primary'),
+      );
+      await commands.resolveScreenshotFilepath(
+        inProject(''),
+        story('button--primary', 'Primary/reaches state A', 'reaches state A'),
+      );
+      expect(consoleWarn).not.toHaveBeenCalled();
+    });
+
+    test('warns for the same story in two projects of their own plugin instances', async () => {
+      const output = { dir: '/out', file: '[id].png' };
+
+      await getCommands({ output }).resolveScreenshotFilepath(
+        inProject('light'),
+        story('button--primary', 'Primary'),
+      );
+      await getCommands({ output }).resolveScreenshotFilepath(
+        inProject('dark'),
+        story('button--primary', 'Primary'),
+      );
+      expect(consoleWarn).toHaveBeenCalledTimes(1);
+      expect(consoleWarn.mock.calls[0]![0]).toBe(
+        '[storycap-testrun] story "Primary" (button--primary) in project "dark" writes its screenshot to "/out/button--primary.png", the file of story "Primary" (button--primary) in project "light" earlier in this run, so one image replaces the other. Give each project its own `output.dir` in the storycap plugin options, since `output.file` has no placeholder for the project. The browser instances of one project share its plugin, so move each instance into a project of its own.',
+      );
+    });
+
+    test('warns when a relative and an absolute output.dir name one file', async () => {
+      vi.spyOn(process, 'cwd').mockReturnValue('/repo');
+
+      await getCommands({
+        output: { dir: 'out', file: '[id].png' },
+      }).resolveScreenshotFilepath(
+        inProject('relative'),
+        story('button--primary', 'Primary'),
+      );
+      await getCommands({
+        output: { dir: '/repo/out', file: '[id].png' },
+      }).resolveScreenshotFilepath(
+        inProject('absolute'),
+        story('button--primary', 'Primary'),
+      );
+      expect(consoleWarn).toHaveBeenCalledTimes(1);
+    });
+
+    test('forgets the paths after a rerun', async () => {
+      const onTestsRerun = vi.fn<(callback: () => void) => void>();
+      const plugin = storycap({
+        output: { dir: '/out', file: '[displayName].png' },
+      }) as any;
+      plugin.configureVitest({ vitest: { onTestsRerun } });
+      const commands = plugin.config().test.browser.commands;
+
+      await commands.resolveScreenshotFilepath(
+        inProject(''),
+        story('header--logged-in', 'LoggedIn'),
+      );
+      onTestsRerun.mock.calls[0]![0]();
+      await commands.resolveScreenshotFilepath(
+        inProject(''),
+        story('page--logged-in', 'LoggedIn'),
+      );
+      expect(consoleWarn).not.toHaveBeenCalled();
     });
   });
 });
