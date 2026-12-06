@@ -1,5 +1,5 @@
 import { resolveScreenshotFilename } from '@storycap-testrun/internal';
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, test, expect, vi, beforeEach } from 'vitest';
 import type { TestContext } from 'vitest';
 import type { BrowserPage, commands } from 'vitest/browser';
 import type { createAnimationsHook } from './hooks/animation';
@@ -750,6 +750,115 @@ describe('screenshot', () => {
           { concurrent: false, suite: { name: 'group', suite: file } },
         ),
       );
+
+      expect(commands.__storycap_takeScreenshot).toHaveBeenCalled();
+    });
+  });
+
+  describe('without the storycap plugin', () => {
+    const names = [
+      'resolveScreenshotFilepath',
+      '__storycap_takeScreenshot',
+      '__storycap_prepareViewport',
+      '__storycap_restoreViewport',
+      '__storycap_resetPointer',
+      '__storycap_warn',
+    ] as const;
+    type Name = (typeof names)[number];
+    let saved: Partial<Record<Name, unknown>>;
+
+    beforeEach(async () => {
+      const { commands } = await import('vitest/browser');
+      const record = commands as unknown as Record<Name, unknown>;
+      saved = Object.fromEntries(names.map((name) => [name, record[name]]));
+      for (const name of names) {
+        delete record[name];
+      }
+    });
+
+    afterEach(async () => {
+      const { commands } = await import('vitest/browser');
+      Object.assign(commands, saved);
+    });
+
+    test('names the plugin and where to add it', async () => {
+      await expect(
+        screenshot({} as BrowserPage, createStoryContext()),
+      ).rejects.toThrow(
+        'Cannot capture story "B No Hover" (hover--b-no-hover): the storycap Vitest plugin is not registered in this Vitest project, so its browser commands (`resolveScreenshotFilepath`, `__storycap_takeScreenshot`, `__storycap_prepareViewport`, `__storycap_restoreViewport`, `__storycap_resetPointer`, `__storycap_warn`) do not exist. Add `storycap()` from \'@storycap-testrun/browser/vitest-plugin\' to the `plugins` of the Vitest project that runs the Storybook tests.',
+      );
+    });
+  });
+
+  describe('a call the hook does not wait for', () => {
+    const createFinishableContext = () => {
+      const handlers: (() => void)[] = [];
+      const controller = new AbortController();
+      const context = Object.assign(createStoryContext(), {
+        signal: controller.signal,
+        onTestFinished: (handler: () => void) => {
+          handlers.push(handler);
+        },
+      });
+      const finish = () => {
+        for (const handler of handlers) {
+          handler();
+        }
+      };
+      return { context, controller, finish };
+    };
+
+    test('fails the test when it finishes during the capture', async () => {
+      const { context, finish } = createFinishableContext();
+
+      const capture = screenshot({} as BrowserPage, context);
+
+      expect(finish).toThrow(
+        'Cannot capture story "B No Hover" (hover--b-no-hover): `screenshot()` was still running when the test finished, because the hook that calls it does not wait for it. The next story renders while it captures, so its image is missing or shows another story. Await it, or return its promise from the hook: `afterEach(async (context) => { await screenshot(page, context); })`.',
+      );
+      await capture;
+    });
+
+    test('passes when the capture ended before the test finished', async () => {
+      const { context, finish } = createFinishableContext();
+
+      await screenshot({} as BrowserPage, context);
+
+      expect(finish).not.toThrow();
+    });
+
+    test('passes when the capture failed before the test finished', async () => {
+      const { commands } = await import('vitest/browser');
+      vi.mocked(commands.__storycap_takeScreenshot).mockRejectedValueOnce(
+        new Error('capture failed'),
+      );
+      const { context, finish } = createFinishableContext();
+
+      await expect(screenshot({} as BrowserPage, context)).rejects.toThrow(
+        'capture failed',
+      );
+      expect(finish).not.toThrow();
+    });
+
+    test('leaves a hook timeout to Vitest', async () => {
+      const { context, controller, finish } = createFinishableContext();
+
+      const capture = screenshot({} as BrowserPage, context);
+      controller.abort(new Error('Hook timed out'));
+
+      expect(finish).not.toThrow();
+      await capture.catch(() => {});
+    });
+
+    test('captures when Vitest refuses to register the check', async () => {
+      const { commands } = await import('vitest/browser');
+      const context = Object.assign(createStoryContext(), {
+        onTestFinished: () => {
+          throw new Error('Cannot call "onTestFinished" inside a test hook.');
+        },
+      });
+
+      await screenshot({} as BrowserPage, context);
 
       expect(commands.__storycap_takeScreenshot).toHaveBeenCalled();
     });
