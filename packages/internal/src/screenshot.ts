@@ -302,11 +302,21 @@ export const createScreenshotFunction = <
       hooks.push(adapter.createRemovalHook(params.remove));
     }
 
-    if (params.mask != null) {
-      hooks.push(adapter.createMaskingHook(params.mask));
+    // The mask reads element positions once in its preCapture, so only that
+    // phase runs after the user hooks: a layout change they make there would
+    // otherwise leave the overlay where the element used to be. Its other
+    // phases keep their place, so overlays are gone before user postCapture.
+    const maskHook: ScreenshotHook<Page, Context> =
+      params.mask != null ? adapter.createMaskingHook(params.mask) : {};
+    const { preCapture: placeMask, ...maskOtherPhases } = maskHook;
+
+    hooks.push(maskOtherPhases, ...opts.hooks);
+
+    if (placeMask != null) {
+      hooks.push({ preCapture: placeMask });
     }
 
-    const processor = createHookProcessor([...hooks, ...opts.hooks]);
+    const processor = createHookProcessor(hooks);
 
     try {
       // Runs before the hooks so that mask positions and user hooks read the

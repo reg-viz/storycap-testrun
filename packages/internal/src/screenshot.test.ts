@@ -313,6 +313,65 @@ describe('createScreenshotFunction', () => {
     expect(mockAdapter.createMaskingHook).toHaveBeenCalledWith(maskConfig);
   });
 
+  test('should place masks after user preCapture and remove them before user postCapture', async () => {
+    const calls: string[] = [];
+    const record = (name: string) => async () => {
+      calls.push(name);
+    };
+    mockAdapter.getParameters = vi
+      .fn<NonNullable<Adapter['getParameters']>>()
+      .mockResolvedValue({
+        remove: '.remove',
+        mask: { selector: '.mask', color: '#ff0000' },
+      });
+    mockAdapter.createRemovalHook = vi
+      .fn<Adapter['createRemovalHook']>()
+      .mockReturnValue({ preCapture: record('removal') });
+    mockAdapter.createMaskingHook = vi
+      .fn<Adapter['createMaskingHook']>()
+      .mockReturnValue({
+        preCapture: record('mask'),
+        postCapture: record('mask-removal'),
+      });
+    mockAdapter.takeScreenshot = vi
+      .fn<Adapter['takeScreenshot']>()
+      .mockImplementation(async () => {
+        calls.push('capture');
+        return 'screenshot-data';
+      });
+
+    const screenshotFn = createScreenshotFunction(mockAdapter);
+
+    await screenshotFn(
+      { id: 'page-1' },
+      { testId: 'test-1' },
+      {
+        hooks: [
+          {
+            preCapture: record('user-1'),
+            postCapture: record('user-1-post'),
+          },
+          {
+            preCapture: record('user-2'),
+            postCapture: record('user-2-post'),
+          },
+        ],
+        flakiness: { retake: { enabled: false } },
+      },
+    );
+
+    expect(calls).toEqual([
+      'removal',
+      'user-1',
+      'user-2',
+      'mask',
+      'capture',
+      'mask-removal',
+      'user-1-post',
+      'user-2-post',
+    ]);
+  });
+
   test('should determine JPEG type from file extension', async () => {
     mockAdapter.resolveFilepath = vi
       .fn<NonNullable<Adapter['resolveFilepath']>>()
