@@ -11,6 +11,7 @@ The `mask` parameter's overlays were positioned before user hooks ran their
 inserting a banner above the masked element), the overlay stayed where the
 element used to be and the element was captured unmasked.
 
-The masking hook now runs after all user hooks, so the overlays are placed from
-the final layout right before the capture. Stories without user hooks capture
-exactly as before.
+The masking hook's `preCapture` now runs after all user `preCapture` hooks, so
+the overlays are placed from the final layout right before the capture. The
+overlays are still removed before user `postCapture` hooks run. Stories without
+user hooks capture exactly as before.
