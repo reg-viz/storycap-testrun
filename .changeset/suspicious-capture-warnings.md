@@ -13,7 +13,8 @@ Warn about a capture that passes but looks wrong, and about `parameters.screenSh
     captured. The warning names the element the story renders into and how
     many elements it holds.
   - `unloadedResource`: an `<img>` or a web font had failed to load, or was
-    still loading, when the story was captured. The warning lists the URLs and
+    still loading, when the story was captured. The warning lists the URLs,
+    shortened as capture records shorten them (query values dropped), and the
     font families. It replaces the plain warning about images and fonts still
     loading after `flakiness.network.timeout`, which was printed once per
     message outside the summary; with `flakiness.network.enabled: false` the

@@ -368,7 +368,7 @@ const withoutQueryValues = (url: string): string => {
  * loses the origin, whose port may differ between runs; a data URL keeps its
  * type and length; an object URL, random in every run, keeps only its scheme.
  */
-const normalizeUrl = (url: string, origin: string): string => {
+export const normalizeUrl = (url: string, origin: string): string => {
   if (url.startsWith('data:')) {
     const comma = url.indexOf(',');
     return `${url.slice(0, comma < 0 ? 40 : comma + 1)}… (${url.length} characters)`;
@@ -397,6 +397,15 @@ const withoutUrlSecrets = (text: string): string =>
   });
 
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * What became of an `<img>` element: still loading, loaded, or broken (done
+ * without an image to show)
+ */
+export const imageState = (
+  image: CapturePageState['images'][number],
+): 'loaded' | 'loading' | 'broken' =>
+  !image.complete ? 'loading' : image.width === 0 ? 'broken' : 'loaded';
 
 /**
  * Builds the record of one capture from what was collected while it ran
@@ -464,11 +473,7 @@ export const buildCaptureRecord = <Context extends ScreenshotContext>({
     recordedPage = {
       images: page.images.map((image) => ({
         url: url(image.url),
-        state: !image.complete
-          ? 'loading'
-          : image.width === 0
-            ? 'broken'
-            : 'loaded',
+        state: imageState(image),
         width: image.width,
         height: image.height,
       })),

@@ -1,8 +1,15 @@
+import type { CapturePageState } from './capture-record';
+
 /**
  * What the page showed right before a capture, for the checks that warn about
- * a capture which passed but may be wrong
+ * a capture which passed but may be wrong. `origin`, `images` and `fonts`
+ * are read as `inspectCapturePage` reads them for a capture record, except
+ * that an image without a size of its own that decodes is left out.
  */
-export type CaptureContent = {
+export type CaptureContent = Pick<
+  CapturePageState,
+  'origin' | 'images' | 'fonts'
+> & {
   /**
    * `null` when something in the page is visible. Otherwise the element the
    * story renders into, as a selector (`#storybook-root`, or `body > div`
@@ -10,13 +17,6 @@ export type CaptureContent = {
    * number of elements inside it.
    */
   empty: { root: string; elements: number } | null;
-  /**
-   * Images that failed to load, by URL, and web fonts that failed to load,
-   * as `font "<family>"`
-   */
-  failed: string[];
-  /** The origin of the page, which the URLs of its own files start with */
-  origin: string;
 };
 
 /**
@@ -202,23 +202,26 @@ export const inspectCapture = async (): Promise<CaptureContent> => {
         : paints(node as Element));
   }
 
-  const failed: string[] = [];
+  const images: CaptureContent['images'] = [];
   for (const image of Array.from(document.images)) {
-    const src = image.currentSrc || image.src;
-    if (src === '' || !image.complete || image.naturalWidth > 0) {
-      continue;
-    }
-    // An SVG without a size of its own also has no natural width, but it
-    // decodes.
-    try {
-      await image.decode();
-    } catch {
-      failed.push(src);
-    }
-  }
-  for (const font of Array.from(document.fonts)) {
-    if (font.status === 'error') {
-      failed.push(`font "${font.family.replace(/^["']|["']$/g, '')}"`);
+    const url = image.currentSrc || image.src;
+    // An SVG without a size of its own also has no natural width, which a
+    // capture record reads as broken, but it decodes.
+    const decodesWithoutSize =
+      url !== '' &&
+      image.complete &&
+      image.naturalWidth === 0 &&
+      (await image.decode().then(
+        () => true,
+        () => false,
+      ));
+    if (url !== '' && !decodesWithoutSize) {
+      images.push({
+        url,
+        complete: image.complete,
+        width: image.naturalWidth,
+        height: image.naturalHeight,
+      });
     }
   }
 
@@ -226,7 +229,13 @@ export const inspectCapture = async (): Promise<CaptureContent> => {
     empty: visible
       ? null
       : { root: rootSelector, elements: root.querySelectorAll('*').length },
-    failed,
-    origin: window.location.origin,
+    origin: location.origin,
+    images,
+    fonts: Array.from(document.fonts).map((font) => ({
+      family: font.family.replace(/^["']|["']$/g, ''),
+      style: font.style,
+      weight: font.weight,
+      status: font.status,
+    })),
   };
 };

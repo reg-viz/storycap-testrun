@@ -3754,7 +3754,8 @@ describe('createScreenshotFunction suspicious capture checks', () => {
       .fn<NonNullable<Adapter['inspectCapture']>>()
       .mockResolvedValue({
         empty: null,
-        failed: [],
+        images: [],
+        fonts: [],
         origin: 'http://127.0.0.1',
       });
     adapter = {
@@ -3787,7 +3788,8 @@ describe('createScreenshotFunction suspicious capture checks', () => {
   test('should warn about a page that shows nothing, also in strict mode', async () => {
     inspectCapture.mockResolvedValue({
       empty: { root: '#storybook-root', elements: 2 },
-      failed: [],
+      images: [],
+      fonts: [],
       origin: 'http://127.0.0.1',
     });
 
@@ -3805,7 +3807,8 @@ describe('createScreenshotFunction suspicious capture checks', () => {
   test('should name an empty story root', async () => {
     inspectCapture.mockResolvedValue({
       empty: { root: 'body', elements: 0 },
-      failed: [],
+      images: [],
+      fonts: [],
       origin: 'http://127.0.0.1',
     });
 
@@ -3820,7 +3823,12 @@ describe('createScreenshotFunction suspicious capture checks', () => {
     const calls: string[] = [];
     inspectCapture.mockImplementation(async () => {
       calls.push('inspect');
-      return { empty: null, failed: [], origin: 'http://127.0.0.1' };
+      return {
+        empty: null,
+        origin: 'http://127.0.0.1',
+        images: [],
+        fonts: [],
+      };
     });
     adapter.takeScreenshot = vi
       .fn<Adapter['takeScreenshot']>()
@@ -3845,7 +3853,31 @@ describe('createScreenshotFunction suspicious capture checks', () => {
   test('should warn about images and fonts that failed or are still loading', async () => {
     inspectCapture.mockResolvedValue({
       empty: null,
-      failed: ['http://127.0.0.1/broken.png', 'font "Missing"'],
+      images: [
+        {
+          url: 'http://127.0.0.1/loaded.png',
+          complete: true,
+          width: 16,
+          height: 16,
+        },
+        {
+          url: 'http://127.0.0.1/broken.png?token=secret',
+          complete: true,
+          width: 0,
+          height: 0,
+        },
+        {
+          url: 'http://127.0.0.1/broken.png?token=secret',
+          complete: true,
+          width: 0,
+          height: 0,
+        },
+      ],
+      fonts: [
+        { family: 'Loaded', style: 'normal', weight: '400', status: 'loaded' },
+        { family: 'Missing', style: 'normal', weight: '400', status: 'error' },
+        { family: 'Missing', style: 'normal', weight: '700', status: 'error' },
+      ],
       origin: 'http://127.0.0.1',
     });
     adapter.waitForLoadingResources = vi
@@ -3858,7 +3890,7 @@ describe('createScreenshotFunction suspicious capture checks', () => {
     expect(reportWarning).toHaveBeenCalledWith(
       expect.objectContaining({
         check: 'unloadedResource',
-        message: `The capture of story "test-name" (test-id) was taken with 1 image or font still loading after \`flakiness.network.timeout\` (2000 ms): /slow.png, and 2 images or fonts that failed to load: /broken.png, font "Missing", so the image may show them missing or text in a fallback font. Serve a response for each URL, fix it, or mock it in the story.${hint('unloadedResource')}`,
+        message: `The capture of story "test-name" (test-id) was taken with 1 image or font still loading after \`flakiness.network.timeout\` (2000 ms): /slow.png, and 2 images or fonts that failed to load: /broken.png?token=…, font "Missing", so the image may show them missing or text in a fallback font. Serve a response for each URL, fix it, or mock it in the story.${hint('unloadedResource')}`,
       }),
     );
   });
@@ -3881,7 +3913,13 @@ describe('createScreenshotFunction suspicious capture checks', () => {
   test('should list at most five resources', async () => {
     inspectCapture.mockResolvedValue({
       empty: null,
-      failed: ['a', 'b', 'c', 'd', 'e', 'f', 'g'],
+      images: ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((name) => ({
+        url: `http://127.0.0.1/${name}.png`,
+        complete: true,
+        width: 0,
+        height: 0,
+      })),
+      fonts: [],
       origin: 'http://127.0.0.1',
     });
 
@@ -3889,7 +3927,7 @@ describe('createScreenshotFunction suspicious capture checks', () => {
 
     expect(messages()).toEqual([
       expect.stringContaining(
-        '7 images or fonts that failed to load: a, b, c, d, e and 2 more,',
+        '7 images or fonts that failed to load: /a.png, /b.png, /c.png, /d.png, /e.png and 2 more,',
       ),
     ]);
   });
@@ -3959,7 +3997,15 @@ describe('createScreenshotFunction suspicious capture checks', () => {
   test('should not warn about anything when the capture fails', async () => {
     inspectCapture.mockResolvedValue({
       empty: { root: 'body', elements: 0 },
-      failed: ['http://127.0.0.1/broken.png'],
+      images: [
+        {
+          url: 'http://127.0.0.1/broken.png',
+          complete: true,
+          width: 0,
+          height: 0,
+        },
+      ],
+      fonts: [],
       origin: 'http://127.0.0.1',
     });
     takeFrames(['a', 'b', 'c']);

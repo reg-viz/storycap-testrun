@@ -1,5 +1,9 @@
 import type { CaptureRecorder, CaptureRecordsAdapter } from './capture-record';
-import { createCaptureRecorder } from './capture-record';
+import {
+  createCaptureRecorder,
+  imageState,
+  normalizeUrl,
+} from './capture-record';
 import type { ScreenshotContext } from './context';
 import type { ScreenshotWarning } from './diagnostics';
 import {
@@ -23,12 +27,12 @@ import {
   renderFailureDiagnosticsMarkdown,
   summarizeFailureDiagnostics,
 } from './failure-diagnostics';
+import { describeRegion } from './format';
 import type { ScreenshotHook } from './hook';
 import { createHookProcessor } from './hook';
 import type { CaptureContent } from './inspect-capture';
 import type {
   FrameComparison,
-  FrameRegion,
   InspectPageRequest,
   InspectPageResult,
   PageActivity,
@@ -854,9 +858,6 @@ const unloadedResourceMessage = ({
   return `The capture of ${describeStory(context)} was taken with ${parts.join(', and ')}, so the image may show them missing or text in a fallback font. Serve a response for each URL, fix it, or mock it in the story.${turnOffHint('unloadedResource')}`;
 };
 
-const describeRegion = ({ x, y, width, height, elements }: FrameRegion) =>
-  `${width}×${height} at (${x}, ${y})${elements[0] == null ? '' : ` on \`${elements[0].selector}\``}`;
-
 /**
  * Describes a capture in which two consecutive takes differed before two
  * matched, with where they differed when the frames were compared
@@ -1333,7 +1334,11 @@ export const createScreenshotFunction = <
     // it or the page cannot be read, since a check never fails a capture.
     const inspectContent = async (
       loading: string[] | null,
-    ): Promise<(CaptureContent & { loading: string[] }) | null> => {
+    ): Promise<{
+      empty: CaptureContent['empty'];
+      failed: string[];
+      loading: string[];
+    } | null> => {
       if (!checks('emptyRender') && !checks('unloadedResource')) {
         return null;
       }
@@ -1353,18 +1358,23 @@ export const createScreenshotFunction = <
               }),
           loading ?? (checks('unloadedResource') ? listLoadingResources() : []),
         ]);
-        // Without the page's origin, which differs between the projects of
-        // one run, the same warning of each project is listed once.
-        const origin = content?.origin;
-        const relative = (url: string): string =>
-          origin != null && url.startsWith(`${origin}/`)
-            ? url.slice(origin.length)
-            : url;
+        // Shortened as capture records shorten them: without the page's
+        // origin, whose port differs between the projects of one run, the
+        // same warning of each project is listed once.
+        const url = (value: string) =>
+          normalizeUrl(value, content?.origin ?? '');
+        const failed = [
+          ...(content?.images ?? [])
+            .filter((image) => imageState(image) === 'broken')
+            .map((image) => url(image.url)),
+          ...(content?.fonts ?? [])
+            .filter((font) => font.status === 'error')
+            .map((font) => `font "${font.family}"`),
+        ];
         return {
           empty: content?.empty ?? null,
-          failed: (content?.failed ?? []).map(relative),
-          loading: (listed ?? []).map(relative),
-          origin: origin ?? '',
+          failed: [...new Set(failed)],
+          loading: (listed ?? []).map(url),
         };
       } catch (error) {
         if (signal?.aborted) {
@@ -1378,7 +1388,11 @@ export const createScreenshotFunction = <
         // anyway, as it was before this check read the page.
         return loading == null || loading.length === 0
           ? null
-          : { empty: null, failed: [], loading, origin: '' };
+          : {
+              empty: null,
+              failed: [],
+              loading: loading.map((value) => normalizeUrl(value, '')),
+            };
       }
     };
 
