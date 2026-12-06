@@ -12,7 +12,8 @@ export default {
 
 /**
  * Finite animations with `forwards` / `both` are captured in their end state
- * (green); without a fill mode, or with `backwards`, in their base style (gray)
+ * (green, except red for the two alternate iterations, which end on the `from`
+ * keyframe); without a fill mode, or with `backwards`, in their base style (gray)
  */
 export const Finite = {
   args: {
