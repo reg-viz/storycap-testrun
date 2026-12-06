@@ -670,6 +670,57 @@ export const LoopingVideo = {
 };
 ```
 
+## Waiting for content before a capture
+
+`screenshot()` captures a story once the page has settled: in Chromium, once rendering stops changing and the requests in flight finish (see [Order of a capture](#order-of-a-capture)). Content that a story shows later on its own schedule, such as the result of a slow fetch the story started while rendering or an update that a timer delays, can appear after the page has settled, and the story is then captured in its loading state. storycap has no parameter that waits for a condition (the [`delay`](#delay) parameter waits a fixed time): wait for the content in one of the places below, and the capture starts after the wait.
+
+### One story: the play function
+
+The play function runs in the test body, and the setup file's `afterEach` calls `screenshot()` only after the test body completes. A play function that waits for the content therefore holds the capture until the content appears:
+
+```javascript
+// UserList.stories.js
+import { expect, waitFor, within } from 'storybook/test';
+
+export const Loaded = {
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await waitFor(() => expect(canvas.getByText('Alice')).toBeVisible(), {
+      timeout: 5000,
+    });
+  },
+};
+```
+
+`waitFor` gives up after 1000 ms by default, so pass a longer `timeout` for content that takes longer. When it gives up, the play function throws and the test fails, and the story is not captured unless [`captureFailed`](#capturefailed) is set.
+
+### Every story: the setup file or a hook
+
+To wait the same way in every story, wait in the setup file's `afterEach` before calling `screenshot()`. This one waits until no element on the page has `aria-busy="true"`:
+
+```typescript
+// .storybook/vitest.setup.ts
+import { screenshot } from '@storycap-testrun/browser';
+import { afterEach, vi } from 'vitest';
+import { page } from 'vitest/browser';
+
+afterEach(async (context) => {
+  await vi.waitUntil(
+    () => document.querySelector('[aria-busy="true"]') == null,
+    { timeout: 5000 },
+  );
+  await screenshot(page, context);
+});
+```
+
+`vi.waitUntil` throws when the timeout passes (1000 ms by default), which fails the test before `screenshot()` runs. The wait runs for every story, those with the [`skip`](#skip) parameter included, so a story that shows its loading state on purpose fails after the timeout. Leave such stories out by reading `context.story.parameters`, as in [Reading story parameters in a hook](#reading-story-parameters-in-a-hook).
+
+The same wait also works in the `preCapture` or `setup` of a [hook](#hooks) passed to `screenshot()`. Nothing waits for the page after `preCapture`, so an image inside content that appears during a wait there can be captured still loading; a wait in `setup` is followed by the wait for the page to settle. See [Hooks and customization](#hooks-and-customization) for when each phase runs.
+
+### Images and fonts
+
+Images in the page (except `loading="lazy"` ones) and web fonts that are still loading are waited for by default in Chromium, so they need no wait of your own. They are checked before the [`delay`](#delay) parameter and once more after it, right before the `preCapture` hooks (see [`flakiness.network.enabled`](#flakinessnetworkenabled)). An image that a timer adds to the page after that last check is not waited for: set `delay` long enough for the timer to add it, so that the last check sees the image and waits for it, or wait for the image to load in the play function, the setup file's `afterEach`, or a `setup` hook.
+
 ## Hooks and customization
 
 [Hooks](#hooks) change the page around a capture. This section covers when each phase runs, how a hook gets at the story, and what `postCapture` can do with the saved image.
@@ -680,7 +731,7 @@ export const LoopingVideo = {
 
 1. Resizes the page to the plugin's [`viewport`](#viewport) option, or to the story's [`viewport` parameter](#viewport-1).
 2. `setup`: the built-in hooks end CSS animations and remove the elements matching the `remove` parameter, then your hooks run in the order of `hooks`.
-3. Waits for the page to load and settle ([`flakiness.metrics`](#flakinessmetricsenabled) in Chromium), then for the [`delay`](#delay) parameter.
+3. Waits for the page to load and settle. In Chromium, it waits until the rendering metrics stop changing ([`flakiness.metrics`](#flakinessmetricsenabled)) and the requests in flight finish ([`flakiness.network`](#flakinessnetworkenabled)), both at the same time. Then it waits for the [`delay`](#delay) parameter, and then, in Chromium with `flakiness.network.enabled`, for the `<img>` elements and web fonts still loading, within what is left of [`flakiness.network.timeout`](#flakinessnetworktimeout).
 4. `preCapture`: the built-in hook removes the `remove` elements again, your hooks run, and then the built-in hook places the [`mask`](#mask) boxes.
 5. Takes the screenshot, and takes it again until two consecutive images match ([`flakiness.retake`](#flakinessretakeenabled)).
 6. `postCapture`: the built-in hooks take the mask boxes and the animation style off the page, then your hooks run with the path of the saved image.

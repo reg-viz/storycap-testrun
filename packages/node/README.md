@@ -85,6 +85,8 @@ Then, run [`@storybook/test-runner`][storybook-test-runner].
 
 By default, the screenshot images are saved in the `__screenshots__` directory.
 
+The stability checks wait for the page to settle, not for content that a story shows later, such as the result of a slow fetch or an update that a timer delays. The play function runs to completion before `postVisit`, so a story can wait for such content in its play function, for example with `await waitFor(() => expect(...))`, and the capture shows it.
+
 ### TypeScript Setup
 
 Enable type checking for screenshot parameters by extending your Storybook framework's module declaration.
