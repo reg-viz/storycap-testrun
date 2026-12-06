@@ -48,7 +48,7 @@ This makes it ideal for teams who need more than basic screenshots - providing t
 
 - High stability checks for rendering content
 - Accurate waiting for Play Function
-- Customization before and after screenshot capture using Hooks
+- Customization before and after screenshot capture using [Hooks](#hooks-and-customization)
 - Masking of unstable elements
 - Removal of unstable elements
 - Skipping of unstable elements
@@ -464,6 +464,8 @@ An error thrown by a hook in any phase reaches you wrapped in an `Error` that na
 
 The built-in functions like Masking and Removal are implemented using Hooks.
 
+See [Hooks and customization](#hooks-and-customization) for the order in which the phases run, how a hook reads the story's parameters, and how it reads the saved image.
+
 ### `image.fullPage`
 
 **Type:** `boolean`  
@@ -622,6 +624,122 @@ export const LoopingVideo = {
   },
 };
 ```
+
+## Hooks and customization
+
+[Hooks](#hooks) change the page around a capture. This section covers when each phase runs, how a hook gets at the story, and what `postCapture` can do with the saved image.
+
+### Order of a capture
+
+`screenshot()` captures a story in these steps:
+
+1. Resizes the page to the plugin's [`viewport`](#viewport) option, or to the story's [`viewport` parameter](#viewport-1).
+2. `setup`: the built-in hooks end CSS animations and remove the elements matching the `remove` parameter, then your hooks run in the order of `hooks`.
+3. Waits for the page to load and settle ([`flakiness.metrics`](#flakinessmetricsenabled) in Chromium), then for the [`delay`](#delay) parameter.
+4. `preCapture`: the built-in hook removes the `remove` elements again, your hooks run, and then the built-in hook places the [`mask`](#mask) boxes.
+5. Takes the screenshot, and takes it again until two consecutive images match ([`flakiness.retake`](#flakinessretakeenabled)).
+6. `postCapture`: the built-in hooks take the mask boxes and the animation style off the page, then your hooks run with the path of the saved image.
+7. `teardown`: the built-in hooks, then your hooks in the reverse order of `hooks`. This step runs even when an earlier one failed.
+
+A story whose test already failed is not captured at all, unless [`captureFailed`](#capturefailed) is set, and neither is a story with the [`skip`](#skip) parameter: no hook runs for them.
+
+### `setup` or `preCapture`
+
+Make a change in `setup` when the page needs time to show it. The wait in step 3 follows `setup`, so the re-render, image loads, and font loads that the change starts are waited for, and the mask boxes are placed where the elements end up. An update that a timer delays is in the image for certain only when the hook awaits it.
+
+`preCapture` runs right before the screenshot, and nothing waits for the page after it. A change that is not complete when the hook's promise resolves, such as a state update that a component applies a few hundred milliseconds later, can be missing from the image: when the images that the retake compares are all taken before the update, they match and the capture ends. A `preCapture` that changes the page has to await the result itself. The mask boxes are placed after your `preCapture` hooks, so they cover an element that your hook moved, at its new position. The `remove` parameter is applied before your hooks, so it does not remove an element that your `preCapture` adds.
+
+### Reading story parameters in a hook
+
+A hook receives the [`BrowserScreenshotContext`](#outputfile) (`id`, `name`, `displayName`, `testName` and `file`), not the story's parameters. Read them in `afterEach`, where `@storybook/addon-vitest` has put the story on the test context as `context.story`, and pass what the hook needs when you create it:
+
+```typescript
+// .storybook/vitest.setup.ts
+import { screenshot } from '@storycap-testrun/browser';
+import type { BrowserScreenshotHook } from '@storycap-testrun/browser';
+import { afterEach } from 'vitest';
+import type { TestContext } from 'vitest';
+import { page } from 'vitest/browser';
+
+// @storybook/addon-vitest sets `context.story`, but does not declare it.
+type StoryTestContext = TestContext & {
+  story: { parameters: Record<string, unknown> };
+};
+
+const theme = (name: unknown): BrowserScreenshotHook => {
+  const { dataset } = document.documentElement;
+  let previous: string | undefined;
+  let applied = false;
+  return {
+    async setup() {
+      if (typeof name === 'string') {
+        previous = dataset['theme'];
+        dataset['theme'] = name;
+        applied = true;
+      }
+    },
+    async teardown() {
+      if (!applied) {
+        return;
+      }
+      if (previous === undefined) {
+        delete dataset['theme'];
+      } else {
+        dataset['theme'] = previous;
+      }
+    },
+  };
+};
+
+afterEach(async (context) => {
+  const { parameters } = (context as StoryTestContext).story;
+  await screenshot(page, context, {
+    hooks: [theme(parameters['theme'])],
+  });
+});
+```
+
+```typescript
+// Button.stories.tsx
+export const Dark = {
+  parameters: {
+    theme: 'dark',
+  },
+};
+```
+
+`context.story.parameters` holds the parameters after Storybook merged the project's, the meta's, and the story's. The hook changes the page in `setup`, so the capture waits for the restyled page. `teardown` runs even when the capture fails, and puts back the attribute the hook replaced, so the next story is not captured in the dark theme. It does nothing for a story without `theme`, where `setup` changed nothing.
+
+### Storybook's `beforeEach` and `afterEach`
+
+A story's own `afterEach` (in CSF) runs inside the test, before the `afterEach` of your setup file calls `screenshot()`, so the image shows the page that the story's `afterEach` left. The cleanup function that a story's `beforeEach` returns runs when the next story is rendered, after the capture, so the image still shows what the `beforeEach` set up.
+
+### Reading the saved image
+
+The path that `postCapture` receives is a file path on the machine that runs Vitest, not a URL the page can fetch. With a relative `output.dir`, the path is relative too: storycap resolves it from the directory Vitest runs in, while these commands resolve it from the project root, so set `output.dir` to an absolute path when the two differ. Read and write that file with `commands.readFile` and `commands.writeFile` from `vitest/browser`. This hook writes the size of each image to a JSON file next to it:
+
+```typescript
+import type { BrowserScreenshotHook } from '@storycap-testrun/browser';
+import { commands } from 'vitest/browser';
+
+const recordSize: BrowserScreenshotHook = {
+  async postCapture(_page, context, filepath) {
+    const base64 = await commands.readFile(filepath, 'base64');
+    const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes]));
+    await commands.writeFile(
+      `${filepath}.json`,
+      JSON.stringify({
+        id: context.id,
+        width: image.width,
+        height: image.height,
+      }),
+    );
+  },
+};
+```
+
+Both commands reach only files that Vite may serve, which by default are the files under the workspace root. With an `output.dir` outside it, the hook fails with `Access denied`. Add the directory to [`server.fs.allow`](https://vite.dev/config/server-options#server-fs-allow) in your Vitest config, together with `searchForWorkspaceRoot(process.cwd())` from `vite` to keep the default. `commands.writeFile` also needs the `allowWrite` setting that storycap already [requires](#requirements).
 
 ## CHANGELOG
 
