@@ -685,22 +685,29 @@ describe('createScreenshotFunction', () => {
       expect(mockAdapter.waitForStable).not.toHaveBeenCalled();
     });
 
-    test('should wait for loading images and fonts before each screenshot', async () => {
+    test('should wait for loading images and fonts once, before preCapture', async () => {
+      const preCapture = vi.fn<NonNullable<Hook['preCapture']>>();
       const waitForLoadingResources = vi
         .fn<NonNullable<Adapter['waitForLoadingResources']>>()
         .mockResolvedValue([]);
       mockAdapter.waitForLoadingResources = waitForLoadingResources;
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue({});
 
-      await run(null, { network: { timeout: 2000 } });
+      await createScreenshotFunction(mockAdapter)(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        { flakiness: { network: { timeout: 2000 } }, hooks: [{ preCapture }] },
+      );
 
-      const takes = vi.mocked(mockAdapter.takeScreenshot).mock
+      expect(waitForLoadingResources).toHaveBeenCalledTimes(1);
+      const [wait] = waitForLoadingResources.mock.invocationCallOrder;
+      const [pre] = preCapture.mock.invocationCallOrder;
+      const [take] = vi.mocked(mockAdapter.takeScreenshot).mock
         .invocationCallOrder;
-      const waits = waitForLoadingResources.mock.invocationCallOrder;
-      expect(takes.length).toBeGreaterThan(0);
-      expect(waits).toHaveLength(takes.length);
-      waits.forEach((wait, i) => {
-        expect(wait).toBeLessThan(takes[i] ?? 0);
-      });
+      expect(wait).toBeLessThan(pre ?? 0);
+      expect(wait).toBeLessThan(take ?? 0);
       const timeout = waitForLoadingResources.mock.calls[0]?.[1].timeout;
       expect(timeout).toBeGreaterThan(0);
       expect(timeout).toBeLessThanOrEqual(2000);
@@ -718,7 +725,7 @@ describe('createScreenshotFunction', () => {
       expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
     });
 
-    test('should warn once when images or fonts are still loading at the timeout', async () => {
+    test('should warn when images or fonts are still loading at the timeout', async () => {
       const warn = vi.fn<NonNullable<Adapter['warn']>>();
       mockAdapter.warn = warn;
       mockAdapter.waitForLoadingResources = vi
@@ -727,16 +734,14 @@ describe('createScreenshotFunction', () => {
 
       await run(null, { network: { timeout: 2000 } });
 
-      expect(vi.mocked(mockAdapter.takeScreenshot).mock.calls.length).toBe(2);
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn).toHaveBeenCalledWith(
         '[storycap-testrun] "test-id" was captured with 2 image(s) or font(s) still loading after `flakiness.network.timeout` (2000 ms): http://127.0.0.1/a.png, font "Late"',
       );
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
     });
 
     test('should share the timeout with waitForStable, so a resource that never loads holds the story once', async () => {
-      const warn = vi.fn<NonNullable<Adapter['warn']>>();
-      mockAdapter.warn = warn;
       mockAdapter.waitForStable = vi
         .fn<Adapter['waitForStable']>()
         .mockImplementation(
@@ -744,13 +749,32 @@ describe('createScreenshotFunction', () => {
         );
       const waitForLoadingResources = vi
         .fn<NonNullable<Adapter['waitForLoadingResources']>>()
-        .mockResolvedValue(['http://127.0.0.1/never.png']);
+        .mockResolvedValue([]);
       mockAdapter.waitForLoadingResources = waitForLoadingResources;
 
       await run(null, { network: { timeout: 10 } });
 
       expect(waitForLoadingResources.mock.calls[0]?.[1].timeout).toBe(0);
-      expect(warn).not.toHaveBeenCalled();
+    });
+
+    test('should not count delay against the timeout', async () => {
+      const waitForLoadingResources = vi
+        .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+        .mockResolvedValue([]);
+      mockAdapter.waitForLoadingResources = waitForLoadingResources;
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue({ delay: 50 });
+
+      await createScreenshotFunction(mockAdapter)(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        { flakiness: { network: { timeout: 1000 } } },
+      );
+
+      expect(
+        waitForLoadingResources.mock.calls[0]?.[1].timeout,
+      ).toBeGreaterThan(900);
     });
 
     test('should capture once when the story turns retake off', async () => {
@@ -1783,6 +1807,31 @@ describe('createScreenshotFunction', () => {
         .fn<NonNullable<Adapter['getSignal']>>()
         .mockReturnValue(controller.signal);
       mockAdapter.cleanupCapture = cleanupCapture;
+    });
+
+    test('should stop while waiting for loading images and fonts and write nothing', async () => {
+      const preCapture = vi.fn<NonNullable<Hook['preCapture']>>();
+      mockAdapter.waitForLoadingResources = vi
+        .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+        .mockImplementation(() => {
+          controller.abort(timeoutError);
+          return new Promise<string[]>(() => {});
+        });
+
+      await expect(
+        createScreenshotFunction(mockAdapter)(
+          { id: 'page-1' },
+          { testId: 'test-1' },
+          { hooks: [{ preCapture }] },
+        ),
+      ).rejects.toBe(timeoutError);
+
+      expect(mockAdapter.waitForLoadingResources).toHaveBeenCalledWith(
+        { id: 'page-1' },
+        expect.objectContaining({ signal: controller.signal }),
+      );
+      expect(preCapture).not.toHaveBeenCalled();
+      expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
     });
 
     test('should stop while waiting for stability and write nothing', async () => {

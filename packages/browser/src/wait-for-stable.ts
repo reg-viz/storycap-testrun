@@ -118,6 +118,7 @@ export const waitForLoadingResources = async ({
   }
   const deadline = performance.now() + timeout;
   for (;;) {
+    signal?.throwIfAborted();
     // Text that has just mounted starts loading its font only once it is
     // laid out, which reading its layout does at once.
     document.documentElement.getBoundingClientRect();
@@ -125,7 +126,6 @@ export const waitForLoadingResources = async ({
     if (loading.length === 0 || performance.now() >= deadline) {
       return loading;
     }
-    signal?.throwIfAborted();
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 };

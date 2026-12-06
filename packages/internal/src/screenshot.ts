@@ -495,9 +495,9 @@ export type ScreenshotAdapter<
   /**
    * Waits up to `timeout` ms for images and web fonts in the page that are
    * still loading, and resolves with the ones still loading after it. Called
-   * right before each screenshot while `flakiness.network.enabled`, because
-   * an element that mounts after `waitForStable` returns starts its requests
-   * too late for that wait.
+   * after `delay` and before the preCapture hooks while
+   * `flakiness.network.enabled`, because an element that mounts after
+   * `waitForStable` returns starts its requests too late for that wait.
    */
   waitForLoadingResources?: (
     page: Page,
@@ -805,9 +805,9 @@ export const createScreenshotFunction = <
 
       await step(() => processor.setup(page, ctx));
 
-      // The waits for requests before each screenshot share this deadline
-      // with `waitForStable`, so a request that never finishes holds the
-      // story for `flakiness.network.timeout` once, not once per screenshot.
+      // The wait for images and fonts before preCapture shares this deadline
+      // with `waitForStable`, so a resource that never loads holds the story
+      // for `flakiness.network.timeout` once, not twice.
       const networkDeadline = performance.now() + flakiness.network.timeout;
       await step(() =>
         adapter.waitForStable(page, ctx, {
@@ -832,6 +832,30 @@ export const createScreenshotFunction = <
         await step(() => sleep(delay));
       }
 
+      // After `delay`, which does not count against the timeout, and before
+      // preCapture, whose masks are placed for the layout as it is then.
+      const { waitForLoadingResources } = adapter;
+      if (flakiness.network.enabled && waitForLoadingResources != null) {
+        const timeout = Math.max(
+          0,
+          networkDeadline + (delay ?? 0) - performance.now(),
+        );
+        const loading = await step(() =>
+          waitForLoadingResources(page, {
+            timeout,
+            ...(signal != null && { signal }),
+          }),
+        );
+        if (loading.length > 0) {
+          const message = `[storycap-testrun] "${ctx.id}" was captured with ${loading.length} image(s) or font(s) still loading after \`flakiness.network.timeout\` (${flakiness.network.timeout} ms): ${loading.join(', ')}`;
+          if (warn != null) {
+            await warn(message);
+          } else {
+            console.warn(message);
+          }
+        }
+      }
+
       await step(() => processor.preCapture(page, ctx));
 
       const filepath = await step(() => adapter.resolveFilepath(ctx));
@@ -846,33 +870,9 @@ export const createScreenshotFunction = <
         ...(params.scale != null && { scale: params.scale }),
       };
 
-      const { waitForLoadingResources } = adapter;
-      let warnedLoading = false;
-      const waitForLoading = async (): Promise<void> => {
-        if (!flakiness.network.enabled || waitForLoadingResources == null) {
-          return;
-        }
-        const timeout = Math.max(0, networkDeadline - performance.now());
-        const loading = await waitForLoadingResources(page, {
-          timeout,
-          ...(signal != null && { signal }),
-        });
-        // With no time left, `waitForStable` has already warned.
-        if (loading.length > 0 && timeout > 0 && !warnedLoading) {
-          warnedLoading = true;
-          const message = `[storycap-testrun] "${ctx.id}" was captured with ${loading.length} image(s) or font(s) still loading after \`flakiness.network.timeout\` (${flakiness.network.timeout} ms): ${loading.join(', ')}`;
-          if (warn != null) {
-            await warn(message);
-          } else {
-            console.warn(message);
-          }
-        }
-      };
-
       await step(() =>
         retakeScreenshotIfNeeded(
           async () => {
-            await waitForLoading();
             return adapter.takeScreenshot(page, filepath, {
               ...imageOptions,
               type,

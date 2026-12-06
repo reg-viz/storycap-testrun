@@ -65,7 +65,7 @@ Built-in hooks: animation ending, element removal, element masking. Custom hooks
 Multi-layer approach:
 
 1. **CDP Metrics**: Monitors `Nodes`, `RecalcStyleCount`, `LayoutCount` — stable when all three are unchanged across 3 consecutive readings
-2. **CDP Network**: Waits for in-flight script/stylesheet/image/font requests (fetch/XHR only until a quiet period), repeated with the metrics check until both settle; bounded by a timeout. browser tracks per capture (Vitest crashes on CDP events after a test file ends) and also waits for loading `<img>` and web fonts; node tracks per page. Before each screenshot, `ScreenshotAdapter.waitForLoadingResources` waits again for loading `<img>` and web fonts (DOM check) within the rest of the timeout
+2. **CDP Network**: Waits for in-flight script/stylesheet/image/font requests (fetch/XHR only until a quiet period), repeated with the metrics check until both settle; bounded by a timeout. browser tracks per capture (Vitest crashes on CDP events after a test file ends) and also waits for loading `<img>` and web fonts; node tracks per page. After `delay` and before preCapture, `ScreenshotAdapter.waitForLoadingResources` waits again for loading `<img>` and web fonts (DOM check) within the rest of the timeout
 3. **Hash Retake**: Takes two consecutive screenshots, compares hashes. Retries up to 10 times if they differ
 4. **DOM Readiness** (browser-specific): DOMContentLoaded + load + network idle (the fixed 500 ms wait, skipped by `flakiness.network.minimumWait: false`) + font loading
 
