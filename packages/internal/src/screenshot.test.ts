@@ -8,6 +8,8 @@ import {
   resolveScreenshotFilename,
   retakeScreenshotIfNeeded,
   createScreenshotFunction,
+  getScreenshotImageType,
+  warnIfUnsupportedImageExtension,
   type ScreenshotOptions,
   type ScreenshotAdapter,
 } from './screenshot';
@@ -97,6 +99,51 @@ describe('resolveScreenshotFilename', () => {
 
     expect(fileFn).toHaveBeenCalledWith(mockContext);
     expect(result).toBe('custom-filename.png');
+  });
+});
+
+describe('getScreenshotImageType', () => {
+  test.each([
+    ['/out/story.png', 'png'],
+    ['/out/story.PNG', 'png'],
+    ['/out/story.jpg', 'jpeg'],
+    ['/out/story.JPG', 'jpeg'],
+    ['/out/story.JpEg', 'jpeg'],
+    ['/out/story.jfif', 'jpeg'],
+    ['/out/story.webp', 'webp'],
+    ['/out/story.WebP', 'webp'],
+    ['C:\\out\\story.jpg', 'jpeg'],
+    ['/out/story.gif', null],
+    ['/out/story', null],
+    ['/out.jpg/story', null],
+    ['C:\\out.jpg\\story', null],
+    ['/out/.jpg', 'jpeg'],
+  ])('%s -> %s', (filepath, expected) => {
+    expect(getScreenshotImageType(filepath)).toBe(expected);
+  });
+});
+
+describe('warnIfUnsupportedImageExtension', () => {
+  // The flag is per module copy, so this must stay the only test in this file
+  // that calls it.
+  test('warns once, for the first path naming no supported format', () => {
+    const warn = warnIfUnsupportedImageExtension;
+    const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      warn('/out/a.png');
+      warn('/out/b.JPG');
+      warn('/out/c.webp');
+      expect(consoleWarn).not.toHaveBeenCalled();
+
+      warn('/out/d.gif');
+      warn('/out/e');
+      expect(consoleWarn).toHaveBeenCalledTimes(1);
+      expect(consoleWarn.mock.calls[0]![0]).toContain('"/out/d.gif"');
+      expect(consoleWarn.mock.calls[0]![0]).toContain('PNG');
+    } finally {
+      consoleWarn.mockRestore();
+    }
   });
 });
 
@@ -549,10 +596,16 @@ describe('createScreenshotFunction', () => {
     ]);
   });
 
-  test('should determine JPEG type from file extension', async () => {
+  test.each([
+    ['/test/screenshot.jpg', 'jpeg'],
+    ['/test/screenshot.JPG', 'jpeg'],
+    ['/test/screenshot.webp', 'webp'],
+    ['/test/screenshot.gif', 'png'],
+    ['/test/screenshot', 'png'],
+  ])('captures %s as %s', async (filepath, type) => {
     mockAdapter.resolveFilepath = vi
       .fn<NonNullable<Adapter['resolveFilepath']>>()
-      .mockResolvedValue('/test/screenshot.jpg');
+      .mockResolvedValue(filepath);
 
     const screenshotFn = createScreenshotFunction(mockAdapter);
     const mockPage = { id: 'page-1' };
@@ -562,8 +615,8 @@ describe('createScreenshotFunction', () => {
 
     expect(mockAdapter.takeScreenshot).toHaveBeenCalledWith(
       mockPage,
-      '/test/screenshot.jpg',
-      expect.objectContaining({ type: 'jpeg' }),
+      filepath,
+      expect.objectContaining({ type }),
     );
   });
 

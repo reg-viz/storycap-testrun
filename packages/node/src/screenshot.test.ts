@@ -132,6 +132,31 @@ describe('createNodeScreenshotAdapter', () => {
     expect(filepath).toBe('/screenshots/Test/Title/test-name.png');
   });
 
+  test('warns once when the resolved file name selects no image format', async () => {
+    const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const context = { id: 'test-id', title: 'Test', name: 'test-name' };
+    const resolve = (file: string) =>
+      createNodeScreenshotAdapter({
+        dir: '/screenshots',
+        file,
+      }).resolveFilepath(context);
+
+    try {
+      await resolve('[name].JPG');
+      await resolve('[name].webp');
+      expect(consoleWarn).not.toHaveBeenCalled();
+
+      await resolve('[name].gif');
+      await resolve('[name]');
+      expect(consoleWarn).toHaveBeenCalledTimes(1);
+      expect(consoleWarn.mock.calls[0]![0]).toContain(
+        '"/screenshots/test-name.gif"',
+      );
+    } finally {
+      consoleWarn.mockRestore();
+    }
+  });
+
   test('should create hash using Node.js crypto', async () => {
     const crypto = await import('node:crypto');
     const adapter = createNodeScreenshotAdapter(mockOutput);

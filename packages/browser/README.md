@@ -290,6 +290,16 @@ Specifies the root directory for saving screenshot images.
 
 Specifies the file name for the screenshot image of each Story.
 
+The file's extension, in any case, selects the image format:
+
+| Extension       | Format                                   |
+| --------------- | ---------------------------------------- |
+| `.png`          | PNG                                      |
+| `.jpg`, `.jpeg` | JPEG                                     |
+| `.webp`         | Lossless WebP (Playwright 1.62 or later) |
+
+Any other extension, or none, still writes PNG data, and the run prints a warning naming the first such file.
+
 When specifying a `string`, the following templates can be used:
 
 - `[id]`: Story ID

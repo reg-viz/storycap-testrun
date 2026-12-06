@@ -5,6 +5,7 @@ import { getStoryContext } from '@storybook/test-runner';
 import {
   createScreenshotFunction,
   resolveScreenshotFilename,
+  warnIfUnsupportedImageExtension,
   type ScreenshotAdapter,
   type ScreenshotOutputOptions,
 } from '@storycap-testrun/internal';
@@ -35,7 +36,12 @@ export const createNodeScreenshotAdapter = (
   },
 
   resolveFilepath: async (context) => {
-    return path.join(output.dir, resolveScreenshotFilename(output, context));
+    const filepath = path.join(
+      output.dir,
+      resolveScreenshotFilename(output, context),
+    );
+    warnIfUnsupportedImageExtension(filepath);
+    return filepath;
   },
 
   createHash: async (data) => {

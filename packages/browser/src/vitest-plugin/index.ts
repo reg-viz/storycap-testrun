@@ -2,6 +2,8 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import {
   resolveScreenshotFilename,
+  warnIfUnsupportedImageExtension,
+  type ScreenshotImageType,
   type ScreenshotOutputOptions,
   type ScreenshotViewportConfig,
 } from '@storycap-testrun/internal';
@@ -19,7 +21,9 @@ const createResolveScreenshotFilepath =
   ): BrowserCommand<ResolveScreenshotFilepathParams> =>
   async (_, context): ResolveScreenshotFilepathResult => {
     const filename = resolveScreenshotFilename(output, context);
-    return path.join(output.dir, filename);
+    const filepath = path.join(output.dir, filename);
+    warnIfUnsupportedImageExtension(filepath);
+    return filepath;
   };
 
 export type TakeScreenshotParams = [
@@ -28,7 +32,7 @@ export type TakeScreenshotParams = [
     fullPage?: boolean;
     omitBackground?: boolean;
     scale?: 'css' | 'device';
-    type?: 'jpeg' | 'png';
+    type?: ScreenshotImageType;
     viewport?: ScreenshotViewportConfig | null;
   },
 ];
@@ -289,7 +293,7 @@ async function captureFullPage(
   }
 
   // Stitch chunks using browser-native Canvas API (no external dependency)
-  const mimeType = options.type === 'jpeg' ? 'image/jpeg' : 'image/png';
+  const mimeType = `image/${options.type ?? 'png'}`;
   const stitchedB64 = await context.page.evaluate(
     async ({ images, columns: cols, mime }) => {
       // Sizing the canvas from the decoded chunks rather than the CSS-pixel
@@ -333,7 +337,11 @@ async function captureFullPage(
 
       // A canvas past the browser's maximum dimensions yields an empty data URL,
       // which would otherwise be written out as a zero-byte screenshot.
-      const encoded = canvas.toDataURL(mime).split(',')[1];
+      // Chromium encodes WebP losslessly only at quality 1; its default is
+      // lossy, unlike the chunks Playwright captured.
+      const encoded = canvas
+        .toDataURL(mime, mime === 'image/webp' ? 1 : undefined)
+        .split(',')[1];
       if (!encoded) {
         throw new Error(
           `Failed to encode a ${canvas.width}x${canvas.height} full-page screenshot; the canvas likely exceeds the browser's maximum size.`,

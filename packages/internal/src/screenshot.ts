@@ -189,14 +189,57 @@ export const resolveScreenshotFilename = <Context extends ScreenshotContext>(
   return output.file(context);
 };
 
-const JPEG_EXTENSIONS = new Set([
-  '.jpeg',
-  '.jpg',
-  '.jpe',
-  '.jfif',
-  '.jfi',
-  '.jif',
+/**
+ * Image format a screenshot file is written in
+ */
+export type ScreenshotImageType = 'png' | 'jpeg' | 'webp';
+
+const IMAGE_TYPE_BY_EXTENSION = new Map<string, ScreenshotImageType>([
+  ['.png', 'png'],
+  ['.jpeg', 'jpeg'],
+  ['.jpg', 'jpeg'],
+  ['.jpe', 'jpeg'],
+  ['.jfif', 'jpeg'],
+  ['.jfi', 'jpeg'],
+  ['.jif', 'jpeg'],
+  ['.webp', 'webp'],
 ]);
+
+/**
+ * Returns the image format named by the extension of `filepath`, compared
+ * case-insensitively, or `null` when it has no extension or one naming no
+ * supported format.
+ */
+export const getScreenshotImageType = (
+  filepath: string,
+): ScreenshotImageType | null => {
+  const basename = filepath.slice(
+    Math.max(filepath.lastIndexOf('/'), filepath.lastIndexOf('\\')) + 1,
+  );
+  const dot = basename.lastIndexOf('.');
+  if (dot < 0) {
+    return null;
+  }
+  return IMAGE_TYPE_BY_EXTENSION.get(basename.slice(dot).toLowerCase()) ?? null;
+};
+
+let warnedUnsupportedExtension = false;
+
+/**
+ * Warns that `filepath` will be written as PNG because its extension names no
+ * supported format, once per loaded copy of this module. Call it in the test
+ * runner's process: Vitest loads one copy there for the whole run, while Jest
+ * (behind the test-runner) loads one per test file.
+ */
+export const warnIfUnsupportedImageExtension = (filepath: string): void => {
+  if (warnedUnsupportedExtension || getScreenshotImageType(filepath) != null) {
+    return;
+  }
+  warnedUnsupportedExtension = true;
+  console.warn(
+    `[storycap-testrun] "${filepath}" does not end in .png, .jpg, .jpeg or .webp, so it is written as PNG data. Name screenshot files with one of these extensions; other files named this way are not reported.`,
+  );
+};
 
 export type RetakeScreenshotTakeFn<T> = () => Promise<T>;
 export type RetakeScreenshotHashFn<T> = (data: T) => Promise<string>;
@@ -290,7 +333,7 @@ export type ScreenshotAdapter<
     page: Page,
     filepath: string,
     options: RequiredDeep<ScreenshotImageOptions> & {
-      type: 'jpeg' | 'png';
+      type: ScreenshotImageType;
       viewport: ScreenshotViewportConfig | null;
     },
   ) => Promise<any>;
@@ -455,11 +498,7 @@ export const createScreenshotFunction = <
       await step(() => processor.preCapture(page, ctx));
 
       const filepath = await step(() => adapter.resolveFilepath(ctx));
-      const type = JPEG_EXTENSIONS.has(
-        filepath.slice(filepath.lastIndexOf('.')),
-      )
-        ? 'jpeg'
-        : 'png';
+      const type = getScreenshotImageType(filepath) ?? 'png';
 
       const imageOptions = {
         ...opts.image,
