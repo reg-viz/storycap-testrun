@@ -302,6 +302,8 @@ const meta: Meta<typeof Button> = {
 export default meta;
 ```
 
+storycap checks these parameters when it captures a story, after Storybook merged the meta's parameters with the story's. A value of the wrong type or an invalid value, such as `skip: 'false'` or `scale: 'retina'`, fails that story with a `TypeError` naming the story and the parameter. Keys storycap does not know, such as a misspelled `skipp`, are not checked, because custom hooks may read their own keys from `parameters.screenshot`. A skipped story is checked only for `skip`.
+
 ### `skip`
 
 **Type:** `boolean`  
@@ -314,7 +316,7 @@ Skips the screenshot capture. Useful in cases where you want to conduct tests wi
 **Type:** `number`  
 **Default:** None
 
-The delay in milliseconds before capturing the screenshot. Waits after completing the basic stability checks.
+The delay in milliseconds before capturing the screenshot, `0` or more. Waits after completing the basic stability checks.
 
 ### `mask`
 

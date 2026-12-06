@@ -315,3 +315,27 @@ describe('__storycap_resetPointer', () => {
     expect(move).toHaveBeenCalledWith(-1, -1);
   });
 });
+
+describe('__storycap_warn', () => {
+  test('prints each message once per run, across plugin instances', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const onTestsRerun = vi.fn<(cb: () => void) => void>();
+    const plugin = storycap() as any;
+    plugin.configureVitest({ vitest: { onTestsRerun } });
+    const first = plugin.config().test.browser.commands;
+    const second = getCommands();
+
+    await first.__storycap_warn({}, 'warn-once: a');
+    await second.__storycap_warn({}, 'warn-once: a');
+    await first.__storycap_warn({}, 'warn-once: b');
+
+    expect(warn.mock.calls).toEqual([['warn-once: a'], ['warn-once: b']]);
+
+    // A watch-mode rerun is a run of its own.
+    onTestsRerun.mock.calls[0]![0]();
+    await first.__storycap_warn({}, 'warn-once: a');
+
+    expect(warn).toHaveBeenCalledTimes(3);
+    warn.mockRestore();
+  });
+});

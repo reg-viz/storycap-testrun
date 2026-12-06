@@ -1,7 +1,6 @@
 import {
   createScreenshotFunction,
   type ScreenshotAdapter,
-  type ScreenshotViewportConfig,
 } from '@storycap-testrun/internal';
 import type { TestContext } from 'vitest';
 import type { BrowserPage } from 'vitest/browser';
@@ -22,6 +21,8 @@ import type {
   RestoreViewportResult,
   TakeScreenshotParams,
   TakeScreenshotResult,
+  WarnParams,
+  WarnResult,
 } from './vitest-plugin';
 import { waitForStable } from './wait-for-stable';
 
@@ -42,6 +43,7 @@ declare module 'vitest/browser' {
     __storycap_resetPointer: (
       ...params: ResetPointerParams
     ) => ResetPointerResult;
+    __storycap_warn: (...params: WarnParams) => WarnResult;
   }
 }
 
@@ -83,35 +85,6 @@ function assertTestContextWithStory(
     throw new Error(
       'The test context story information does not contain `parameters`.',
     );
-  }
-}
-
-// Chromium's Emulation.setDeviceMetricsOverride rejects sizes above this.
-const MAX_VIEWPORT_DIMENSION = 10_000_000;
-
-/**
- * Rejects a per-story viewport override that Playwright cannot apply, so the
- * error names the story and its parameter instead of a protocol message.
- */
-function assertValidViewportOverride(
-  viewport: ScreenshotViewportConfig,
-  context: BrowserScreenshotContext,
-): void {
-  for (const key of ['width', 'height'] as const) {
-    const value: unknown = viewport[key];
-    if (value == null) {
-      continue;
-    }
-    if (
-      typeof value !== 'number' ||
-      !Number.isInteger(value) ||
-      value < 1 ||
-      value > MAX_VIEWPORT_DIMENSION
-    ) {
-      throw new Error(
-        `Invalid \`screenshot.viewport.${key}\` parameter in story "${context.name}" (${context.id}): expected an integer from 1 to ${MAX_VIEWPORT_DIMENSION}, got ${typeof value === 'number' ? String(value) : JSON.stringify(value)}.`,
-      );
-    }
   }
 }
 
@@ -167,7 +140,7 @@ export const createBrowserScreenshotAdapter = (): ScreenshotAdapter<
     });
   },
 
-  prepareCapture: async (_page, context, viewport) => {
+  prepareCapture: async (_page, _context, viewport) => {
     // Vitest 5 checks whether the first command argument is a Locator with
     // `'selector' in args[0]`, which throws on `null`. Send no argument when
     // there is no per-story override instead of forwarding the `null` default.
@@ -175,7 +148,6 @@ export const createBrowserScreenshotAdapter = (): ScreenshotAdapter<
       await commands.__storycap_prepareViewport();
       return;
     }
-    assertValidViewportOverride(viewport, context);
     await commands.__storycap_prepareViewport(viewport);
   },
 
@@ -186,6 +158,26 @@ export const createBrowserScreenshotAdapter = (): ScreenshotAdapter<
   createAnimationsHook,
   createRemovalHook,
   createMaskingHook,
+
+  // The masking hook assigns the color to `style.background`, so a gradient
+  // works too; checking it as a `color` would reject one.
+  isValidMaskColor: (_page, color) => CSS.supports('background', color),
+
+  isValidSelector: (_page, selector) => {
+    try {
+      document.createDocumentFragment().querySelector(selector);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+
+  countElements: (_page, selector) =>
+    document.querySelectorAll(selector).length,
+
+  warn: async (message) => {
+    await commands.__storycap_warn(message);
+  },
 });
 
 /**

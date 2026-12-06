@@ -29,6 +29,9 @@ vi.mock('vitest/browser', () => ({
     __storycap_resetPointer: vi
       .fn<Commands['__storycap_resetPointer']>()
       .mockResolvedValue(undefined),
+    __storycap_warn: vi
+      .fn<Commands['__storycap_warn']>()
+      .mockResolvedValue(undefined),
   },
 }));
 
@@ -276,32 +279,44 @@ describe('createBrowserScreenshotAdapter', () => {
     );
   });
 
-  test.each([
-    { viewport: { width: -100, height: -50 }, key: 'width', got: '-100' },
-    { viewport: { width: 400.5 }, key: 'width', got: '400.5' },
-    { viewport: { height: 0 }, key: 'height', got: '0' },
-    { viewport: { height: 10_000_001 }, key: 'height', got: '10000001' },
-    { viewport: { width: Number.NaN }, key: 'width', got: 'NaN' },
-    { viewport: { width: '400' as any }, key: 'width', got: '"400"' },
-  ])(
-    'should reject an invalid viewport override $viewport before resizing',
-    async ({ viewport, key, got }) => {
-      const { commands } = await import('vitest/browser');
-      const adapter = createBrowserScreenshotAdapter();
-      const context = {
-        id: 'c2--negative-viewport',
-        name: 'Negative Viewport',
-        file: 'Repro.stories.js',
-      };
+  // happy-dom accepts any value in `CSS.supports`, so only the property
+  // checked is asserted here.
+  test('should check the mask color as a background', () => {
+    const supports = vi.fn<typeof CSS.supports>().mockReturnValue(false);
+    vi.stubGlobal('CSS', { supports });
+    const adapter = createBrowserScreenshotAdapter();
 
-      await expect(
-        adapter.prepareCapture?.(mockPage, context, viewport),
-      ).rejects.toThrow(
-        `Invalid \`screenshot.viewport.${key}\` parameter in story "Negative Viewport" (c2--negative-viewport): expected an integer from 1 to 10000000, got ${got}.`,
-      );
-      expect(commands.__storycap_prepareViewport).not.toHaveBeenCalled();
-    },
-  );
+    expect(adapter.isValidMaskColor?.(mockPage, 'not-a-color')).toBe(false);
+    expect(supports).toHaveBeenCalledWith('background', 'not-a-color');
+    vi.unstubAllGlobals();
+  });
+
+  test.each([
+    { selector: '.a > b', valid: true },
+    { selector: '[data-testid="x"]', valid: true },
+    { selector: '[[', valid: false },
+  ])('should check the selector $selector', ({ selector, valid }) => {
+    const adapter = createBrowserScreenshotAdapter();
+
+    expect(adapter.isValidSelector?.(mockPage, selector)).toBe(valid);
+  });
+
+  test('should count the elements matching a selector', () => {
+    const adapter = createBrowserScreenshotAdapter();
+    document.body.innerHTML = '<div class="a"></div><div class="a"></div>';
+
+    expect(adapter.countElements?.(mockPage, '.a')).toBe(2);
+    expect(adapter.countElements?.(mockPage, '.typo')).toBe(0);
+  });
+
+  test('should send warnings to the plugin', async () => {
+    const { commands } = await import('vitest/browser');
+    const adapter = createBrowserScreenshotAdapter();
+
+    await adapter.warn?.('a warning');
+
+    expect(commands.__storycap_warn).toHaveBeenCalledWith('a warning');
+  });
 
   test('should accept viewport overrides at the size limits', async () => {
     const { commands } = await import('vitest/browser');

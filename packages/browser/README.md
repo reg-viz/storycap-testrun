@@ -471,6 +471,8 @@ const meta: Meta<typeof Button> = {
 export default meta;
 ```
 
+storycap checks these parameters when it captures a story, after Storybook merged the meta's parameters with the story's. A value of the wrong type or an invalid value, such as `skip: 'false'` or `scale: 'retina'`, fails that story with a `TypeError` naming the story and the parameter. A `mask` or `remove` selector that matches no element does not fail, since some stories render an element only under some conditions; it prints a warning naming the story, once per run. Keys storycap does not know, such as a misspelled `skipp`, are not checked, because custom hooks may read their own keys from `parameters.screenshot`. A skipped story is checked only for `skip`.
+
 ### `skip`
 
 **Type:** `boolean`  
@@ -483,14 +485,14 @@ Skips the screenshot capture. Useful in cases where you want to conduct tests wi
 **Type:** `number`  
 **Default:** None
 
-The delay in milliseconds before capturing the screenshot. Waits after completing the basic stability checks.
+The delay in milliseconds before capturing the screenshot, `0` or more. Waits after completing the basic stability checks.
 
 ### `mask`
 
 **Type:** `string | { selector: string; color?: string } | null`  
 **Default:** None
 
-Masks elements corresponding to the CSS selector with a rectangle. Useful for hiding elements that inevitably differ in content with each render. `color` defaults to `#ff00ff`.
+Masks elements corresponding to the CSS selector with a rectangle. Useful for hiding elements that inevitably differ in content with each render. `color` defaults to `#ff00ff`, and takes any value the CSS `background` property accepts, such as a color or a gradient; any other value fails the story.
 
 A `mask` without a selector, such as `''` or `{ color: '#00ff00' }`, fails the capture with a `TypeError`. Storybook replaces a string `mask` from the meta with a story's `mask` object instead of merging them, so an object that changes only `color` still needs its `selector`. Write `selector` in every `mask` object, the meta's included: the `ScreenshotParameters` type requires it even where Storybook would merge it in from an object `mask` on the meta. Set `mask: null` to turn off a mask from the meta.
 

@@ -521,6 +521,195 @@ describe('createScreenshotFunction', () => {
     expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
   });
 
+  test.each([
+    {
+      parameters: { skip: 'false' },
+      message:
+        'Invalid `screenshot.skip` parameter in story "test-name" (test-id): expected `true` or `false`, got "false".',
+    },
+    {
+      parameters: { viewport: { width: -100 } },
+      message:
+        'Invalid `screenshot.viewport.width` parameter in story "test-name" (test-id): expected an integer from 1 to 10000000, got -100.',
+    },
+  ])(
+    'should reject $parameters before any capture step runs',
+    async ({ parameters, message }) => {
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue(parameters as unknown as ScreenshotParameters);
+      const prepareCapture = vi
+        .fn<NonNullable<Adapter['prepareCapture']>>()
+        .mockResolvedValue(undefined);
+      mockAdapter.prepareCapture = prepareCapture;
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await expect(
+        screenshotFn({ id: 'page-1' }, { testId: 'test-1' }),
+      ).rejects.toThrow(message);
+
+      expect(prepareCapture).not.toHaveBeenCalled();
+      expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+    },
+  );
+
+  test('should check mask color and selectors with the page', async () => {
+    mockAdapter.getParameters = vi
+      .fn<NonNullable<Adapter['getParameters']>>()
+      .mockResolvedValue({
+        mask: { selector: '.mask', color: 'not-a-color' },
+      });
+    const isValidSelector = vi
+      .fn<NonNullable<Adapter['isValidSelector']>>()
+      .mockReturnValue(true);
+    const isValidMaskColor = vi
+      .fn<NonNullable<Adapter['isValidMaskColor']>>()
+      .mockResolvedValue(false);
+    mockAdapter.isValidSelector = isValidSelector;
+    mockAdapter.isValidMaskColor = isValidMaskColor;
+
+    const screenshotFn = createScreenshotFunction(mockAdapter);
+
+    await expect(
+      screenshotFn({ id: 'page-1' }, { testId: 'test-1' }),
+    ).rejects.toThrow(
+      'Invalid `screenshot.mask.color` parameter in story "test-name" (test-id): expected a CSS color, got "not-a-color".',
+    );
+    expect(isValidSelector).toHaveBeenCalledWith({ id: 'page-1' }, '.mask');
+    expect(isValidMaskColor).toHaveBeenCalledWith(
+      { id: 'page-1' },
+      'not-a-color',
+    );
+    expect(mockAdapter.createMaskingHook).not.toHaveBeenCalled();
+  });
+
+  describe('when a mask or remove selector matches nothing', () => {
+    let warn: ReturnType<typeof vi.fn<NonNullable<Adapter['warn']>>>;
+
+    beforeEach(() => {
+      warn = vi.fn<NonNullable<Adapter['warn']>>().mockResolvedValue(undefined);
+      mockAdapter.warn = warn;
+    });
+
+    test('should warn for a mask and still capture', async () => {
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue({ mask: '.typo-mask' });
+      mockAdapter.countElements = vi
+        .fn<NonNullable<Adapter['countElements']>>()
+        .mockReturnValue(0);
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+      await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        'The `screenshot.mask` selector ".typo-mask" in story "test-name" (test-id) matched no element, so nothing was masked.',
+      );
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
+    });
+
+    test('should not warn for a mask that matches', async () => {
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue({ mask: '.mask' });
+      mockAdapter.countElements = vi
+        .fn<NonNullable<Adapter['countElements']>>()
+        .mockReturnValue(1);
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+      await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    test('should warn for a remove that matched in neither phase', async () => {
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue({ remove: '.typo-remove' });
+      const countElements = vi
+        .fn<NonNullable<Adapter['countElements']>>()
+        .mockResolvedValue(0);
+      mockAdapter.countElements = countElements;
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+      await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+
+      expect(countElements).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        'The `screenshot.remove` selector ".typo-remove" in story "test-name" (test-id) matched no element, so nothing was removed.',
+      );
+    });
+
+    test('should not warn for a remove that matched only in setup', async () => {
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue({ remove: '.removed-in-setup' });
+      // The removal in setup leaves nothing for preCapture to match.
+      mockAdapter.countElements = vi
+        .fn<NonNullable<Adapter['countElements']>>()
+        .mockResolvedValueOnce(1)
+        .mockResolvedValue(0);
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+      await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    test('should count a remove selector before each removal phase runs', async () => {
+      const calls: string[] = [];
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue({ remove: '.ad' });
+      mockAdapter.countElements = vi
+        .fn<NonNullable<Adapter['countElements']>>()
+        .mockImplementation(() => {
+          calls.push('count');
+          return 0;
+        });
+      mockAdapter.createRemovalHook = vi
+        .fn<Adapter['createRemovalHook']>()
+        .mockReturnValue({
+          setup: async () => {
+            calls.push('remove:setup');
+          },
+          preCapture: async () => {
+            calls.push('remove:preCapture');
+          },
+        });
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+      await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+
+      expect(calls).toEqual([
+        'count',
+        'remove:setup',
+        'count',
+        'remove:preCapture',
+      ]);
+    });
+
+    test('should not count without an adapter warn', async () => {
+      delete mockAdapter.warn;
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue({ mask: '.typo-mask', remove: '.typo-remove' });
+      const countElements = vi
+        .fn<NonNullable<Adapter['countElements']>>()
+        .mockReturnValue(0);
+      mockAdapter.countElements = countElements;
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+      await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+
+      expect(countElements).not.toHaveBeenCalled();
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
+    });
+  });
+
   test('should mask with the default color when mask has only a selector', async () => {
     mockAdapter.getParameters = vi
       .fn<NonNullable<Adapter['getParameters']>>()
