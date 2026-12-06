@@ -521,7 +521,7 @@ describe('createScreenshotFunction', () => {
     {
       flakiness: { network: { timeout: Number.NaN } },
       message:
-        '`flakiness.network.timeout` must be a number of milliseconds, 0 or more, got NaN.',
+        'Invalid `flakiness.network.timeout` option in story "test-name" (test-id): expected a number of milliseconds, 0 or more, got NaN.',
     },
   ])(
     'should reject $flakiness before any capture step runs',
@@ -680,7 +680,7 @@ describe('createScreenshotFunction', () => {
           { network: { enabled: false, timeout: Number.NaN } },
         ),
       ).rejects.toThrow(
-        '`flakiness.network.timeout` must be a number of milliseconds, 0 or more, got NaN.',
+        'Invalid `flakiness.network.timeout` option in story "test-name" (test-id): expected a number of milliseconds, 0 or more, got NaN.',
       );
       expect(mockAdapter.waitForStable).not.toHaveBeenCalled();
     });
@@ -738,8 +738,8 @@ describe('createScreenshotFunction', () => {
       async ({ flakiness, options, message }) => {
         mockAdapter.waitForStable = vi
           .fn<Adapter['waitForStable']>()
-          .mockImplementation(async (_page, _context, { retries }) => {
-            if (retries < 10) {
+          .mockImplementation(async (_page, _context, { metrics }) => {
+            if (metrics.retries < 10) {
               throw new RangeError('too few readings');
             }
           });
