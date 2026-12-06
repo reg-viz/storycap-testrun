@@ -42,6 +42,9 @@ export type PrepareViewportResult = Promise<void>;
 export type RestoreViewportParams = [];
 export type RestoreViewportResult = Promise<void>;
 
+export type ResetPointerParams = [];
+export type ResetPointerResult = Promise<void>;
+
 type FrameStyles = {
   iframe: string | null;
   wrapper: string | null;
@@ -203,6 +206,16 @@ const restoreViewport: BrowserCommand<RestoreViewportParams> = async (
       await context.page.setViewportSize(state.previousViewport);
     }
   }
+};
+
+/**
+ * Moves the mouse off the page so that the next story on this page does not
+ * render under a pointer left by this one (e.g. by `userEvent.hover`).
+ */
+const resetPointer: BrowserCommand<ResetPointerParams> = async (
+  context,
+): ResetPointerResult => {
+  await context.page.mouse.move(-1, -1);
 };
 
 /**
@@ -467,6 +480,7 @@ export default function vitestStorycapPluginOptions(
               __storycap_takeScreenshot: createTakeScreenshot(opts.viewport),
               __storycap_prepareViewport: createPrepareViewport(opts.viewport),
               __storycap_restoreViewport: restoreViewport,
+              __storycap_resetPointer: resetPointer,
             },
           },
         },

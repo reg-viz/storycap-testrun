@@ -14,6 +14,8 @@ import type { BrowserScreenshotOptions } from './options';
 import type {
   PrepareViewportParams,
   PrepareViewportResult,
+  ResetPointerParams,
+  ResetPointerResult,
   ResolveScreenshotFilepathParams,
   ResolveScreenshotFilepathResult,
   RestoreViewportParams,
@@ -37,6 +39,9 @@ declare module 'vitest/browser' {
     __storycap_restoreViewport: (
       ...params: RestoreViewportParams
     ) => RestoreViewportResult;
+    __storycap_resetPointer: (
+      ...params: ResetPointerParams
+    ) => ResetPointerResult;
   }
 }
 
@@ -196,5 +201,15 @@ export const screenshot = async (
   const adapter = createBrowserScreenshotAdapter();
   const fn = createScreenshotFunction(adapter);
 
-  await fn(page, context, options);
+  // Vitest keeps the real mouse where the last story left it, and the next
+  // story on the page renders under it. Resetting after the capture rather
+  // than before keeps a hover that this story's own play function set up.
+  try {
+    await fn(page, context, options);
+  } catch (error) {
+    // A failed reset must not hide why the capture itself failed.
+    await commands.__storycap_resetPointer().catch(() => {});
+    throw error;
+  }
+  await commands.__storycap_resetPointer();
 };
