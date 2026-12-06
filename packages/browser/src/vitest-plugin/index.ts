@@ -1,15 +1,49 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import {
-  resolveScreenshotFilename,
-  warnIfUnsupportedImageExtension,
+  resolveScreenshotFilepath,
   type ScreenshotImageType,
   type ScreenshotOutputOptions,
   type ScreenshotViewportConfig,
 } from '@storycap-testrun/internal';
 import type { Plugin } from 'vitest/config';
-import type { BrowserCommand, BrowserCommandContext } from 'vitest/node';
+import type {
+  BrowserCommand,
+  BrowserCommandContext,
+  TestProject,
+} from 'vitest/node';
 import type { BrowserScreenshotContext } from '../context';
+
+// Module scope, so a story captured by several projects (one plugin instance
+// each) or in several test files warns once.
+const warned = new Set<string>();
+
+/**
+ * Warns once per project per run when the default `output.dir`, which follows
+ * the current working directory, is not in the project root. Projects run from
+ * one directory then share one folder and can overwrite each other's images.
+ */
+const warnIfDefaultDirOutsideProjectRoot = (
+  dir: string,
+  cwd: string,
+  project: TestProject,
+): void => {
+  const root = project.config.root;
+  // `path.relative` rather than `!==`: Vitest writes the root with `/` on
+  // Windows, where `process.cwd()` uses `\`.
+  if (path.relative(cwd, root) === '') {
+    return;
+  }
+  const name =
+    project.name === ''
+      ? 'the project'
+      : `project ${JSON.stringify(project.name)}`;
+  const message = `[storycap-testrun] Screenshots of ${name} are saved under ${JSON.stringify(dir)}: the default \`output.dir\` is in the current working directory ${JSON.stringify(cwd)}, not in the project root ${JSON.stringify(root)}. Projects run from the same directory share this folder, so their images can overwrite each other. Set \`output.dir\` in the storycap plugin options to choose the folder, which also silences this warning.`;
+  if (!warned.has(message)) {
+    warned.add(message);
+    console.warn(message);
+  }
+};
 
 export type ResolveScreenshotFilepathParams = [
   context: BrowserScreenshotContext,
@@ -18,12 +52,13 @@ export type ResolveScreenshotFilepathResult = Promise<string>;
 const createResolveScreenshotFilepath =
   (
     output: Required<ScreenshotOutputOptions<BrowserScreenshotContext>>,
+    defaultDirCwd: string | null,
   ): BrowserCommand<ResolveScreenshotFilepathParams> =>
-  async (_, context): ResolveScreenshotFilepathResult => {
-    const filename = resolveScreenshotFilename(output, context);
-    const filepath = path.join(output.dir, filename);
-    warnIfUnsupportedImageExtension(filepath);
-    return filepath;
+  async ({ project }, context): ResolveScreenshotFilepathResult => {
+    if (defaultDirCwd != null) {
+      warnIfDefaultDirOutsideProjectRoot(output.dir, defaultDirCwd, project);
+    }
+    return resolveScreenshotFilepath(output, context, path);
   };
 
 export type TakeScreenshotParams = [
@@ -224,10 +259,6 @@ const resetPointer: BrowserCommand<ResetPointerParams> = async (
 ): ResetPointerResult => {
   await context.page.mouse.move(-1, -1);
 };
-
-// Module scope, so a story captured by several projects (one plugin instance
-// each) or in several test files warns once.
-const warned = new Set<string>();
 
 /**
  * Prints a warning from the browser once per run. Vitest's default reporter
@@ -488,10 +519,11 @@ export type VitestStorycapPluginOptions = {
 export default function vitestStorycapPluginOptions(
   options: VitestStorycapPluginOptions = {},
 ): Plugin {
+  const cwd = process.cwd();
   const opts = {
     ...options,
     output: {
-      dir: path.join(process.cwd(), '__screenshots__'),
+      dir: path.join(cwd, '__screenshots__'),
       file: path.join('[file]', '[name].png'),
       ...options.output,
     },
@@ -506,6 +538,7 @@ export default function vitestStorycapPluginOptions(
             commands: {
               resolveScreenshotFilepath: createResolveScreenshotFilepath(
                 opts.output,
+                options.output?.dir == null ? cwd : null,
               ),
               __storycap_takeScreenshot: createTakeScreenshot(opts.viewport),
               __storycap_prepareViewport: createPrepareViewport(opts.viewport),

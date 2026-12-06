@@ -1,4 +1,4 @@
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import storycap from './index';
 
 type Viewport = { width: number; height: number };
@@ -301,6 +301,97 @@ describe('resolveScreenshotFilepath', () => {
     } finally {
       consoleWarn.mockRestore();
     }
+  });
+
+  test('rejects a file that leaves output.dir', async () => {
+    const commands = getCommands({ output: { dir: '/out' } });
+
+    await expect(
+      commands.resolveScreenshotFilepath(
+        {},
+        { id: 'a', name: 'A', file: '../shared/a.stories.tsx' },
+      ),
+    ).rejects.toThrow(
+      'Screenshot path "/shared/a.stories.tsx/A.png" falls outside `output.dir` "/out"',
+    );
+  });
+
+  describe('when output.dir is not set', () => {
+    const story = { id: 'a', name: 'A', file: 'a.stories.tsx' };
+    const commandContext = (name: string, root: string) => ({
+      project: { name, config: { root } },
+    });
+    let consoleWarn: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      vi.spyOn(process, 'cwd').mockReturnValue('/repo');
+      consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    test('warns once per project when the working directory is not the project root', async () => {
+      const commands = getCommands();
+      const web = commandContext('web', '/repo/packages/web');
+
+      await expect(
+        commands.resolveScreenshotFilepath(web, story),
+      ).resolves.toBe('/repo/__screenshots__/a.stories.tsx/A.png');
+      await commands.resolveScreenshotFilepath(web, story);
+      expect(consoleWarn).toHaveBeenCalledTimes(1);
+      expect(consoleWarn.mock.calls[0]![0]).toBe(
+        '[storycap-testrun] Screenshots of project "web" are saved under "/repo/__screenshots__": the default `output.dir` is in the current working directory "/repo", not in the project root "/repo/packages/web". Projects run from the same directory share this folder, so their images can overwrite each other. Set `output.dir` in the storycap plugin options to choose the folder, which also silences this warning.',
+      );
+
+      await commands.resolveScreenshotFilepath(
+        commandContext('docs', '/repo/packages/docs'),
+        story,
+      );
+      expect(consoleWarn).toHaveBeenCalledTimes(2);
+    });
+
+    test('names an unnamed project as "the project"', async () => {
+      await getCommands().resolveScreenshotFilepath(
+        commandContext('', '/repo/packages/unnamed'),
+        story,
+      );
+      expect(consoleWarn.mock.calls[0]![0]).toContain(
+        'Screenshots of the project are saved under',
+      );
+    });
+
+    test('does not warn when the working directory is the project root', async () => {
+      await getCommands().resolveScreenshotFilepath(
+        commandContext('root', '/repo/'),
+        story,
+      );
+      expect(consoleWarn).not.toHaveBeenCalled();
+    });
+
+    test('does not warn when output.dir is set', async () => {
+      await getCommands({
+        output: { dir: '/repo/__screenshots__' },
+      }).resolveScreenshotFilepath(
+        commandContext('explicit', '/repo/packages/explicit'),
+        story,
+      );
+      expect(consoleWarn).not.toHaveBeenCalled();
+    });
+
+    test('warns again after a rerun', async () => {
+      const onTestsRerun = vi.fn<(cb: () => void) => void>();
+      const plugin = storycap() as any;
+      plugin.configureVitest({ vitest: { onTestsRerun } });
+      const commands = plugin.config().test.browser.commands;
+      const rerun = commandContext('rerun', '/repo/packages/rerun');
+
+      await commands.resolveScreenshotFilepath(rerun, story);
+      onTestsRerun.mock.calls[0]![0]();
+      await commands.resolveScreenshotFilepath(rerun, story);
+      expect(consoleWarn).toHaveBeenCalledTimes(2);
+    });
   });
 });
 

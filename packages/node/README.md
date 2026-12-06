@@ -156,6 +156,8 @@ When specifying a `string`, the following templates can be used:
 
 Any other name in square brackets, such as `[file]`, makes the story fail with an error that lists the placeholders above. Only the string you pass is checked: brackets inside a value, such as the title `Forms/[Beta]`, do not raise this error. To write brackets literally, pass a function.
 
+The file name is joined to `output.dir`, so an absolute path, such as one a function returns, is nested under `output.dir` rather than used as it is: `/tmp/Primary.png` is written to `<output.dir>/tmp/Primary.png`. A file name that resolves outside `output.dir` makes the story fail with an error. A `..` segment in the template, or in a value, moves it out: the title `Explore/../../Esc/Title` with the default `output.file` would be written one level above `output.dir`. A Windows path with a drive letter, such as `C:\tmp\Primary.png`, cannot be nested and fails the same way.
+
 When specifying a function, you can access the context object:
 
 ```typescript

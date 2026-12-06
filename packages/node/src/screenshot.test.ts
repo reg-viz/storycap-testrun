@@ -1,4 +1,4 @@
-import type { join } from 'node:path';
+import type * as NodePath from 'node:path';
 import type { TestContext } from '@storybook/test-runner';
 import type { Page, ViewportSize } from 'playwright';
 import { describe, test, expect, vi, beforeEach } from 'vitest';
@@ -54,9 +54,11 @@ vi.mock('node:crypto', () => ({
     })),
 }));
 
-vi.mock('node:path', () => ({
-  join: vi.fn<typeof join>().mockImplementation((...args) => args.join('/')),
-}));
+// POSIX paths on every platform, so the expected paths hold on Windows too.
+vi.mock('node:path', async (importOriginal) => {
+  const { posix } = await importOriginal<typeof NodePath>();
+  return { ...posix, join: vi.fn<typeof posix.join>(posix.join) };
+});
 
 describe('createNodeScreenshotAdapter', () => {
   let mockPage: Page;
@@ -130,6 +132,19 @@ describe('createNodeScreenshotAdapter', () => {
       'Test/Title/test-name.png',
     );
     expect(filepath).toBe('/screenshots/Test/Title/test-name.png');
+  });
+
+  test('rejects a title whose `..` segments leave output.dir', async () => {
+    const adapter = createNodeScreenshotAdapter(mockOutput);
+    const context = {
+      id: 'explore-title--primary',
+      title: 'Explore/../../Esc/Title',
+      name: 'Primary',
+    };
+
+    await expect(adapter.resolveFilepath(context)).rejects.toThrow(
+      'Screenshot path "/Esc/Title/Primary.png" falls outside `output.dir` "/screenshots"',
+    );
   });
 
   test('warns once when the resolved file name selects no image format', async () => {
