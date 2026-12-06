@@ -77,8 +77,9 @@ export type ScreenshotFlakinessOptions = {
   retake?: ScreenshotRetakeOptions;
   /**
    * Time limit in milliseconds for the wait for the page to settle before a
-   * capture (page load, in-flight requests, metrics monitoring), not counting
-   * `delay`. A story that has not settled by then fails with
+   * capture (page load, in-flight requests, metrics monitoring, and the check
+   * for images and fonts still loading before preCapture), not counting
+   * `delay` or the retakes. A story that has not settled by then fails with
    * `StabilityTimeoutError`. Left `undefined`, the package's default applies,
    * which is shorter than the test runner's own timeout.
    */
@@ -742,6 +743,10 @@ const stabilityTimeoutMessage = (
 // `setTimeout` fires at once for a delay above this.
 const MAX_TIMER_DELAY = 2 ** 31 - 1;
 
+// How long a check of the page in a time-limited step may take past the
+// limit. Kept short: the runner's own timeout may follow soon after.
+const PAGE_ANSWER_GRACE = 250;
+
 /**
  * Runs one capture step like `runUntilAborted`, with a signal that also
  * aborts once `timeout` ms pass, and rejects with `onTimeout()` then. The
@@ -989,20 +994,20 @@ export const createScreenshotFunction = <
     const step = <T>(run: () => Promise<T> | T): Promise<T> =>
       runUntilAborted(run, signal);
 
-    // Lists the images and fonts still loading when the time limit passed,
-    // for its error. Bounded, since a page whose main thread never yields
-    // would not answer.
-    const listLoadingResources = async (): Promise<string[]> => {
+    // Lists the images and fonts still loading when the time limit passed, or
+    // `null` when the page does not answer within a short grace, as when its
+    // main thread never yields.
+    const listLoadingResources = async (): Promise<string[] | null> => {
       const check = adapter.waitForLoadingResources;
       if (check == null) {
         return [];
       }
       return runWithinTimeLimit({
         run: (checkSignal) => check(page, { timeout: 0, signal: checkSignal }),
-        timeout: 1000,
+        timeout: PAGE_ANSWER_GRACE,
         signal,
         onTimeout: () => new Error('The page did not answer'),
-      }).catch(() => []);
+      }).catch(() => null);
     };
 
     const processor = createHookProcessor(hooks, signal);
@@ -1047,7 +1052,10 @@ export const createScreenshotFunction = <
       }).catch(async (error: unknown) => {
         if (error instanceof StabilityTimeoutError) {
           throw new StabilityTimeoutError(
-            stabilityTimeoutMessage(timeLimit, await listLoadingResources()),
+            stabilityTimeoutMessage(
+              timeLimit,
+              (await listLoadingResources()) ?? [],
+            ),
           );
         }
         // The adapter checks the count only where metrics are read (Chromium),
@@ -1073,12 +1081,29 @@ export const createScreenshotFunction = <
         const now = performance.now();
         const networkLeft = networkDeadline + (delay ?? 0) - now;
         const stabilityLeft = stabilityDeadline + (delay ?? 0) - now;
-        const loading = await step(() =>
-          waitForLoadingResources(page, {
-            timeout: Math.max(0, Math.min(networkLeft, stabilityLeft)),
-            ...(signal != null && { signal }),
-          }),
-        );
+        // The check returns by itself at `timeout`; the time limit here only
+        // catches a page that stops answering. A slow last check near the
+        // limit is told apart from that by asking the page once more.
+        const loading = await runWithinTimeLimit({
+          run: (checkSignal) =>
+            waitForLoadingResources(page, {
+              timeout: Math.max(0, Math.min(networkLeft, stabilityLeft)),
+              signal: checkSignal,
+            }),
+          timeout: Math.max(0, stabilityLeft) + PAGE_ANSWER_GRACE,
+          signal,
+          onTimeout: () =>
+            new StabilityTimeoutError(stabilityTimeoutMessage(timeLimit)),
+        }).catch(async (error: unknown) => {
+          if (!(error instanceof StabilityTimeoutError)) {
+            throw error;
+          }
+          const recheck = await listLoadingResources();
+          if (recheck == null) {
+            throw error;
+          }
+          return recheck;
+        });
         // Ended by the time limit rather than by `flakiness.network.timeout`,
         // which would only warn.
         if (loading.length > 0 && stabilityLeft < networkLeft) {

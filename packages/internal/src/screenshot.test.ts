@@ -938,6 +938,31 @@ describe('createScreenshotFunction', () => {
         expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
       });
 
+      test('should fail when the check for loading images and fonts stops answering', async () => {
+        mockAdapter.waitForLoadingResources = vi
+          .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+          .mockReturnValue(new Promise<string[]>(() => {}));
+
+        await expect(run(null, { timeout: 20 })).rejects.toThrow(
+          StabilityTimeoutError,
+        );
+        expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+      });
+
+      test('should capture when only one slow check overran the limit and nothing is loading', async () => {
+        mockAdapter.waitForLoadingResources = vi
+          .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+          .mockReturnValueOnce(
+            new Promise((resolve) => setTimeout(() => resolve([]), 500)),
+          )
+          .mockResolvedValue([]);
+
+        await run(null, { timeout: 20 });
+
+        expect(mockAdapter.waitForLoadingResources).toHaveBeenCalledTimes(2);
+        expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
+      });
+
       test.each([0, Number.NaN, '1000'])(
         'should reject a %o option before waiting',
         async (timeout) => {
@@ -2233,10 +2258,10 @@ describe('createScreenshotFunction', () => {
         ),
       ).rejects.toBe(timeoutError);
 
-      expect(mockAdapter.waitForLoadingResources).toHaveBeenCalledWith(
-        { id: 'page-1' },
-        expect.objectContaining({ signal: controller.signal }),
-      );
+      // The signal it receives follows the test's signal.
+      const checkSignal = vi.mocked(mockAdapter.waitForLoadingResources!).mock
+        .calls[0]?.[1].signal;
+      expect(checkSignal?.reason).toBe(timeoutError);
       expect(preCapture).not.toHaveBeenCalled();
       expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
     });

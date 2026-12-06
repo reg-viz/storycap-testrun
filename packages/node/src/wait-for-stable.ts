@@ -112,6 +112,11 @@ export const waitForStable = async (
     const tracker = network.enabled
       ? await memoize(trackers, page, () => trackRequests(session, warn))
       : null;
+    // An abort while the tracker was being created found nothing to clear.
+    if (signal?.aborted) {
+      tracker?.clear();
+      signal.throwIfAborted();
+    }
 
     await waitForPageReady(page);
     signal?.throwIfAborted();
