@@ -1,3 +1,6 @@
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import storycap from './index';
 
@@ -13,7 +16,9 @@ const getCommands = (options?: Parameters<typeof storycap>[0]) => {
 // across projects, so each test starts a run of its own the way a rerun does.
 const startNewRun = () => {
   const onTestsRerun = vi.fn<(callback: () => void) => void>();
-  (storycap() as any).configureVitest({ vitest: { onTestsRerun } });
+  (storycap() as any).configureVitest({
+    vitest: { onTestsRerun, onClose: () => {} },
+  });
   onTestsRerun.mock.calls[0]![0]();
 };
 
@@ -518,7 +523,7 @@ describe('resolveScreenshotFilepath', () => {
     test('warns again after a rerun', async () => {
       const onTestsRerun = vi.fn<(cb: () => void) => void>();
       const plugin = storycap() as any;
-      plugin.configureVitest({ vitest: { onTestsRerun } });
+      plugin.configureVitest({ vitest: { onTestsRerun, onClose: () => {} } });
       const commands = plugin.config().test.browser.commands;
       const rerun = commandContext('rerun', '/repo/packages/rerun');
 
@@ -688,7 +693,7 @@ describe('resolveScreenshotFilepath', () => {
       const plugin = storycap({
         output: { dir: '/out', file: '[displayName].png' },
       }) as any;
-      plugin.configureVitest({ vitest: { onTestsRerun } });
+      plugin.configureVitest({ vitest: { onTestsRerun, onClose: () => {} } });
       const commands = plugin.config().test.browser.commands;
 
       await commands.resolveScreenshotFilepath(
@@ -722,7 +727,7 @@ describe('__storycap_warn', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const onTestsRerun = vi.fn<(cb: () => void) => void>();
     const plugin = storycap() as any;
-    plugin.configureVitest({ vitest: { onTestsRerun } });
+    plugin.configureVitest({ vitest: { onTestsRerun, onClose: () => {} } });
     const first = plugin.config().test.browser.commands;
     const second = getCommands();
 
@@ -738,5 +743,127 @@ describe('__storycap_warn', () => {
 
     expect(warn).toHaveBeenCalledTimes(3);
     warn.mockRestore();
+  });
+});
+
+describe('__storycap_moveScreenshot and __storycap_removeScreenshot', () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-move-'));
+    return async () => {
+      await fs.rm(dir, { recursive: true, force: true });
+    };
+  });
+
+  const createTakeContext = (screenshot: () => Promise<Buffer>) => ({
+    page: {
+      viewportSize: () => ({ width: 100, height: 100 }),
+      evaluate: async () => {},
+      locator: () => ({
+        boundingBox: async () => ({ x: 0, y: 0, width: 100, height: 100 }),
+      }),
+      screenshot,
+    },
+  });
+
+  const take = async (filepath: string, data: string) => {
+    await getCommands().__storycap_takeScreenshot(
+      createTakeContext(async () => Buffer.from(data)),
+      filepath,
+      { fullPage: false },
+    );
+  };
+
+  test('moves a taken screenshot onto the output path, replacing the file there', async () => {
+    const temporary = path.join(dir, '.storycap-1.tmp');
+    const output = path.join(dir, 'A.png');
+    await fs.writeFile(output, 'previous');
+    await take(temporary, 'verified');
+
+    await getCommands().__storycap_moveScreenshot({}, temporary, output);
+
+    expect(await fs.readFile(output, 'utf8')).toBe('verified');
+    await expect(fs.access(temporary)).rejects.toThrow('ENOENT');
+    // Once moved, the path is no longer one the plugin wrote.
+    await expect(
+      getCommands().__storycap_moveScreenshot({}, temporary, output),
+    ).rejects.toThrow('is not a temporary screenshot written by this plugin');
+  });
+
+  test('moves a taken screenshot only into the directory it was taken in', async () => {
+    const temporary = path.join(dir, '.storycap-2.tmp');
+    const elsewhere = path.join(dir, 'public', 'leak.txt');
+    await take(temporary, 'taken');
+
+    await expect(
+      getCommands().__storycap_moveScreenshot({}, temporary, elsewhere),
+    ).rejects.toThrow('it is not a temporary screenshot for that path');
+
+    expect(await fs.readFile(temporary, 'utf8')).toBe('taken');
+    await expect(fs.access(elsewhere)).rejects.toThrow('ENOENT');
+  });
+
+  test('removes a taken screenshot', async () => {
+    const temporary = path.join(dir, '.storycap-3.tmp');
+    await take(temporary, 'unverified');
+
+    await getCommands().__storycap_removeScreenshot({}, temporary);
+
+    await expect(fs.access(temporary)).rejects.toThrow('ENOENT');
+  });
+
+  test('touches no file the take command did not write as a temporary file', async () => {
+    const other = path.join(dir, 'other.txt');
+    const taken = path.join(dir, 'taken.png');
+    const output = path.join(dir, 'B.png');
+    await fs.writeFile(other, 'keep');
+    await take(taken, 'keep');
+
+    await getCommands().__storycap_removeScreenshot({}, other);
+    await getCommands().__storycap_removeScreenshot({}, taken);
+    await expect(
+      getCommands().__storycap_moveScreenshot({}, other, output),
+    ).rejects.toThrow(`Cannot move "${other}"`);
+
+    expect(await fs.readFile(other, 'utf8')).toBe('keep');
+    expect(await fs.readFile(taken, 'utf8')).toBe('keep');
+    await expect(fs.access(output)).rejects.toThrow('ENOENT');
+  });
+
+  test('removes the temporary files left when the run closes, after the takes in flight', async () => {
+    const onClose = vi.fn<(cb: () => Promise<void>) => void>();
+    const plugin = storycap() as any;
+    plugin.configureVitest({ vitest: { onTestsRerun: () => {}, onClose } });
+    const left = path.join(dir, '.storycap-4.tmp');
+    const inFlight = path.join(dir, '.storycap-5.tmp');
+    const kept = path.join(dir, 'C.png');
+    await fs.writeFile(kept, 'previous');
+    await take(left, 'never moved');
+    let finishScreenshot = () => {};
+    const screenshotStarted = new Promise<void>((started) => {
+      void getCommands().__storycap_takeScreenshot(
+        createTakeContext(
+          () =>
+            new Promise<Buffer>((resolve) => {
+              finishScreenshot = () => {
+                resolve(Buffer.from('written after the page went'));
+              };
+              started();
+            }),
+        ),
+        inFlight,
+        { fullPage: false },
+      );
+    });
+    await screenshotStarted;
+
+    const closed = onClose.mock.calls[0]![0]();
+    finishScreenshot();
+    await closed;
+
+    await expect(fs.access(left)).rejects.toThrow('ENOENT');
+    await expect(fs.access(inFlight)).rejects.toThrow('ENOENT');
+    expect(await fs.readFile(kept, 'utf8')).toBe('previous');
   });
 });

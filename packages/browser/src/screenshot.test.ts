@@ -26,6 +26,12 @@ vi.mock('vitest/browser', () => ({
     __storycap_takeScreenshot: vi
       .fn<Commands['__storycap_takeScreenshot']>()
       .mockResolvedValue('base64-screenshot-data'),
+    __storycap_moveScreenshot: vi
+      .fn<Commands['__storycap_moveScreenshot']>()
+      .mockResolvedValue(undefined),
+    __storycap_removeScreenshot: vi
+      .fn<Commands['__storycap_removeScreenshot']>()
+      .mockResolvedValue(undefined),
     __storycap_prepareViewport: vi
       .fn<Commands['__storycap_prepareViewport']>()
       .mockResolvedValue(undefined),
@@ -951,6 +957,8 @@ describe('screenshot', () => {
     const names = [
       'resolveScreenshotFilepath',
       '__storycap_takeScreenshot',
+      '__storycap_moveScreenshot',
+      '__storycap_removeScreenshot',
       '__storycap_prepareViewport',
       '__storycap_restoreViewport',
       '__storycap_resetPointer',
@@ -977,7 +985,7 @@ describe('screenshot', () => {
       await expect(
         screenshot({} as BrowserPage, createStoryContext()),
       ).rejects.toThrow(
-        'Cannot capture story "B No Hover" (hover--b-no-hover): the storycap Vitest plugin is not registered in this Vitest project, so its browser commands (`resolveScreenshotFilepath`, `__storycap_takeScreenshot`, `__storycap_prepareViewport`, `__storycap_restoreViewport`, `__storycap_resetPointer`, `__storycap_warn`) do not exist. Add `storycap()` from \'@storycap-testrun/browser/vitest-plugin\' to the `plugins` of the Vitest project that runs the Storybook tests.',
+        'Cannot capture story "B No Hover" (hover--b-no-hover): the storycap Vitest plugin is not registered in this Vitest project, so its browser commands (`resolveScreenshotFilepath`, `__storycap_takeScreenshot`, `__storycap_moveScreenshot`, `__storycap_removeScreenshot`, `__storycap_prepareViewport`, `__storycap_restoreViewport`, `__storycap_resetPointer`, `__storycap_warn`) do not exist. Add `storycap()` from \'@storycap-testrun/browser/vitest-plugin\' to the `plugins` of the Vitest project that runs the Storybook tests.',
       );
     });
   });
@@ -1068,5 +1076,41 @@ describe('screenshot', () => {
     await expect(
       screenshot({} as BrowserPage, createStoryContext()),
     ).rejects.toThrow('capture failed');
+  });
+
+  test('moves only a verified image to the output path', async () => {
+    const { commands } = await import('vitest/browser');
+
+    await screenshot({} as BrowserPage, createStoryContext());
+
+    const takes = vi.mocked(commands.__storycap_takeScreenshot).mock.calls;
+    expect(takes).toHaveLength(2);
+    const [temporary] = takes[0]!;
+    expect(temporary).toMatch(/^\/test\/\.storycap-[a-z0-9]+\.tmp$/);
+    expect(takes[1]![0]).toBe(temporary);
+    expect(takes[0]![1]).toMatchObject({ type: 'png' });
+    expect(commands.__storycap_moveScreenshot).toHaveBeenCalledWith(
+      temporary,
+      '/test/screenshot.png',
+    );
+    expect(commands.__storycap_removeScreenshot).not.toHaveBeenCalled();
+  });
+
+  test('removes the image instead when the capture fails', async () => {
+    const { commands } = await import('vitest/browser');
+    vi.mocked(commands.__storycap_takeScreenshot)
+      .mockResolvedValueOnce('base64-screenshot-data')
+      .mockRejectedValueOnce(new Error('capture failed'));
+
+    await expect(
+      screenshot({} as BrowserPage, createStoryContext()),
+    ).rejects.toThrow('capture failed');
+
+    const [temporary] = vi.mocked(commands.__storycap_takeScreenshot).mock
+      .calls[0]!;
+    expect(commands.__storycap_moveScreenshot).not.toHaveBeenCalled();
+    expect(commands.__storycap_removeScreenshot).toHaveBeenCalledWith(
+      temporary,
+    );
   });
 });

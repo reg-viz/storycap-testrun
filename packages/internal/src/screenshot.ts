@@ -341,6 +341,41 @@ export type WaitForStableOptions = Omit<
   'retake'
 > & { signal?: AbortSignal };
 
+const directoryOf = (filepath: string): string =>
+  filepath.slice(
+    0,
+    Math.max(filepath.lastIndexOf('/'), filepath.lastIndexOf('\\')) + 1,
+  );
+
+const TEMPORARY_FILENAME = /^\.storycap-[a-z0-9]+\.tmp$/;
+
+/**
+ * Returns a path in the directory of `filepath` for an image that has not
+ * passed the retake check yet. The same directory keeps the final rename on
+ * one file system, and the random part keeps two captures apart. The name
+ * does not repeat the output file name, which could then pass the file
+ * system's 255-byte limit on a name.
+ */
+const createTemporaryFilepath = (filepath: string): string =>
+  `${directoryOf(filepath)}.storycap-${Math.random().toString(36).slice(2, 10).padEnd(8, '0')}.tmp`;
+
+/**
+ * Returns whether `temporaryFilepath` has the shape of a temporary path for an
+ * image not verified yet, and, given an output path `filepath`, whether it is
+ * in that path's directory, so that an adapter can refuse to move a file out
+ * of the directory it was taken in.
+ */
+export const isTemporaryScreenshotFilepath = (
+  temporaryFilepath: string,
+  filepath: string = temporaryFilepath,
+): boolean => {
+  const directory = directoryOf(filepath);
+  return (
+    temporaryFilepath.startsWith(directory) &&
+    TEMPORARY_FILENAME.test(temporaryFilepath.slice(directory.length))
+  );
+};
+
 export type RetakeScreenshotTakeFn<T> = () => Promise<T>;
 export type RetakeScreenshotHashFn<T> = (data: T) => Promise<string>;
 
@@ -437,7 +472,9 @@ export type ScreenshotAdapter<
   ) => Promise<void>;
 
   /**
-   * Takes actual screenshot with specified options.
+   * Takes actual screenshot with specified options and writes it to `filepath`.
+   * `type` is the format named by the output path's extension, which
+   * `filepath` does not carry when it is a temporary path (see `moveScreenshot`).
    * `viewport` carries the per-story viewport override, if any.
    */
   takeScreenshot: (
@@ -448,6 +485,21 @@ export type ScreenshotAdapter<
       viewport: ScreenshotViewportConfig | null;
     },
   ) => Promise<any>;
+
+  /**
+   * Moves the image a take wrote at `from` to `to`, replacing any file there.
+   * With it, every take writes to a temporary path next to the output path,
+   * and only an image that passed the retake check is moved to the output
+   * path, so a failed capture leaves the file there as it was. Without it,
+   * every take writes to the output path itself.
+   */
+  moveScreenshot?: (page: Page, from: string, to: string) => Promise<void>;
+
+  /**
+   * Removes the image a take wrote at `filepath`, if any. Called with the
+   * temporary path when a capture using `moveScreenshot` fails.
+   */
+  removeScreenshot?: (page: Page, filepath: string) => Promise<void>;
 
   /**
    * Creates hook that ends CSS animations at once and disables transitions during screenshot capture
@@ -859,6 +911,8 @@ export const createScreenshotFunction = <
       await step(() => processor.preCapture(page, ctx));
 
       const filepath = await step(() => adapter.resolveFilepath(ctx));
+      // Read from the output path: the temporary path a take may write to
+      // ends in `.tmp`.
       const type = getScreenshotImageType(filepath) ?? 'png';
 
       const imageOptions = {
@@ -870,10 +924,10 @@ export const createScreenshotFunction = <
         ...(params.scale != null && { scale: params.scale }),
       };
 
-      await step(() =>
+      const retake = (path: string) =>
         retakeScreenshotIfNeeded(
           async () => {
-            return adapter.takeScreenshot(page, filepath, {
+            return adapter.takeScreenshot(page, path, {
               ...imageOptions,
               type,
               viewport: params.viewport,
@@ -882,13 +936,38 @@ export const createScreenshotFunction = <
           adapter.createHash,
           flakiness,
           signal,
-        ),
-      ).catch((error: unknown) => {
-        if (error instanceof RetakeExceededError) {
-          throw new RetakeExceededError(retakeExceededMessage(retakeFailure));
-        }
-        throw error;
-      });
+        ).catch((error: unknown) => {
+          if (error instanceof RetakeExceededError) {
+            throw new RetakeExceededError(retakeExceededMessage(retakeFailure));
+          }
+          throw error;
+        });
+
+      const { moveScreenshot, removeScreenshot } = adapter;
+      if (moveScreenshot == null) {
+        await step(() => retake(filepath));
+      } else {
+        const temporaryFilepath = createTemporaryFilepath(filepath);
+        // One step, so that after an abort the temporary file is removed only
+        // once the take in flight has written it.
+        await step(async () => {
+          try {
+            await retake(temporaryFilepath);
+            signal?.throwIfAborted();
+            await moveScreenshot(page, temporaryFilepath, filepath);
+          } catch (error) {
+            await removeScreenshot?.(page, temporaryFilepath).catch(
+              (removeError: unknown) => {
+                console.error(
+                  `Failed to remove the temporary screenshot "${temporaryFilepath}" for ${describeStory(ctx)}:`,
+                  removeError,
+                );
+              },
+            );
+            throw error;
+          }
+        });
+      }
 
       await step(() => processor.postCapture(page, ctx, filepath));
     } catch (error) {
