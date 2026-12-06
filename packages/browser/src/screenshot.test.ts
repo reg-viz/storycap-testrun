@@ -857,6 +857,60 @@ describe('screenshot', () => {
     expect(commands.__storycap_resetPointer).toHaveBeenCalledTimes(1);
   });
 
+  describe('the layout option', () => {
+    const bodyClassAtCapture = async () => {
+      const { commands } = await import('vitest/browser');
+      let className: string | undefined;
+      vi.mocked(commands.__storycap_takeScreenshot).mockImplementationOnce(
+        async () => {
+          className = document.body.className;
+          return 'base64-screenshot-data';
+        },
+      );
+      return () => className;
+    };
+
+    afterEach(() => {
+      document.body.className = '';
+    });
+
+    test('lays the story out by its layout parameter only while it is captured', async () => {
+      const captured = await bodyClassAtCapture();
+
+      await screenshot(
+        {} as BrowserPage,
+        createStoryContext({ layout: 'centered' }),
+        { layout: true },
+      );
+
+      expect(captured()).toBe('sb-show-main sb-main-centered');
+      expect(document.body.className).toBe('');
+    });
+
+    test('leaves the page as it is when off', async () => {
+      const captured = await bodyClassAtCapture();
+
+      await screenshot(
+        {} as BrowserPage,
+        createStoryContext({ layout: 'centered' }),
+      );
+
+      expect(captured()).toBe('');
+    });
+
+    test('undoes the layout when the capture fails', async () => {
+      const { commands } = await import('vitest/browser');
+      vi.mocked(commands.__storycap_takeScreenshot).mockRejectedValueOnce(
+        new Error('capture failed'),
+      );
+
+      await expect(
+        screenshot({} as BrowserPage, createStoryContext(), { layout: true }),
+      ).rejects.toThrow('capture failed');
+      expect(document.body.className).toBe('');
+    });
+  });
+
   describe('a test that runs concurrently', () => {
     const file = { name: 'HoverLeak.stories.jsx' };
 

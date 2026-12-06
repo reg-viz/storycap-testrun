@@ -10,6 +10,7 @@ import type { BrowserScreenshotContext } from './context';
 import { createAnimationsHook } from './hooks/animation';
 import { createMaskingHook } from './hooks/masking';
 import { createRemovalHook } from './hooks/removal';
+import { withStoryLayout } from './layout';
 import type { BrowserScreenshotOptions } from './options';
 import type {
   PrepareViewportParams,
@@ -390,7 +391,12 @@ export const screenshot = async (
     );
   }
 
-  const fn = createScreenshotFunction(adapter);
+  const { layout, ...screenshotOptions } = options;
+  const fn = createScreenshotFunction(
+    layout === true
+      ? withStoryLayout(adapter, context.story.parameters['layout'])
+      : adapter,
+  );
 
   // Registered before the first `await`, which is as far as an un-awaited
   // call gets before its hook returns.
@@ -402,7 +408,7 @@ export const screenshot = async (
     // story on the page renders under it. Resetting after the capture rather
     // than before keeps a hover that this story's own play function set up.
     try {
-      await fn(page, context, options);
+      await fn(page, context, screenshotOptions);
     } catch (error) {
       // A failed reset must not hide why the capture itself failed.
       await commands.__storycap_resetPointer().catch(() => {});

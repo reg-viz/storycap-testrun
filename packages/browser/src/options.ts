@@ -11,7 +11,14 @@ import type { BrowserScreenshotContext } from './context';
 export type BrowserScreenshotOptions = ScreenshotOptions<
   BrowserPage,
   BrowserScreenshotContext
->;
+> & {
+  /**
+   * Experimental. Lays the story out by its `layout` parameter (`padded` when
+   * unset) while it is captured, as Storybook's preview does. Off by default,
+   * since it changes the images of existing stories.
+   */
+  layout?: boolean;
+};
 
 /**
  * Resolved screenshot options for Vitest browser environment
