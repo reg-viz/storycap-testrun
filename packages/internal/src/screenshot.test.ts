@@ -696,6 +696,216 @@ describe('createScreenshotFunction', () => {
     );
   });
 
+  describe('teardown', () => {
+    let calls: string[];
+    const record = (name: string) => async () => {
+      calls.push(name);
+    };
+
+    beforeEach(() => {
+      calls = [];
+      mockAdapter.getParameters = vi
+        .fn<Adapter['getParameters']>()
+        .mockResolvedValue({
+          remove: '.remove',
+          mask: { selector: '.mask', color: '#ff0000' },
+        });
+      mockAdapter.createAnimationsHook = vi
+        .fn<Adapter['createAnimationsHook']>()
+        .mockReturnValue({
+          postCapture: record('animations-post'),
+          teardown: record('animations-teardown'),
+        });
+      // The built-in removal has nothing to undo; this one checks that a
+      // removal hook with a teardown would still get it called.
+      mockAdapter.createRemovalHook = vi
+        .fn<Adapter['createRemovalHook']>()
+        .mockReturnValue({ teardown: record('removal-teardown') });
+      mockAdapter.createMaskingHook = vi
+        .fn<Adapter['createMaskingHook']>()
+        .mockReturnValue({
+          postCapture: record('mask-post'),
+          teardown: record('mask-teardown'),
+        });
+      mockAdapter.cleanupCapture = vi
+        .fn<NonNullable<Adapter['cleanupCapture']>>()
+        .mockImplementation(record('cleanup'));
+    });
+
+    test('should run after postCapture and before cleanupCapture, built-in hooks first and user hooks in reverse order', async () => {
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await screenshotFn(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        {
+          hooks: [
+            {
+              postCapture: record('user-1-post'),
+              teardown: record('user-1-teardown'),
+            },
+            { teardown: record('user-2-teardown') },
+          ],
+        },
+      );
+
+      expect(calls).toEqual([
+        'animations-post',
+        'mask-post',
+        'user-1-post',
+        'mask-teardown',
+        'removal-teardown',
+        'animations-teardown',
+        'user-2-teardown',
+        'user-1-teardown',
+        'cleanup',
+      ]);
+    });
+
+    test.each([
+      {
+        step: 'a user preCapture hook',
+        arrange: (error: Error): Hook[] => [
+          {
+            preCapture: async () => {
+              throw error;
+            },
+          },
+        ],
+      },
+      {
+        step: 'the capture',
+        arrange: (error: Error): Hook[] => {
+          mockAdapter.takeScreenshot = vi
+            .fn<Adapter['takeScreenshot']>()
+            .mockRejectedValue(error);
+          return [];
+        },
+      },
+      {
+        step: 'prepareCapture',
+        arrange: (error: Error): Hook[] => {
+          mockAdapter.prepareCapture = vi
+            .fn<NonNullable<Adapter['prepareCapture']>>()
+            .mockRejectedValue(error);
+          return [];
+        },
+      },
+    ])(
+      'should run without postCapture when $step fails',
+      async ({ arrange }) => {
+        const error = new Error('capture failed');
+        const hooks = arrange(error);
+        const screenshotFn = createScreenshotFunction(mockAdapter);
+
+        await expect(
+          screenshotFn(
+            { id: 'page-1' },
+            { testId: 'test-1' },
+            {
+              hooks: [
+                ...hooks,
+                {
+                  postCapture: record('user-post'),
+                  teardown: record('user-teardown'),
+                },
+              ],
+            },
+          ),
+        ).rejects.toBe(error);
+
+        expect(calls).toEqual([
+          'mask-teardown',
+          'removal-teardown',
+          'animations-teardown',
+          'user-teardown',
+          'cleanup',
+        ]);
+      },
+    );
+
+    test('should not run for a skipped story', async () => {
+      mockAdapter.getParameters = vi
+        .fn<Adapter['getParameters']>()
+        .mockResolvedValue({ skip: true });
+      const teardown = vi.fn<NonNullable<Hook['teardown']>>();
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+      await screenshotFn(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        { hooks: [{ teardown }] },
+      );
+
+      expect(teardown).not.toHaveBeenCalled();
+      expect(calls).toEqual([]);
+    });
+
+    test('should reject with its error after a successful capture', async () => {
+      const error = new Error('teardown failed');
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await expect(
+        screenshotFn(
+          { id: 'page-1' },
+          { testId: 'test-1' },
+          {
+            hooks: [
+              {
+                teardown: async () => {
+                  throw error;
+                },
+              },
+            ],
+          },
+        ),
+      ).rejects.toBe(error);
+
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
+      expect(calls).toContain('animations-teardown');
+      expect(calls).toContain('cleanup');
+    });
+
+    test('should keep the capture error and log its own when the capture failed', async () => {
+      const captureError = new Error('capture failed');
+      const teardownError = new Error('teardown failed');
+      const consoleError = vi
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+      mockAdapter.takeScreenshot = vi
+        .fn<Adapter['takeScreenshot']>()
+        .mockRejectedValue(captureError);
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      try {
+        await expect(
+          screenshotFn(
+            { id: 'page-1' },
+            { testId: 'test-1' },
+            {
+              hooks: [
+                {
+                  teardown: async () => {
+                    throw teardownError;
+                  },
+                },
+              ],
+            },
+          ),
+        ).rejects.toBe(captureError);
+
+        expect(consoleError).toHaveBeenCalledWith(
+          'Teardown hooks failed for story "test-name" (test-id) after its capture failed:',
+          teardownError,
+        );
+        expect(calls).toContain('cleanup');
+      } finally {
+        consoleError.mockRestore();
+      }
+    });
+  });
+
   describe('when the signal from getSignal aborts', () => {
     const timeoutError = new Error('Hook timed out in 5000ms.');
     let controller: AbortController;
@@ -717,14 +927,15 @@ describe('createScreenshotFunction', () => {
     test('should stop while waiting for stability and write nothing', async () => {
       const preCapture = vi.fn<NonNullable<Hook['preCapture']>>();
       const postCapture = vi.fn<NonNullable<Hook['postCapture']>>();
-      const animationsPostCapture = vi.fn<NonNullable<Hook['postCapture']>>();
-      const maskPostCapture = vi.fn<NonNullable<Hook['postCapture']>>();
+      const teardown = vi.fn<NonNullable<Hook['teardown']>>();
+      const animationsTeardown = vi.fn<NonNullable<Hook['teardown']>>();
+      const maskTeardown = vi.fn<NonNullable<Hook['teardown']>>();
       mockAdapter.createAnimationsHook = vi
         .fn<Adapter['createAnimationsHook']>()
-        .mockReturnValue({ postCapture: animationsPostCapture });
+        .mockReturnValue({ teardown: animationsTeardown });
       mockAdapter.createMaskingHook = vi
         .fn<Adapter['createMaskingHook']>()
-        .mockReturnValue({ postCapture: maskPostCapture });
+        .mockReturnValue({ teardown: maskTeardown });
       mockAdapter.getParameters = vi
         .fn<Adapter['getParameters']>()
         .mockResolvedValue({ mask: { selector: '.mask', color: '#ff0000' } });
@@ -742,7 +953,7 @@ describe('createScreenshotFunction', () => {
         screenshotFn(
           { id: 'page-1' },
           { testId: 'test-1' },
-          { hooks: [{ preCapture, postCapture }] },
+          { hooks: [{ preCapture, postCapture, teardown }] },
         ),
       ).rejects.toBe(timeoutError);
 
@@ -756,14 +967,15 @@ describe('createScreenshotFunction', () => {
       expect(mockAdapter.resolveFilepath).not.toHaveBeenCalled();
       expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
       expect(postCapture).not.toHaveBeenCalled();
-      // The built-in hooks still remove their style and mask boxes, so they
-      // do not stay on the page for the next story.
-      expect(animationsPostCapture).toHaveBeenCalledTimes(1);
-      expect(maskPostCapture).toHaveBeenCalledTimes(1);
+      // Teardown still undoes what the hooks added, so it does not stay on
+      // the page for the next story.
+      expect(teardown).toHaveBeenCalledTimes(1);
+      expect(animationsTeardown).toHaveBeenCalledTimes(1);
+      expect(maskTeardown).toHaveBeenCalledTimes(1);
       expect(cleanupCapture).toHaveBeenCalledTimes(1);
     });
 
-    test('should remove mask boxes placed after the abort teardown ran', async () => {
+    test('should remove mask boxes placed after teardown ran', async () => {
       const calls: string[] = [];
       let finishPlacing = () => {};
       mockAdapter.getParameters = vi
@@ -782,7 +994,7 @@ describe('createScreenshotFunction', () => {
               };
             });
           },
-          postCapture: async () => {
+          teardown: async () => {
             calls.push('remove');
           },
         });
@@ -798,6 +1010,53 @@ describe('createScreenshotFunction', () => {
 
       expect(calls).toEqual(['remove', 'place', 'remove']);
       expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+    });
+
+    test('should remove built-in leftovers and restore without waiting for a user teardown in flight', async () => {
+      const calls: string[] = [];
+      let finishTeardown = () => {};
+      mockAdapter.createAnimationsHook = vi
+        .fn<Adapter['createAnimationsHook']>()
+        .mockReturnValue({
+          teardown: async () => {
+            calls.push('animations-teardown');
+          },
+        });
+      mockAdapter.waitForStable = vi
+        .fn<Adapter['waitForStable']>()
+        .mockImplementation(() => {
+          controller.abort(timeoutError);
+          return new Promise<void>(() => {});
+        });
+      cleanupCapture.mockImplementation(async () => {
+        calls.push('cleanup');
+      });
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+      const result = screenshotFn(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        {
+          hooks: [
+            {
+              teardown: () =>
+                new Promise<void>((resolve) => {
+                  finishTeardown = () => {
+                    calls.push('teardown');
+                    resolve();
+                  };
+                }),
+            },
+          ],
+        },
+      );
+
+      await sleep(0);
+      expect(calls).toEqual(['animations-teardown', 'cleanup']);
+
+      finishTeardown();
+      await expect(result).rejects.toBe(timeoutError);
+      expect(calls).toEqual(['animations-teardown', 'cleanup', 'teardown']);
     });
 
     test('should restore only after a prepareCapture in flight has settled', async () => {

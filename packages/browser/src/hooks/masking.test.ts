@@ -291,19 +291,25 @@ describe('createMaskingHook', () => {
     expect(FakeIntersectionObserver.instances).toEqual([]);
   });
 
-  test('postCapture removes masks from the body and from dialogs', async () => {
-    const dialog = document.createElement('dialog');
-    document.body.appendChild(dialog);
-    openModal(dialog);
-    const inDialog = addElement({ x: 0, y: 0, width: 10, height: 10 }, dialog);
-    const inBody = addElement({ x: 0, y: 0, width: 10, height: 10 });
-    visibleRects.set(inDialog, rects.get(inDialog)!);
-    visibleRects.set(inBody, rects.get(inBody)!);
+  test.each(['postCapture', 'teardown'] as const)(
+    '%s removes masks from the body and from dialogs',
+    async (phase) => {
+      const dialog = document.createElement('dialog');
+      document.body.appendChild(dialog);
+      openModal(dialog);
+      const inDialog = addElement(
+        { x: 0, y: 0, width: 10, height: 10 },
+        dialog,
+      );
+      const inBody = addElement({ x: 0, y: 0, width: 10, height: 10 });
+      visibleRects.set(inDialog, rects.get(inDialog)!);
+      visibleRects.set(inBody, rects.get(inBody)!);
 
-    await hook.preCapture!(undefined as never, ctx);
-    expect(masks()).toHaveLength(2);
+      await hook.preCapture!(undefined as never, ctx);
+      expect(masks()).toHaveLength(2);
 
-    await hook.postCapture!(undefined as never, ctx, '/out/Story.png');
-    expect(masks()).toEqual([]);
-  });
+      await hook[phase]!(undefined as never, ctx, '/out/Story.png');
+      expect(masks()).toEqual([]);
+    },
+  );
 });

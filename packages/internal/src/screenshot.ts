@@ -432,11 +432,12 @@ export const createScreenshotFunction = <
     assertValidRetakeOptions(opts.flakiness.retake);
     assertValidMask({ context: ctx, raw: rawParams.mask, mask: params.mask });
 
-    const animationsHook = adapter.createAnimationsHook();
-    const hooks: ScreenshotHook<Page, Context>[] = [animationsHook];
+    const builtInHooks: ScreenshotHook<Page, Context>[] = [
+      adapter.createAnimationsHook(),
+    ];
 
     if (params.remove != null) {
-      hooks.push(adapter.createRemovalHook(params.remove));
+      builtInHooks.push(adapter.createRemovalHook(params.remove));
     }
 
     // The mask reads element positions once in its preCapture, so only that
@@ -447,7 +448,8 @@ export const createScreenshotFunction = <
       params.mask != null ? adapter.createMaskingHook(params.mask) : {};
     const { preCapture: placeMask, ...maskOtherPhases } = maskHook;
 
-    hooks.push(maskOtherPhases, ...opts.hooks);
+    builtInHooks.push(maskOtherPhases);
+    const hooks = [...builtInHooks, ...opts.hooks];
 
     // A signal that is already aborted belongs to an earlier failure of this
     // test (its own timeout, a cancelled run), not to this call; honoring it
@@ -459,10 +461,10 @@ export const createScreenshotFunction = <
       hooks.push({
         preCapture: async (p, c) => {
           await placeMask(p, c);
-          // The abort teardown may already have run while the mask was still
-          // measuring, so boxes added after it are removed here.
+          // An abort runs teardown without waiting for the mask, which may
+          // still have been measuring, so boxes added after it are removed here.
           if (signal?.aborted) {
-            await maskOtherPhases.postCapture?.(p, c, '');
+            await maskOtherPhases.teardown?.(p, c);
           }
         },
       });
@@ -471,7 +473,15 @@ export const createScreenshotFunction = <
       runUntilAborted(run, signal);
 
     const processor = createHookProcessor(hooks, signal);
+    // Teardown runs in reverse, so listing the built-in hooks last runs them
+    // first: they only remove nodes, while a user teardown may wait on browser
+    // commands and, after an abort, the next story may already be rendering.
+    const teardownProcessor = createHookProcessor([
+      ...opts.hooks,
+      ...builtInHooks,
+    ]);
     let prepared: Promise<void> = Promise.resolve();
+    let failed = false;
 
     try {
       // Runs before the hooks so that mask positions and user hooks read the
@@ -525,19 +535,33 @@ export const createScreenshotFunction = <
       );
 
       await step(() => processor.postCapture(page, ctx, filepath));
+    } catch (error) {
+      failed = true;
+      throw error;
     } finally {
       // Reached as soon as the signal aborts, without waiting for the step in
-      // flight (prepare excepted): a late restore would undo the viewport of
-      // the next story.
+      // flight (prepare excepted): a late teardown or restore would undo the
+      // page of the next story.
+      const tornDown = teardownProcessor
+        .teardown(page, ctx)
+        .catch((error: unknown) => {
+          // Throwing here would replace the error that made the capture fail.
+          if (!failed) {
+            throw error;
+          }
+          console.error(
+            `Teardown hooks failed for story "${ctx.name}" (${ctx.id}) after its capture failed:`,
+            error,
+          );
+        });
+      // Marks a rejection as handled while the restore runs; it is still
+      // thrown by the `await` below.
+      void tornDown.catch(() => {});
       try {
-        if (signal?.aborted) {
-          // The page goes on to the next story, so the animation style and
-          // mask boxes the built-in hooks added would stay in it. Their
-          // postCapture only undoes those DOM changes and reads no filepath.
-          await createHookProcessor([
-            animationsHook,
-            maskOtherPhases,
-          ]).postCapture(page, ctx, '');
+        // After an abort the next story may already be rendering, so a slow
+        // user teardown must not hold back the restore.
+        if (!signal?.aborted) {
+          await tornDown;
         }
       } finally {
         // A restore that overtakes a prepare still in flight finds nothing
@@ -545,6 +569,7 @@ export const createScreenshotFunction = <
         await prepared.catch(() => {});
         await adapter.cleanupCapture?.(page, ctx);
       }
+      await tornDown;
     }
   };
 };

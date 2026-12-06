@@ -251,4 +251,64 @@ describe('createHookProcessor', () => {
       expect(second).not.toHaveBeenCalled();
     },
   );
+
+  describe('teardown', () => {
+    type TeardownHook = NonNullable<Hook['teardown']>;
+
+    test('should run hooks in reverse order', async () => {
+      const order: number[] = [];
+      const hooks: Hook[] = [1, 2, 3].map((n) => ({
+        teardown: vi.fn<TeardownHook>().mockImplementation(async () => {
+          order.push(n);
+        }),
+      }));
+
+      await createHookProcessor(hooks).teardown(mockPage, mockContext);
+
+      expect(order).toEqual([3, 2, 1]);
+      expect(hooks[0]!.teardown).toHaveBeenCalledWith(mockPage, mockContext);
+    });
+
+    test('should run every hook even after the signal aborted', async () => {
+      const controller = new AbortController();
+      controller.abort(new Error('aborted'));
+      const first = vi.fn<TeardownHook>();
+      const second = vi.fn<TeardownHook>();
+
+      await createHookProcessor<MockPage, MockContext>(
+        [{ teardown: first }, { teardown: second }],
+        controller.signal,
+      ).teardown(mockPage, mockContext);
+
+      expect(first).toHaveBeenCalledTimes(1);
+      expect(second).toHaveBeenCalledTimes(1);
+    });
+
+    test('should run the remaining hooks and reject with the error when one rejects', async () => {
+      const error = new Error('teardown failed');
+      const first = vi.fn<TeardownHook>();
+      const processor = createHookProcessor<MockPage, MockContext>([
+        { teardown: first },
+        { teardown: vi.fn<TeardownHook>().mockRejectedValue(error) },
+      ]);
+
+      await expect(processor.teardown(mockPage, mockContext)).rejects.toBe(
+        error,
+      );
+      expect(first).toHaveBeenCalledTimes(1);
+    });
+
+    test('should reject with an AggregateError when several hooks reject', async () => {
+      const first = new Error('first');
+      const second = new Error('second');
+      const processor = createHookProcessor<MockPage, MockContext>([
+        { teardown: vi.fn<TeardownHook>().mockRejectedValue(first) },
+        { teardown: vi.fn<TeardownHook>().mockRejectedValue(second) },
+      ]);
+
+      const result = processor.teardown(mockPage, mockContext);
+      await expect(result).rejects.toBeInstanceOf(AggregateError);
+      await expect(result).rejects.toMatchObject({ errors: [second, first] });
+    });
+  });
 });

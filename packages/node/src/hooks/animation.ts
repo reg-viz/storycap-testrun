@@ -1,4 +1,11 @@
+import type { Page } from 'playwright';
 import type { NodeScreenshotHook } from './types';
+
+const removeStyle = async (page: Page) => {
+  await page.evaluate(() => {
+    document.getElementById('::x-storycap-animations')?.remove();
+  });
+};
 
 /**
  * Creates hook that disables CSS animations and transitions during screenshot capture using Playwright
@@ -20,9 +27,7 @@ export const createAnimationsHook = (): NodeScreenshotHook => ({
     });
   },
 
-  async postCapture(page) {
-    await page.evaluate(() => {
-      document.getElementById('::x-storycap-animations')?.remove();
-    });
-  },
+  postCapture: removeStyle,
+
+  teardown: removeStyle,
 });

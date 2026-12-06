@@ -391,16 +391,36 @@ export type BrowserScreenshotHook = {
     context: BrowserScreenshotContext,
     filepath: string,
   ) => Promise<void>;
+  teardown?: (
+    page: BrowserPage,
+    context: BrowserScreenshotContext,
+  ) => Promise<void>;
 };
 ```
 
 Each is executed in the following lifecycle:
 
-| Method        | Description                                             |
-| :------------ | :------------------------------------------------------ |
-| `setup`       | Immediately after the `screenshot` function is executed |
-| `preCapture`  | After stability checks are completed                    |
-| `postCapture` | After the screenshot is saved to `filepath`             |
+| Method        | Description                                                             |
+| :------------ | :---------------------------------------------------------------------- |
+| `setup`       | Immediately after the `screenshot` function is executed                 |
+| `preCapture`  | After stability checks are completed                                    |
+| `postCapture` | After the screenshot is saved to `filepath`                             |
+| `teardown`    | At the end of every capture, whether it succeeded, failed, or timed out |
+
+`setup`, `preCapture`, and `postCapture` run in the order of `hooks`. `postCapture` runs only when the screenshot was saved, so undo changes to the page in `teardown` instead: the page goes on to the next story, and a change left there after a failed capture would appear in that story's screenshot. `teardown` runs in the reverse order of `hooks`, after the built-in hooks have removed their mask boxes and animation style, and every hook's `teardown` runs even when another one throws. It also runs when the capture failed before the hook's other methods ran, so it must do nothing when there is nothing to undo. When the Vitest hook calling `screenshot` times out, `teardown` runs right away, without waiting for a `setup` or `preCapture` still in flight, so a change such a method makes after that is not undone.
+
+```typescript
+const highlight: BrowserScreenshotHook = {
+  async setup() {
+    document.body.classList.add('screenshot');
+  },
+  async teardown() {
+    document.body.classList.remove('screenshot');
+  },
+};
+```
+
+If the capture failed, its error is the one `screenshot` throws, and an error from `teardown` is logged with `console.error`. Otherwise an error from `teardown` makes `screenshot` throw it.
 
 The built-in functions like Masking and Removal are implemented using Hooks.
 

@@ -1,5 +1,9 @@
 import type { BrowserScreenshotHook } from './types';
 
+const removeStyle = async () => {
+  document.getElementById('::x-storycap-animations')?.remove();
+};
+
 /**
  * Creates hook that disables CSS animations and transitions during screenshot capture
  */
@@ -18,7 +22,7 @@ export const createAnimationsHook = (): BrowserScreenshotHook => ({
     document.head.appendChild(style);
   },
 
-  async postCapture() {
-    document.getElementById('::x-storycap-animations')?.remove();
-  },
+  postCapture: removeStyle,
+
+  teardown: removeStyle,
 });
