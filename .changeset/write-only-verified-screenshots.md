@@ -14,7 +14,8 @@ could compare the unverified frame, or accept it as a new baseline.
 directory of the output path (`.storycap-<random>.tmp`) and moves it to the
 output path only after two consecutive takes match. When the takes never
 match, a take fails, or the Vitest hook calling `screenshot()` times out, the
-temporary file is removed and the output path is left as it was. A temporary
+temporary file is removed and the output path is left as it was; a timeout
+during the move of a verified image still leaves that image. A temporary
 file the page could not remove, such as after a timeout in the last story of
 a test file, is removed when Vitest closes, or when its process exits after
 Ctrl-C or SIGTERM. A `postCapture` or

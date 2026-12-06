@@ -195,7 +195,7 @@ $ vitest run --project=storybook
 
 By default, the screenshot images are saved in the `__screenshots__` directory.
 
-Each capture is written to a temporary file in the directory of its output path (`.storycap-<random>.tmp`) and moved to the output path only after it passes the retake check (see [`flakiness.retake.retries`](#flakinessretakeretries)). When no two consecutive captures match, a capture fails, or the Vitest hook calling `screenshot` times out, the output path is left as it was: no new file, and an image from an earlier run is not replaced. A `postCapture` or `teardown` hook that throws fails the story after its image has been saved.
+Each capture is written to a temporary file in the directory of its output path (`.storycap-<random>.tmp`) and moved to the output path only after it passes the retake check (see [`flakiness.retake.retries`](#flakinessretakeretries)). When no two consecutive captures match, a capture fails, or the Vitest hook calling `screenshot` times out, the output path is left as it was: no new file, and an image from an earlier run is not replaced. A timeout that comes after the check passed, while the verified image is being moved, still leaves that image at the output path. A `postCapture` or `teardown` hook that throws fails the story after its image has been saved.
 
 ### TypeScript Setup
 
