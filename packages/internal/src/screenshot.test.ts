@@ -90,6 +90,37 @@ describe('resolveScreenshotFilename', () => {
     expect(result).toBe('story-123-[missing].png');
   });
 
+  test.each(["It$'s", 'Cost $$', 'Price $&', 'a$`b'])(
+    'should insert %j without reading `$` as a replacement pattern',
+    (name) => {
+      const output = { dir: '/test', file: '[name].png' };
+      const result = resolveScreenshotFilename(output, {
+        ...mockContext,
+        name,
+      });
+      expect(result).toBe(`${name}.png`);
+    },
+  );
+
+  test('should substitute a placeholder inside an earlier value, as before', () => {
+    const output = { dir: '/test', file: '[file]/[name].png' };
+    const result = resolveScreenshotFilename(output, {
+      id: 'story-123',
+      file: 'src/app/[name]/Page.stories.tsx',
+      name: 'Primary',
+    });
+    expect(result).toBe('src/app/Primary/Page.stories.tsx/Primary.png');
+  });
+
+  test('should not substitute a placeholder inside a later value', () => {
+    const output = { dir: '/test', file: '[name]/[id].png' };
+    const result = resolveScreenshotFilename(output, {
+      ...mockContext,
+      name: 'Shows [id]',
+    });
+    expect(result).toBe('Shows [id]/story-123.png');
+  });
+
   test('should call function filename with context', () => {
     const fileFn = vi
       .fn<(context: ScreenshotContext) => string>()

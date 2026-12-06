@@ -1,3 +1,4 @@
+import { resolveScreenshotFilename } from '@storycap-testrun/internal';
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import type { TestContext } from 'vitest';
 import type { BrowserPage, commands } from 'vitest/browser';
@@ -5,7 +6,11 @@ import type { createAnimationsHook } from './hooks/animation';
 import type { createMaskingHook } from './hooks/masking';
 import type { createRemovalHook } from './hooks/removal';
 import type { BrowserScreenshotHook } from './hooks/types';
-import { createBrowserScreenshotAdapter, screenshot } from './screenshot';
+import {
+  createBrowserScreenshotAdapter,
+  screenshot,
+  toSafeFilename,
+} from './screenshot';
 import type { waitForStable } from './wait-for-stable';
 
 type Commands = typeof commands;
@@ -112,6 +117,7 @@ describe('createBrowserScreenshotAdapter', () => {
         },
       },
       task: {
+        name: 'The Primary',
         file: {
           name: 'Button.stories.tsx',
         },
@@ -127,7 +133,88 @@ describe('createBrowserScreenshotAdapter', () => {
       id: 'button--primary',
       name: 'Primary Button',
       file: 'Button.stories.tsx',
+      displayName: 'The Primary',
     });
+  });
+
+  // `resolveScreenshotFilename` substitutes keys in order, so a placeholder
+  // inside an earlier value is substituted again; the display name is free
+  // text and must come last to be written as it is.
+  test('puts the display name last, so placeholders in it are kept', () => {
+    const adapter = createBrowserScreenshotAdapter();
+    const context = adapter.createContext({
+      ...mockContext,
+      task: { ...mockContext.task, name: 'Shows [id] [name] [file] $&' },
+    } as any);
+
+    expect(Object.keys(context).at(-1)).toBe('displayName');
+    expect(
+      resolveScreenshotFilename(
+        { dir: '/out', file: '[name]/[displayName].png' },
+        context,
+      ),
+    ).toBe('Primary Button/Shows [id] [name] [file] $&.png');
+  });
+
+  test('takes the display name from a top-level test whose suite is the file', () => {
+    const file = { name: 'Button.stories.tsx' };
+    const adapter = createBrowserScreenshotAdapter();
+    const context = adapter.createContext({
+      ...mockContext,
+      task: { name: 'The Primary', file, suite: file },
+    } as any);
+
+    expect(context.displayName).toBe('The Primary');
+  });
+
+  // Storybook's Vitest transform puts a story with `.test()` children in a
+  // suite named after the story plus two spaces.
+  test.each(['base story', 'reaches state A'])(
+    'takes the display name of a CSF Next story from its suite in the %s test',
+    (testName) => {
+      const file = { name: 'Button.stories.tsx' };
+      const adapter = createBrowserScreenshotAdapter();
+      const context = adapter.createContext({
+        ...mockContext,
+        task: {
+          name: testName,
+          file,
+          suite: { name: 'My Display/Name  ', file, suite: file },
+        },
+      } as any);
+
+      expect(context.displayName).toBe('My Display_Name');
+    },
+  );
+
+  test('removes only the two spaces Storybook adds to the suite name', () => {
+    const file = { name: 'Button.stories.tsx' };
+    const adapter = createBrowserScreenshotAdapter();
+    const context = adapter.createContext({
+      ...mockContext,
+      task: {
+        name: 'base story',
+        file,
+        suite: { name: ' Padded  ', file, suite: file },
+      },
+    } as any);
+
+    expect(context.displayName).toBe(' Padded');
+  });
+
+  test('uses the test name when its suite name does not end in two spaces', () => {
+    const file = { name: 'Button.stories.tsx' };
+    const adapter = createBrowserScreenshotAdapter();
+    const context = adapter.createContext({
+      ...mockContext,
+      task: {
+        name: 'The Primary',
+        file,
+        suite: { name: 'group', file, suite: file },
+      },
+    } as any);
+
+    expect(context.displayName).toBe('The Primary');
   });
 
   test('should get parameters from story', () => {
@@ -155,7 +242,12 @@ describe('createBrowserScreenshotAdapter', () => {
   test('should resolve filepath using commands', async () => {
     const { commands } = await import('vitest/browser');
     const adapter = createBrowserScreenshotAdapter();
-    const context = { id: 'test-id', name: 'test-name', file: 'test.ts' };
+    const context = {
+      id: 'test-id',
+      name: 'test-name',
+      displayName: 'Test Name',
+      file: 'test.ts',
+    };
 
     const filepath = await adapter.resolveFilepath(context);
 
@@ -182,7 +274,12 @@ describe('createBrowserScreenshotAdapter', () => {
   test('should wait for stable using waitForStable', async () => {
     const { waitForStable } = await import('./wait-for-stable.js');
     const adapter = createBrowserScreenshotAdapter();
-    const context = { id: 'test-id', name: 'test-name', file: 'test.ts' };
+    const context = {
+      id: 'test-id',
+      name: 'test-name',
+      displayName: 'Test Name',
+      file: 'test.ts',
+    };
     const options = { enabled: true, retries: 100 };
 
     await adapter.waitForStable(mockPage, context, options);
@@ -252,7 +349,12 @@ describe('createBrowserScreenshotAdapter', () => {
   test('should forward per-story viewport override to browser commands', async () => {
     const { commands } = await import('vitest/browser');
     const adapter = createBrowserScreenshotAdapter();
-    const context = { id: 'test-id', name: 'test-name', file: 'test.ts' };
+    const context = {
+      id: 'test-id',
+      name: 'test-name',
+      displayName: 'Test Name',
+      file: 'test.ts',
+    };
     const viewport = { height: 800 };
 
     await adapter.prepareCapture?.(mockPage, context, viewport);
@@ -321,7 +423,12 @@ describe('createBrowserScreenshotAdapter', () => {
   test('should accept viewport overrides at the size limits', async () => {
     const { commands } = await import('vitest/browser');
     const adapter = createBrowserScreenshotAdapter();
-    const context = { id: 'test-id', name: 'test-name', file: 'test.ts' };
+    const context = {
+      id: 'test-id',
+      name: 'test-name',
+      displayName: 'Test Name',
+      file: 'test.ts',
+    };
     const viewport = { width: 1, height: 10_000_000 };
 
     await adapter.prepareCapture?.(mockPage, context, viewport);
@@ -332,7 +439,12 @@ describe('createBrowserScreenshotAdapter', () => {
   test('should not forward a null viewport override to the browser command', async () => {
     const { commands } = await import('vitest/browser');
     const adapter = createBrowserScreenshotAdapter();
-    const context = { id: 'test-id', name: 'test-name', file: 'test.ts' };
+    const context = {
+      id: 'test-id',
+      name: 'test-name',
+      displayName: 'Test Name',
+      file: 'test.ts',
+    };
 
     await adapter.prepareCapture?.(mockPage, context, null);
 
@@ -355,6 +467,23 @@ describe('createBrowserScreenshotAdapter', () => {
   });
 });
 
+describe('toSafeFilename', () => {
+  test.each([
+    ['🎉 party', '🎉 party'],
+    ['a/b', 'a_b'],
+    ['a\\b', 'a_b'],
+    ['../../escaped', '.._.._escaped'],
+    ['..', '__'],
+    ['.', '_'],
+    ['...', '...'],
+    ['<x>:"|?*', '_x______'],
+    ['tab\there\nnull\u0000', 'tab_here_null_'],
+    ['Price $& [name]', 'Price $& [name]'],
+  ])('%j becomes %j', (input, expected) => {
+    expect(toSafeFilename(input)).toBe(expected);
+  });
+});
+
 describe('screenshot', () => {
   const createStoryContext = (parameters: Record<string, any> = {}) =>
     Object.assign(() => {}, {
@@ -363,7 +492,7 @@ describe('screenshot', () => {
         storyName: 'B No Hover',
         parameters,
       },
-      task: { file: { name: 'HoverLeak.stories.jsx' } },
+      task: { name: 'B No Hover', file: { name: 'HoverLeak.stories.jsx' } },
     }) as unknown as TestContext;
 
   beforeEach(() => {
