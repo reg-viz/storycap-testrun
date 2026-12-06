@@ -534,18 +534,26 @@ const trackTakes =
  */
 const removeLeftoverScreenshots = async (): Promise<void> => {
   await Promise.allSettled(takesInFlight);
-  const leftovers = [...writtenScreenshots];
-  writtenScreenshots.clear();
+  // Each path stays registered until its removal ends, so that the `exit`
+  // listener below still covers it if the process exits meanwhile.
   await Promise.all(
-    leftovers.map((filepath) => fs.rm(filepath, { force: true })),
+    [...writtenScreenshots].map(async (filepath) => {
+      await fs.rm(filepath, { force: true });
+      writtenScreenshots.delete(filepath);
+    }),
   );
 };
 
 // On Ctrl-C or SIGTERM Vitest calls `process.exit()` without closing, so
-// `onClose` never runs; only a synchronous `exit` listener still can.
+// `onClose` never runs; only a synchronous `exit` listener still can. It
+// must not throw, which would replace the exit code Vitest chose.
 process.once('exit', () => {
   for (const filepath of writtenScreenshots) {
-    rmSync(filepath, { force: true });
+    try {
+      rmSync(filepath, { force: true });
+    } catch {
+      // A file that cannot be removed now stays; the others are still removed.
+    }
   }
 });
 
