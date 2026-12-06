@@ -141,6 +141,32 @@ const assertValidRetakeOptions = (
 };
 
 /**
+ * Rejects a `mask` without a selector, so the error names the story's `mask`
+ * instead of the selector engine failing with "The provided selector is empty".
+ * Checks the value after Storybook merged meta and story parameters, so untyped
+ * story files that split an object `mask` between meta and story keep working.
+ */
+const assertValidMask = (
+  raw: ScreenshotParameters['mask'],
+  mask: ScreenshotMaskConfig | null,
+): void => {
+  // Story files are often plain JS, so `selector` may not be a string at all.
+  const selector: unknown = mask?.selector;
+  if (
+    mask != null &&
+    (typeof selector !== 'string' || selector.trim() === '')
+  ) {
+    const hint =
+      typeof raw === 'object'
+        ? " Storybook merges a story's `mask` object with an object `mask` from the meta, but replaces a string one, so give the object its own `selector`."
+        : '';
+    throw new TypeError(
+      `\`mask\` needs a non-empty selector, got ${JSON.stringify(raw)}.${hint} To turn off an inherited mask, set \`mask: null\`.`,
+    );
+  }
+};
+
+/**
  * Resolves screenshot filename by substituting context placeholders or calling function
  * TODO: unit test
  */
@@ -314,6 +340,7 @@ export const createScreenshotFunction = <
     }
 
     assertValidRetakeOptions(opts.flakiness.retake);
+    assertValidMask(rawParams.mask, params.mask);
 
     const hooks: ScreenshotHook<Page, Context>[] = [
       adapter.createAnimationsHook(),

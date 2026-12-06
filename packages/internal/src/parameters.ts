@@ -24,7 +24,7 @@ export type ScreenshotViewportConfig = {
 export type ScreenshotParameters = {
   skip?: boolean | null;
   delay?: number | null;
-  mask?: string | Partial<ScreenshotMaskConfig> | null;
+  mask?: string | { selector: string; color?: string } | null;
   remove?: string | null;
   fullPage?: boolean | null;
   omitBackground?: boolean | null;

@@ -1,5 +1,6 @@
 import { describe, test, expect } from 'vitest';
 import { resolveScreenshotParameters } from './parameters';
+import type { ScreenshotParameters } from './parameters';
 
 describe('resolveScreenshotParameters', () => {
   test('should return default parameters when no input provided', () => {
@@ -58,6 +59,19 @@ describe('resolveScreenshotParameters', () => {
       selector: '.custom-selector',
       color: '#ff00ff',
     });
+  });
+
+  test('should require selector in a mask object', () => {
+    const colorOnly: ScreenshotParameters = {
+      // @ts-expect-error -- a mask object without selector fails at capture
+      mask: { color: '#00ff00' },
+    };
+    const selectorOnly: ScreenshotParameters = {
+      mask: { selector: '.custom-selector' },
+    };
+
+    expect(colorOnly.mask).toEqual({ color: '#00ff00' });
+    expect(selectorOnly.mask).toEqual({ selector: '.custom-selector' });
   });
 
   test('should override fullPage with false', () => {
