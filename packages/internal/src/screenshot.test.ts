@@ -248,6 +248,76 @@ describe('createScreenshotFunction', () => {
     expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
   });
 
+  test.each([
+    {
+      flakiness: { retake: { retries: 0 } },
+      message:
+        '`flakiness.retake.retries` must be 2 or more, got 0. Retake compares two consecutive captures, so it needs at least 2. To capture once without comparing, set `flakiness.retake.enabled` to `false`.',
+    },
+    {
+      flakiness: { retake: { retries: 1 } },
+      message: '`flakiness.retake.retries` must be 2 or more, got 1.',
+    },
+    {
+      flakiness: { retake: { retries: Number.NaN } },
+      message: '`flakiness.retake.retries` must be 2 or more, got NaN.',
+    },
+  ])(
+    'should reject $flakiness before any capture step runs',
+    async ({ flakiness, message }) => {
+      const prepareCapture = vi
+        .fn<NonNullable<Adapter['prepareCapture']>>()
+        .mockResolvedValue(undefined);
+      mockAdapter.prepareCapture = prepareCapture;
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      const result = screenshotFn(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        { flakiness },
+      );
+      await expect(result).rejects.toThrow(RangeError);
+      await expect(result).rejects.toThrow(message);
+
+      expect(prepareCapture).not.toHaveBeenCalled();
+      expect(mockAdapter.waitForStable).not.toHaveBeenCalled();
+      expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+    },
+  );
+
+  test('should not reject a small retake count for a skipped story', async () => {
+    mockAdapter.getParameters = vi
+      .fn<NonNullable<Adapter['getParameters']>>()
+      .mockResolvedValue({ skip: true });
+
+    const screenshotFn = createScreenshotFunction(mockAdapter);
+
+    await screenshotFn(
+      { id: 'page-1' },
+      { testId: 'test-1' },
+      { flakiness: { retake: { retries: 1 } } },
+    );
+
+    expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+  });
+
+  // The mock waitForStable never reads metrics, like the adapters outside
+  // Chromium, so a small metrics count must not stop the capture.
+  test.each([
+    { retake: { retries: 2 }, metrics: { retries: 10 } },
+    { retake: { retries: 1.5 } },
+    { retake: { enabled: false, retries: 0 } },
+    { metrics: { retries: 5 } },
+    { metrics: { enabled: false, retries: 0 } },
+  ])('should accept flakiness options %o', async (flakiness) => {
+    const screenshotFn = createScreenshotFunction(mockAdapter);
+
+    await screenshotFn({ id: 'page-1' }, { testId: 'test-1' }, { flakiness });
+
+    expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
+  });
+
   test('should skip screenshot when parameters.skip is true', async () => {
     mockAdapter.getParameters = vi
       .fn<NonNullable<Adapter['getParameters']>>()
