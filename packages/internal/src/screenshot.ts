@@ -600,7 +600,7 @@ export type ScreenshotAdapter<
   /**
    * Reports a warning of a check (see `ScreenshotCheckName`) where the test
    * run shows it. How often a repeated message is shown is up to the adapter.
-   * Without it, these warnings are dropped unless strict mode is on.
+   * Without it, the message goes to `warn`.
    */
   reportWarning?: (
     warning: ScreenshotWarning<SContext>,
@@ -928,7 +928,11 @@ export const createScreenshotFunction = <
           `${message} Strict mode (the \`strict\` option or ${STRICT_ENVIRONMENT_VARIABLE}) turns this warning into a failure.`,
         );
       }
-      await adapter.reportWarning?.({ check, message, story: ctx });
+      if (adapter.reportWarning != null) {
+        await adapter.reportWarning({ check, message, story: ctx });
+      } else {
+        await adapter.warn?.(message);
+      }
     };
 
     for (const key of Object.keys(rawParams ?? {})) {

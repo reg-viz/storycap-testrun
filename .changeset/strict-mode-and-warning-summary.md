@@ -39,7 +39,8 @@ summary or strict mode.
 
 For adapter implementors: `ScreenshotAdapter` gets the optional
 `reportWarning(warning)`, which receives the warnings of the checks above with
-the check's name and the story, and `readStrictEnvironment()`. `warn(message)`
+the check's name and the story, and `readStrictEnvironment()`. An adapter
+without `reportWarning` gets these warnings through `warn(message)`, which
 still prints the other warnings.
 
 Screenshots and their paths do not change. Each README has a new section for

@@ -1752,8 +1752,12 @@ describe('createScreenshotFunction', () => {
       ]);
     });
 
-    test('should capture without an adapter reportWarning', async () => {
+    test('should print through warn without an adapter reportWarning', async () => {
       delete mockAdapter.reportWarning;
+      const print = vi
+        .fn<NonNullable<Adapter['warn']>>()
+        .mockResolvedValue(undefined);
+      mockAdapter.warn = print;
       mockAdapter.getParameters = vi
         .fn<NonNullable<Adapter['getParameters']>>()
         .mockResolvedValue({ mask: '.typo-mask', remove: '.typo-remove' });
@@ -1764,6 +1768,10 @@ describe('createScreenshotFunction', () => {
       const screenshotFn = createScreenshotFunction(mockAdapter);
       await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
 
+      expect(print).toHaveBeenCalledTimes(2);
+      expect(print).toHaveBeenCalledWith(
+        expect.stringContaining('".typo-mask"'),
+      );
       expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
     });
 
