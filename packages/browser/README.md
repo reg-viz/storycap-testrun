@@ -489,6 +489,17 @@ The number of times to repeat capturing the screenshot until the hash values of 
 
 Must be `2` or more, because each capture is compared with the one before it. A smaller value is rejected with an error. To capture only once without comparing, set `flakiness.retake.enabled` to `false`.
 
+### `flakiness.timeout`
+
+**Type:** `number`  
+**Default:** 80% of Vitest's [`hookTimeout`](https://vitest.dev/config/hooktimeout) (24000 with the browser-mode default of 30000)
+
+The time limit in milliseconds for the wait for the page to settle before the screenshot: the page load, the wait for in-flight requests ([`flakiness.network`](#flakinessnetworkenabled)), metrics monitoring, and the check for images and fonts still loading before the preCapture hooks. The [`delay`](#delay) parameter and the retakes ([`flakiness.retake`](#flakinessretakeenabled)) come after it and do not count against it. A story that has not settled by then fails with a `StabilityTimeoutError` that names the story, the limit and where it was set, the images and fonts still loading, and the options that change it, rather than with Vitest's `Hook timed out` error, which names neither the story nor what to change.
+
+The default is read from the `hookTimeout` of the Vitest project when the capture runs, and leaves the rest of the hook's time to `delay`, the retakes and the hooks. When `hookTimeout` is `0`, which runs hooks without a limit, the default is 24000. A timeout passed to `afterEach` itself (`afterEach(fn, 60_000)`) cannot be read, so set this option to match it.
+
+Must be a number above `0`. Raise it, keeping it below the hook timeout, for a story that takes long to settle. The wait for in-flight requests ends by itself after `flakiness.network.timeout` with a warning, so a request that never finishes reaches this limit only when `flakiness.network.timeout` is not below it.
+
 ### `hooks`
 
 **Type:** `BrowserScreenshotHook[]`  
@@ -713,12 +724,12 @@ The Playwright context is resized to the resolved viewport for the duration of t
 
 ### `flakiness`
 
-**Type:** `{ metrics?: { enabled?: boolean; retries?: number }; network?: { enabled?: boolean; quietPeriod?: number; timeout?: number; minimumWait?: boolean }; retake?: { enabled?: boolean; interval?: number; retries?: number } }`  
+**Type:** `{ metrics?: { enabled?: boolean; retries?: number }; network?: { enabled?: boolean; quietPeriod?: number; timeout?: number; minimumWait?: boolean }; retake?: { enabled?: boolean; interval?: number; retries?: number }; timeout?: number }`  
 **Default:** None
 
 Overrides the [`flakiness`](#flakinessmetricsenabled) option passed to `screenshot()`, for this story only. Each key you set replaces the same key of the option, and the others keep the option's value. Set a key to `null` to use the option's value again, for example to undo a value from the meta.
 
-The same rules as for the option apply to the merged value: `retake.retries` must be `2` or more while retake is enabled, `metrics.retries` must be `10` or more while metrics monitoring runs, and `network.quietPeriod` and `network.timeout` must be `0` or more while `network.enabled` is `true`.
+The same rules as for the option apply to the merged value: `retake.retries` must be `2` or more while retake is enabled, `metrics.retries` must be `10` or more while metrics monitoring runs, `network.quietPeriod` and `network.timeout` must be `0` or more while `network.enabled` is `true`, and `timeout` must be above `0`.
 
 ```typescript
 export const LoopingVideo = {
@@ -793,7 +804,7 @@ Images in the page (except `loading="lazy"` ones) and web fonts that are still l
 
 1. Resizes the page to the plugin's [`viewport`](#viewport) option, to the story's Storybook viewport with [`storybookViewport`](#storybookviewport), or to the story's [`viewport` parameter](#viewport-1). With the [`layout`](#layout) option, also lays the story out by its `layout` parameter.
 2. `setup`: the built-in hooks end CSS animations and remove the elements matching the `remove` parameter, then your hooks run in the order of `hooks`.
-3. Waits for the page to load and settle. In Chromium, it waits until the rendering metrics stop changing ([`flakiness.metrics`](#flakinessmetricsenabled)) and the requests in flight finish ([`flakiness.network`](#flakinessnetworkenabled)), both at the same time. Then it waits for the [`delay`](#delay) parameter, and then, in Chromium with `flakiness.network.enabled`, for the `<img>` elements and web fonts still loading, within what is left of [`flakiness.network.timeout`](#flakinessnetworktimeout).
+3. Waits for the page to load and settle. In Chromium, it waits until the rendering metrics stop changing ([`flakiness.metrics`](#flakinessmetricsenabled)) and the requests in flight finish ([`flakiness.network`](#flakinessnetworkenabled)), both at the same time. Then it waits for the [`delay`](#delay) parameter, and then, in Chromium with `flakiness.network.enabled`, for the `<img>` elements and web fonts still loading, within what is left of [`flakiness.network.timeout`](#flakinessnetworktimeout). The story fails if the page has not settled within [`flakiness.timeout`](#flakinesstimeout).
 4. `preCapture`: the built-in hook removes the `remove` elements again, your hooks run, and then the built-in hook places the [`mask`](#mask) boxes.
 5. Takes the screenshot, and takes it again until two consecutive images match ([`flakiness.retake`](#flakinessretakeenabled)).
 6. `postCapture`: the built-in hooks take the mask boxes and the animation style off the page, then your hooks run with the path of the saved image.

@@ -265,6 +265,17 @@ The number of times to repeat capturing the screenshot until the hash values of 
 
 Must be `2` or more, because each capture is compared with the one before it. A smaller value is rejected with an error. To capture only once without comparing, set `flakiness.retake.enabled` to `false`.
 
+### `flakiness.timeout`
+
+**Type:** `number`  
+**Default:** `12000`
+
+The time limit in milliseconds for the wait for the page to settle before the screenshot: the page load, the wait for in-flight requests ([`flakiness.network`](#flakinessnetworkenabled)), metrics monitoring, and the check for images and fonts still loading before the preCapture hooks. The [`delay`](#delay) parameter and the retakes ([`flakiness.retake`](#flakinessretakeenabled)) come after it and do not count against it. A story that has not settled by then fails with a `StabilityTimeoutError` that names the story, the limit and where it was set, the images and fonts still loading, and the options that change it, rather than with Jest's `Exceeded timeout of 15000 ms for a test`, which names neither the story nor what to change.
+
+The default is 80% of the test-runner's default test timeout of 15 s, which also covers rendering the story, its play function, the retakes and the hooks. The test-runner does not let the test read its timeout, so if you raise it with `--testTimeout` or `testTimeout` in `test-runner-jest.config.js`, raise this option too.
+
+Must be a number above `0`. Raise it, keeping it below the test timeout, for a story that takes long to settle. The wait for in-flight requests ends by itself after `flakiness.network.timeout` with a warning, so a request that never finishes reaches this limit only when `flakiness.network.timeout` is not below it.
+
 ### `hooks`
 
 **Type:** `NodeScreenshotHook[]`  
@@ -416,12 +427,12 @@ The page is resized with Playwright's `page.setViewportSize()` before the `setup
 
 ### `flakiness`
 
-**Type:** `{ metrics?: { enabled?: boolean; retries?: number }; network?: { enabled?: boolean; quietPeriod?: number; timeout?: number; minimumWait?: boolean }; retake?: { enabled?: boolean; interval?: number; retries?: number } }`  
+**Type:** `{ metrics?: { enabled?: boolean; retries?: number }; network?: { enabled?: boolean; quietPeriod?: number; timeout?: number; minimumWait?: boolean }; retake?: { enabled?: boolean; interval?: number; retries?: number }; timeout?: number }`  
 **Default:** None
 
 Overrides the [`flakiness`](#flakinessmetricsenabled) option passed to `screenshot()`, for this story only. Each key you set replaces the same key of the option, and the others keep the option's value. Set a key to `null` to use the option's value again, for example to undo a value from the meta.
 
-The same rules as for the option apply to the merged value: `retake.retries` must be `2` or more while retake is enabled, `metrics.retries` must be `10` or more while metrics monitoring runs, and `network.quietPeriod` and `network.timeout` must be `0` or more while `network.enabled` is `true`.
+The same rules as for the option apply to the merged value: `retake.retries` must be `2` or more while retake is enabled, `metrics.retries` must be `10` or more while metrics monitoring runs, `network.quietPeriod` and `network.timeout` must be `0` or more while `network.enabled` is `true`, and `timeout` must be above `0`.
 
 ```typescript
 export const LoopingVideo = {

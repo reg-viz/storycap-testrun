@@ -15,3 +15,13 @@ export class RetakeExceededError extends Error {
     this.prototype.name = 'RetakeExceededError';
   }
 }
+
+/**
+ * Thrown when the page does not settle before a capture within the
+ * `flakiness.timeout` time limit
+ */
+export class StabilityTimeoutError extends Error {
+  static {
+    this.prototype.name = 'StabilityTimeoutError';
+  }
+}

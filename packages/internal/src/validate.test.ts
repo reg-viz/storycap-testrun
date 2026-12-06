@@ -3,6 +3,7 @@ import {
   validateFlakinessRetries,
   validateNetworkOptions,
   validateScreenshotParameters,
+  validateStabilityTimeout,
 } from './validate';
 
 const context = { id: 'c2--repro', name: 'Repro' };
@@ -85,7 +86,7 @@ describe('validateScreenshotParameters', () => {
     })),
     {
       parameters: { flakiness: 'off' },
-      message: `${prefix('screenshot.flakiness')}expected an object with \`metrics\`, \`network\` and/or \`retake\`, got "off".`,
+      message: `${prefix('screenshot.flakiness')}expected an object with \`metrics\`, \`network\`, \`retake\` and/or \`timeout\`, got "off".`,
     },
     {
       parameters: { flakiness: { metrics: false } },
@@ -135,6 +136,10 @@ describe('validateScreenshotParameters', () => {
       parameters: { flakiness: { network: { quietPeriod: -1 } } },
       message: `${prefix('screenshot.flakiness.network.quietPeriod')}expected a number of milliseconds, 0 or more, got -1.`,
     },
+    ...[0, -1, Number.POSITIVE_INFINITY, '5000'].map((timeout) => ({
+      parameters: { flakiness: { timeout } },
+      message: `${prefix('screenshot.flakiness.timeout')}expected a number of milliseconds, more than 0, got ${typeof timeout === 'string' ? `"${timeout}"` : timeout}.`,
+    })),
   ])('should reject $parameters', async ({ parameters, message }) => {
     const result = validateScreenshotParameters({ parameters, context });
 
@@ -182,6 +187,9 @@ describe('validateScreenshotParameters', () => {
       },
     },
     { flakiness: { network: { enabled: null, timeout: null } } },
+    { flakiness: { timeout: 3000 } },
+    { flakiness: { timeout: 0.5 } },
+    { flakiness: { timeout: null } },
     { flakiness: null },
     { flakiness: { metrics: null, retake: { retries: null, enabled: null } } },
     // The minimum counts depend on the option the value is merged with, so
@@ -381,6 +389,49 @@ describe('validateNetworkOptions', () => {
   ])('should accept %o', (network) => {
     expect(() =>
       validateNetworkOptions({ network, context, sourceOf: () => 'option' }),
+    ).not.toThrow();
+  });
+});
+
+describe('validateStabilityTimeout', () => {
+  test.each([
+    {
+      timeout: 0,
+      source: 'option' as const,
+      message:
+        'Invalid `flakiness.timeout` option in story "Repro" (c2--repro): expected a number of milliseconds, more than 0, got 0.',
+    },
+    {
+      timeout: Number.NaN,
+      source: 'option' as const,
+      message:
+        'Invalid `flakiness.timeout` option in story "Repro" (c2--repro): expected a number of milliseconds, more than 0, got NaN.',
+    },
+    {
+      timeout: Number.POSITIVE_INFINITY,
+      source: 'parameter' as const,
+      message:
+        'Invalid `screenshot.flakiness.timeout` parameter in story "Repro" (c2--repro): expected a number of milliseconds, more than 0, got Infinity.',
+    },
+    {
+      timeout: '1000',
+      source: 'option' as const,
+      message:
+        'Invalid `flakiness.timeout` option in story "Repro" (c2--repro): expected a number of milliseconds, more than 0, got "1000".',
+    },
+  ])(
+    'should reject $timeout from the $source',
+    ({ timeout, source, message }) => {
+      const run = () => validateStabilityTimeout({ timeout, context, source });
+
+      expect(run).toThrow(RangeError);
+      expect(run).toThrow(message);
+    },
+  );
+
+  test.each([1, 0.5, 12_000])('should accept %o', (timeout) => {
+    expect(() =>
+      validateStabilityTimeout({ timeout, context, source: 'option' }),
     ).not.toThrow();
   });
 });

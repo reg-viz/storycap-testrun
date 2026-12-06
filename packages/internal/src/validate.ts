@@ -84,6 +84,12 @@ const invalidSettingMessage = ({
 const invalidParameter = (setting: InvalidSetting): TypeError =>
   new TypeError(invalidSettingMessage({ ...setting, source: 'parameter' }));
 
+// A limit of 0 would fail every story before its page is checked once.
+const isValidTimeLimit = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0;
+
+const TIME_LIMIT_EXPECTED = 'a number of milliseconds, more than 0';
+
 // Chromium's Emulation.setDeviceMetricsOverride rejects sizes above this.
 const MAX_VIEWPORT_DIMENSION = 10_000_000;
 
@@ -271,8 +277,18 @@ export const validateScreenshotParameters = async ({
       throw invalidParameter({
         context,
         name: 'flakiness',
-        expected: 'an object with `metrics`, `network` and/or `retake`',
+        expected:
+          'an object with `metrics`, `network`, `retake` and/or `timeout`',
         value: flakiness,
+      });
+    }
+    const { timeout } = flakiness;
+    if (timeout != null && !isValidTimeLimit(timeout)) {
+      throw invalidParameter({
+        context,
+        name: 'flakiness.timeout',
+        expected: TIME_LIMIT_EXPECTED,
+        value: timeout,
       });
     }
     const groups = {
@@ -414,4 +430,32 @@ export const validateNetworkOptions = ({
       );
     }
   }
+};
+
+/**
+ * Rejects a `flakiness.timeout` time limit that is not a finite number of
+ * milliseconds above 0, naming the story and where the value is set. A `NaN`
+ * or `Infinity` would reach `setTimeout`, which fires at once for both.
+ */
+export const validateStabilityTimeout = ({
+  timeout,
+  context,
+  source,
+}: {
+  timeout: unknown;
+  context: ScreenshotContext;
+  source: ScreenshotSettingSource;
+}): void => {
+  if (isValidTimeLimit(timeout)) {
+    return;
+  }
+  throw new RangeError(
+    invalidSettingMessage({
+      context,
+      name: 'flakiness.timeout',
+      source,
+      expected: TIME_LIMIT_EXPECTED,
+      value: timeout,
+    }),
+  );
 };

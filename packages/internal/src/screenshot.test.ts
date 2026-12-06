@@ -1,7 +1,11 @@
 import path from 'node:path';
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import type { ScreenshotContext } from './context';
-import { MetricsTimeoutError, RetakeExceededError } from './error';
+import {
+  MetricsTimeoutError,
+  RetakeExceededError,
+  StabilityTimeoutError,
+} from './error';
 import type { ScreenshotHook } from './hook';
 import type {
   ScreenshotFlakinessParameters,
@@ -491,6 +495,9 @@ describe('createScreenshotFunction', () => {
       waitForStable: vi
         .fn<Adapter['waitForStable']>()
         .mockResolvedValue(undefined),
+      getDefaultStabilityTimeout: vi
+        .fn<Adapter['getDefaultStabilityTimeout']>()
+        .mockReturnValue({ timeout: 12_000, basis: 'the test default' }),
       takeScreenshot: vi
         .fn<Adapter['takeScreenshot']>()
         .mockResolvedValue('screenshot-data'),
@@ -634,6 +641,7 @@ describe('createScreenshotFunction', () => {
             timeout: 10_000,
             minimumWait: true,
           },
+          signal: expect.any(AbortSignal),
         },
       );
     });
@@ -672,6 +680,7 @@ describe('createScreenshotFunction', () => {
             timeout: 10_000,
             minimumWait: true,
           },
+          signal: expect.any(AbortSignal),
         },
       );
     });
@@ -693,6 +702,7 @@ describe('createScreenshotFunction', () => {
             timeout: 2000,
             minimumWait: false,
           },
+          signal: expect.any(AbortSignal),
         },
       );
     });
@@ -799,6 +809,146 @@ describe('createScreenshotFunction', () => {
       expect(
         waitForLoadingResources.mock.calls[0]?.[1].timeout,
       ).toBeGreaterThan(900);
+    });
+
+    describe('time limit on the wait for the page to settle', () => {
+      const neverSettles = () => {
+        mockAdapter.waitForStable = vi
+          .fn<Adapter['waitForStable']>()
+          .mockReturnValue(new Promise<void>(() => {}));
+      };
+
+      test('should fail with the default limit, naming the story and the options', async () => {
+        neverSettles();
+        mockAdapter.getDefaultStabilityTimeout = vi
+          .fn<Adapter['getDefaultStabilityTimeout']>()
+          .mockReturnValue({ timeout: 20, basis: '80% of a test runner' });
+        const teardown = vi.fn<NonNullable<Hook['teardown']>>();
+
+        const result = createScreenshotFunction(mockAdapter)(
+          { id: 'page-1' },
+          { testId: 'test-1' },
+          { hooks: [{ teardown }] },
+        );
+
+        await expect(result).rejects.toThrow(StabilityTimeoutError);
+        await expect(result).rejects.toThrow(
+          'The page of story "test-name" (test-id) did not settle within 20 ms, the time limit set by the default of the `flakiness.timeout` option (80% of a test runner). If the story takes a while to settle, set the `flakiness.timeout` option, or the `screenshot.flakiness.timeout` parameter for this story, to a larger value below the test runner\'s timeout; if it never settles, as with an endless animation or timer, set the `flakiness.metrics.enabled` option to `false` to rely on retake alone; if a request never finishes, set the `flakiness.network.timeout` option, now 10000 ms, below the time limit to capture with a warning instead.',
+        );
+        // The wait sees the abort, so its loops stop.
+        const waitSignal = vi.mocked(mockAdapter.waitForStable).mock
+          .calls[0]?.[2].signal;
+        expect(waitSignal?.reason).toBeInstanceOf(StabilityTimeoutError);
+        expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+        expect(teardown).toHaveBeenCalledTimes(1);
+      });
+
+      test('should use the option over the default', async () => {
+        neverSettles();
+
+        const result = run(null, { timeout: 20 });
+
+        await expect(result).rejects.toThrow(
+          "did not settle within 20 ms, the time limit set by the `flakiness.timeout` option. If the story takes a while to settle, raise it, keeping it below the test runner's timeout; if it never settles,",
+        );
+        expect(mockAdapter.getDefaultStabilityTimeout).not.toHaveBeenCalled();
+      });
+
+      test('should name the parameters the story sets, and leave out what it turns off', async () => {
+        neverSettles();
+
+        const result = run(
+          {
+            timeout: 20,
+            metrics: { enabled: false },
+            network: { timeout: 50 },
+          },
+          { timeout: 5000 },
+        );
+
+        await expect(result).rejects.toThrow(
+          'The page of story "test-name" (test-id) did not settle within 20 ms, the time limit set by the `screenshot.flakiness.timeout` parameter. If the story takes a while to settle, raise it, keeping it below the test runner\'s timeout; if a request never finishes, set the `screenshot.flakiness.network.timeout` parameter, now 50 ms, below the time limit to capture with a warning instead.',
+        );
+      });
+
+      test('should not point at the network timeout when it already ends below the limit', async () => {
+        neverSettles();
+
+        const result = run(null, {
+          timeout: 20,
+          network: { timeout: 10 },
+        });
+
+        await expect(result).rejects.toThrow(
+          'to `false` to rely on retake alone.',
+        );
+      });
+
+      test('should list the images and fonts still loading when the limit passed', async () => {
+        neverSettles();
+        const waitForLoadingResources = vi
+          .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+          .mockResolvedValue(['font "Hang"']);
+        mockAdapter.waitForLoadingResources = waitForLoadingResources;
+
+        const result = run(null, { timeout: 20 });
+
+        await expect(result).rejects.toThrow(
+          'the time limit set by the `flakiness.timeout` option. Still loading when the limit passed: font "Hang". If the story',
+        );
+        await expect(result).rejects.toThrow(
+          'with a warning instead; if an image or font listed above never loads, fix its URL in the story or serve a response for it.',
+        );
+        expect(waitForLoadingResources).toHaveBeenCalledWith(
+          { id: 'page-1' },
+          expect.objectContaining({ timeout: 0 }),
+        );
+      });
+
+      test('should capture a story that settles within the limit', async () => {
+        mockAdapter.waitForStable = vi
+          .fn<Adapter['waitForStable']>()
+          .mockImplementation(
+            () => new Promise((resolve) => setTimeout(resolve, 10)),
+          );
+
+        await run(null, { timeout: 1000 });
+
+        expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
+      });
+
+      test('should bound the wait for loading images and fonts too, failing when it ends there', async () => {
+        const waitForLoadingResources = vi
+          .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+          .mockResolvedValue(['http://127.0.0.1/a.png']);
+        mockAdapter.waitForLoadingResources = waitForLoadingResources;
+
+        const result = run(null, {
+          timeout: 500,
+          network: { timeout: 10_000 },
+        });
+
+        await expect(result).rejects.toThrow(StabilityTimeoutError);
+        await expect(result).rejects.toThrow(
+          'did not settle within 500 ms, the time limit set by the `flakiness.timeout` option. Still loading when the limit passed: http://127.0.0.1/a.png. If the story',
+        );
+        const timeout = waitForLoadingResources.mock.calls[0]?.[1].timeout;
+        expect(timeout).toBeGreaterThan(0);
+        expect(timeout).toBeLessThanOrEqual(500);
+        expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+      });
+
+      test.each([0, Number.NaN, '1000'])(
+        'should reject a %o option before waiting',
+        async (timeout) => {
+          await expect(
+            run(null, { timeout: timeout as number }),
+          ).rejects.toThrow(
+            `Invalid \`flakiness.timeout\` option in story "test-name" (test-id): expected a number of milliseconds, more than 0, got ${typeof timeout === 'string' ? `"${timeout}"` : timeout}.`,
+          );
+          expect(mockAdapter.waitForStable).not.toHaveBeenCalled();
+        },
+      );
     });
 
     test('should capture once when the story turns retake off', async () => {
@@ -2125,11 +2275,12 @@ describe('createScreenshotFunction', () => {
       ).rejects.toBe(timeoutError);
 
       expect(mockAdapter.getSignal).toHaveBeenCalledWith({ testId: 'test-1' });
-      expect(mockAdapter.waitForStable).toHaveBeenCalledWith(
-        { id: 'page-1' },
-        expect.anything(),
-        expect.objectContaining({ signal: controller.signal }),
-      );
+      // The signal it receives also aborts at the time limit, and follows the
+      // test's signal.
+      const waitSignal = vi.mocked(mockAdapter.waitForStable).mock.calls[0]?.[2]
+        .signal;
+      expect(waitSignal?.aborted).toBe(true);
+      expect(waitSignal?.reason).toBe(timeoutError);
       expect(preCapture).not.toHaveBeenCalled();
       expect(mockAdapter.resolveFilepath).not.toHaveBeenCalled();
       expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
@@ -2344,6 +2495,7 @@ describe('createScreenshotFunction', () => {
             timeout: 10_000,
             minimumWait: true,
           },
+          signal: expect.any(AbortSignal),
         },
       );
       expect(mockAdapter.takeScreenshot).toHaveBeenCalled();

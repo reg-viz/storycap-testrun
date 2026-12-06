@@ -1,5 +1,9 @@
 import type { ScreenshotContext } from './context';
-import { MetricsTimeoutError, RetakeExceededError } from './error';
+import {
+  MetricsTimeoutError,
+  RetakeExceededError,
+  StabilityTimeoutError,
+} from './error';
 import type { ScreenshotHook } from './hook';
 import { createHookProcessor } from './hook';
 import type {
@@ -16,6 +20,7 @@ import {
   validateFlakinessRetries,
   validateNetworkOptions,
   validateScreenshotParameters,
+  validateStabilityTimeout,
   type ScreenshotSettingSource,
 } from './validate';
 
@@ -70,6 +75,14 @@ export type ScreenshotFlakinessOptions = {
   metrics?: ScreenshotMetricsOptions;
   network?: ScreenshotNetworkOptions;
   retake?: ScreenshotRetakeOptions;
+  /**
+   * Time limit in milliseconds for the wait for the page to settle before a
+   * capture (page load, in-flight requests, metrics monitoring), not counting
+   * `delay`. A story that has not settled by then fails with
+   * `StabilityTimeoutError`. Left `undefined`, the package's default applies,
+   * which is shorter than the test runner's own timeout.
+   */
+  timeout?: number | undefined;
 };
 
 /**
@@ -150,6 +163,7 @@ export const resolveScreenshotOptions = <
         ...defaultPartialScreenshotOptions.flakiness?.retake,
         ...options.flakiness?.retake,
       },
+      timeout: options.flakiness?.timeout,
     },
     image: {
       ...defaultPartialScreenshotOptions.image,
@@ -160,8 +174,8 @@ export const resolveScreenshotOptions = <
 
 /**
  * Applies a story's `flakiness` parameter over the resolved `flakiness`
- * option, key by key within `metrics`, `network` and `retake`. A key the
- * story leaves out or sets to `null` keeps the option's value.
+ * option, key by key within `metrics`, `network` and `retake`, and `timeout`.
+ * A key the story leaves out or sets to `null` keeps the option's value.
  */
 const mergeFlakinessParameters = (
   options: RequiredDeep<ScreenshotFlakinessOptions>,
@@ -186,6 +200,7 @@ const mergeFlakinessParameters = (
       interval: retake?.interval ?? options.retake.interval,
       retries: retake?.retries ?? options.retake.retries,
     },
+    timeout: parameters?.timeout ?? options.timeout,
   };
 };
 
@@ -338,7 +353,7 @@ export const resolveScreenshotFilepath = <Context extends ScreenshotContext>(
  */
 export type WaitForStableOptions = Omit<
   RequiredDeep<ScreenshotFlakinessOptions>,
-  'retake'
+  'retake' | 'timeout'
 > & { signal?: AbortSignal };
 
 const directoryOf = (filepath: string): string =>
@@ -374,6 +389,20 @@ export const isTemporaryScreenshotFilepath = (
     temporaryFilepath.startsWith(directory) &&
     TEMPORARY_FILENAME.test(temporaryFilepath.slice(directory.length))
   );
+};
+
+/**
+ * The time limit for the wait for the page to settle when neither the
+ * `flakiness.timeout` option nor the story sets one
+ */
+export type DefaultStabilityTimeout = {
+  /** The limit in milliseconds */
+  timeout: number;
+  /**
+   * How the limit was chosen, for the error a story that does not settle
+   * fails with, e.g. "80% of the Vitest `hookTimeout` of 30000 ms"
+   */
+  basis: string;
 };
 
 export type RetakeScreenshotTakeFn<T> = () => Promise<T>;
@@ -458,6 +487,14 @@ export type ScreenshotAdapter<
    * the capture stops at the next step and writes nothing more.
    */
   getSignal?: (context: TContext) => AbortSignal | undefined;
+
+  /**
+   * Returns the default time limit for the wait for the page to settle,
+   * shorter than the test runner's own timeout, so that a story that never
+   * settles fails with `StabilityTimeoutError` naming it rather than with the
+   * runner's timeout.
+   */
+  getDefaultStabilityTimeout: () => DefaultStabilityTimeout;
 
   /**
    * Waits for the page to finish loading and rendering before screenshot
@@ -649,6 +686,95 @@ const retakeExceededMessage = ({
   `Could not capture a stable screenshot of ${describeStory(context)}: no two consecutive captures matched in ${Math.ceil(retries)} captures, the count set by the ${describeSetting('flakiness.retake.retries', sourceOf('retries'))}. If the story takes a while to settle, raise it or the ${describeSetting('flakiness.retake.interval', sourceOf('interval'))}; if a part of the story keeps changing, hide it with the \`screenshot.mask\` parameter or wait for it with the \`screenshot.delay\` parameter.`;
 
 /**
+ * The time limit for the wait for the page to settle, as used for one story,
+ * and the settings an error about it points at
+ */
+type StabilityTimeLimit = {
+  context: ScreenshotContext;
+  timeout: number;
+  source: ScreenshotSettingSource | { basis: string };
+  metrics: { enabled: boolean; source: ScreenshotSettingSource };
+  network: {
+    enabled: boolean;
+    timeout: number;
+    source: ScreenshotSettingSource;
+  };
+};
+
+const stabilityTimeoutMessage = (
+  { context, timeout, source, metrics, network }: StabilityTimeLimit,
+  loading: string[] = [],
+): string => {
+  const setting =
+    typeof source === 'string'
+      ? `the ${describeSetting('flakiness.timeout', source)}`
+      : `the default of the \`flakiness.timeout\` option (${source.basis})`;
+  const raise =
+    typeof source === 'string'
+      ? "raise it, keeping it below the test runner's timeout"
+      : "set the `flakiness.timeout` option, or the `screenshot.flakiness.timeout` parameter for this story, to a larger value below the test runner's timeout";
+  const remedies = [
+    `If the story takes a while to settle, ${raise}`,
+    ...(metrics.enabled
+      ? [
+          `if it never settles, as with an endless animation or timer, set the ${describeSetting('flakiness.metrics.enabled', metrics.source)} to \`false\` to rely on retake alone`,
+        ]
+      : []),
+    // Below the limit, the wait for requests ends by itself with a warning.
+    ...(network.enabled && network.timeout >= timeout
+      ? [
+          `if a request never finishes, set the ${describeSetting('flakiness.network.timeout', network.source)}, now ${network.timeout} ms, below the time limit to capture with a warning instead`,
+        ]
+      : []),
+    ...(loading.length > 0
+      ? [
+          'if an image or font listed above never loads, fix its URL in the story or serve a response for it',
+        ]
+      : []),
+  ];
+  const stillLoading =
+    loading.length > 0
+      ? ` Still loading when the limit passed: ${loading.join(', ')}.`
+      : '';
+  return `The page of ${describeStory(context)} did not settle within ${timeout} ms, the time limit set by ${setting}.${stillLoading} ${remedies.join('; ')}.`;
+};
+
+// `setTimeout` fires at once for a delay above this.
+const MAX_TIMER_DELAY = 2 ** 31 - 1;
+
+/**
+ * Runs one capture step like `runUntilAborted`, with a signal that also
+ * aborts once `timeout` ms pass, and rejects with `onTimeout()` then. The
+ * step receives that signal, so its loops stop at their next check.
+ */
+const runWithinTimeLimit = async <T>({
+  run,
+  timeout,
+  signal,
+  onTimeout,
+}: {
+  run: (signal: AbortSignal) => Promise<T>;
+  timeout: number;
+  signal: AbortSignal | undefined;
+  onTimeout: () => Error;
+}): Promise<T> => {
+  const limit = new AbortController();
+  const timer = setTimeout(
+    () => {
+      limit.abort(onTimeout());
+    },
+    Math.min(timeout, MAX_TIMER_DELAY),
+  );
+  const combined =
+    signal == null ? limit.signal : AbortSignal.any([signal, limit.signal]);
+  try {
+    return await runUntilAborted(() => run(combined), combined);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+/**
  * Wraps the hook at `index` in the `hooks` option so that an error it throws
  * names the hook, the phase, and the story, and keeps the error as `cause`.
  * The phases are called on `hook` itself, so a hook that reads `this` works.
@@ -751,6 +877,33 @@ export const createScreenshotFunction = <
       sourceOf: (key) =>
         params.flakiness?.network?.[key] != null ? 'parameter' : 'option',
     });
+    let timeoutSetting: Pick<StabilityTimeLimit, 'timeout' | 'source'>;
+    if (flakiness.timeout == null) {
+      const { timeout, basis } = adapter.getDefaultStabilityTimeout();
+      timeoutSetting = { timeout, source: { basis } };
+    } else {
+      const source = params.flakiness?.timeout != null ? 'parameter' : 'option';
+      validateStabilityTimeout({
+        timeout: flakiness.timeout,
+        context: ctx,
+        source,
+      });
+      timeoutSetting = { timeout: flakiness.timeout, source };
+    }
+    const timeLimit: StabilityTimeLimit = {
+      context: ctx,
+      ...timeoutSetting,
+      metrics: {
+        enabled: flakiness.metrics.enabled,
+        source: metricsFailure.sourceOf('enabled'),
+      },
+      network: {
+        enabled: flakiness.network.enabled,
+        timeout: flakiness.network.timeout,
+        source:
+          params.flakiness?.network?.timeout != null ? 'parameter' : 'option',
+      },
+    };
 
     const builtInHooks: ScreenshotHook<Page, Context>[] = [
       adapter.createAnimationsHook(),
@@ -836,6 +989,22 @@ export const createScreenshotFunction = <
     const step = <T>(run: () => Promise<T> | T): Promise<T> =>
       runUntilAborted(run, signal);
 
+    // Lists the images and fonts still loading when the time limit passed,
+    // for its error. Bounded, since a page whose main thread never yields
+    // would not answer.
+    const listLoadingResources = async (): Promise<string[]> => {
+      const check = adapter.waitForLoadingResources;
+      if (check == null) {
+        return [];
+      }
+      return runWithinTimeLimit({
+        run: (checkSignal) => check(page, { timeout: 0, signal: checkSignal }),
+        timeout: 1000,
+        signal,
+        onTimeout: () => new Error('The page did not answer'),
+      }).catch(() => []);
+    };
+
     const processor = createHookProcessor(hooks, signal);
     // Teardown runs in reverse, so listing the built-in hooks last runs them
     // first: they only remove nodes, while a user teardown may wait on browser
@@ -857,17 +1026,30 @@ export const createScreenshotFunction = <
 
       await step(() => processor.setup(page, ctx));
 
-      // The wait for images and fonts before preCapture shares this deadline
-      // with `waitForStable`, so a resource that never loads holds the story
-      // for `flakiness.network.timeout` once, not twice.
-      const networkDeadline = performance.now() + flakiness.network.timeout;
-      await step(() =>
-        adapter.waitForStable(page, ctx, {
-          metrics: flakiness.metrics,
-          network: flakiness.network,
-          ...(signal != null && { signal }),
-        }),
-      ).catch((error: unknown) => {
+      // The wait for images and fonts before preCapture shares these
+      // deadlines with `waitForStable`, so a resource that never loads holds
+      // the story for `flakiness.network.timeout` once, not twice, and the
+      // time limit bounds both waits together.
+      const waitStart = performance.now();
+      const networkDeadline = waitStart + flakiness.network.timeout;
+      const stabilityDeadline = waitStart + timeLimit.timeout;
+      await runWithinTimeLimit({
+        run: (limitSignal) =>
+          adapter.waitForStable(page, ctx, {
+            metrics: flakiness.metrics,
+            network: flakiness.network,
+            signal: limitSignal,
+          }),
+        timeout: timeLimit.timeout,
+        signal,
+        onTimeout: () =>
+          new StabilityTimeoutError(stabilityTimeoutMessage(timeLimit)),
+      }).catch(async (error: unknown) => {
+        if (error instanceof StabilityTimeoutError) {
+          throw new StabilityTimeoutError(
+            stabilityTimeoutMessage(timeLimit, await listLoadingResources()),
+          );
+        }
         // The adapter checks the count only where metrics are read (Chromium),
         // and its errors know neither the story nor where the count is set.
         if (error instanceof RangeError && flakiness.metrics.enabled) {
@@ -888,16 +1070,22 @@ export const createScreenshotFunction = <
       // preCapture, whose masks are placed for the layout as it is then.
       const { waitForLoadingResources } = adapter;
       if (flakiness.network.enabled && waitForLoadingResources != null) {
-        const timeout = Math.max(
-          0,
-          networkDeadline + (delay ?? 0) - performance.now(),
-        );
+        const now = performance.now();
+        const networkLeft = networkDeadline + (delay ?? 0) - now;
+        const stabilityLeft = stabilityDeadline + (delay ?? 0) - now;
         const loading = await step(() =>
           waitForLoadingResources(page, {
-            timeout,
+            timeout: Math.max(0, Math.min(networkLeft, stabilityLeft)),
             ...(signal != null && { signal }),
           }),
         );
+        // Ended by the time limit rather than by `flakiness.network.timeout`,
+        // which would only warn.
+        if (loading.length > 0 && stabilityLeft < networkLeft) {
+          throw new StabilityTimeoutError(
+            stabilityTimeoutMessage(timeLimit, loading),
+          );
+        }
         if (loading.length > 0) {
           const message = `[storycap-testrun] "${ctx.id}" was captured with ${loading.length} image(s) or font(s) still loading after \`flakiness.network.timeout\` (${flakiness.network.timeout} ms): ${loading.join(', ')}`;
           if (warn != null) {

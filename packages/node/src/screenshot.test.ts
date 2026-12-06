@@ -100,6 +100,16 @@ describe('createNodeScreenshotAdapter', () => {
     });
   });
 
+  test('should limit the wait for the page to settle below the test-runner timeout', () => {
+    const adapter = createNodeScreenshotAdapter(mockOutput);
+
+    expect(adapter.getDefaultStabilityTimeout()).toEqual({
+      timeout: 12_000,
+      basis:
+        '80% of the 15000 ms default test timeout of @storybook/test-runner; if you raised `--testTimeout`, raise this too',
+    });
+  });
+
   test.each([
     { hasFailure: undefined, expected: false },
     { hasFailure: true, expected: true },

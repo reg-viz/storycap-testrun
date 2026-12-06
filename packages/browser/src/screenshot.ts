@@ -1,11 +1,12 @@
 import {
   createScreenshotFunction,
   describeStory,
+  type DefaultStabilityTimeout,
   type ScreenshotAdapter,
 } from '@storycap-testrun/internal';
 import type { RunnerTask, TestContext } from 'vitest';
 import type { BrowserPage } from 'vitest/browser';
-import { commands } from 'vitest/browser';
+import { commands, server } from 'vitest/browser';
 import type { BrowserScreenshotContext } from './context';
 import { createAnimationsHook } from './hooks/animation';
 import { createMaskingHook } from './hooks/masking';
@@ -264,6 +265,34 @@ export const getStorybookViewport = (
   return { width, height };
 };
 
+// Vitest's `hookTimeout` covers the whole `afterEach` that calls
+// `screenshot()`, so the rest is left for `delay`, the retakes and the hooks
+// that run after the wait.
+const STABILITY_TIMEOUT_SHARE = 0.8;
+
+// Vitest's default `hookTimeout` in browser mode
+const DEFAULT_HOOK_TIMEOUT = 30_000;
+
+/**
+ * Returns the default time limit for the wait for the page to settle: 80% of
+ * Vitest's `hookTimeout`. A `hookTimeout` of 0 or less runs hooks without a
+ * limit, and the limit is then taken from Vitest's default instead.
+ */
+export const getDefaultStabilityTimeout = (
+  hookTimeout: number,
+): DefaultStabilityTimeout => {
+  if (Number.isFinite(hookTimeout) && hookTimeout > 0) {
+    return {
+      timeout: Math.floor(hookTimeout * STABILITY_TIMEOUT_SHARE),
+      basis: `80% of the Vitest \`hookTimeout\` of ${hookTimeout} ms`,
+    };
+  }
+  return {
+    timeout: DEFAULT_HOOK_TIMEOUT * STABILITY_TIMEOUT_SHARE,
+    basis: `80% of the ${DEFAULT_HOOK_TIMEOUT} ms default Vitest \`hookTimeout\`, since the configured \`hookTimeout\` of ${hookTimeout} sets no limit`,
+  };
+};
+
 /**
  * Creates screenshot adapter for Vitest browser environment with Storybook integration
  * TODO: unit test
@@ -305,6 +334,9 @@ export const createBrowserScreenshotAdapter = ({
   // Vitest aborts it when the hook calling `screenshot()` times out, and then
   // renders the next story while this capture would still be running.
   getSignal: (context) => context.signal,
+
+  getDefaultStabilityTimeout: () =>
+    getDefaultStabilityTimeout(server.config.hookTimeout),
 
   resolveFilepath: async (context) => {
     return commands.resolveScreenshotFilepath(context);
