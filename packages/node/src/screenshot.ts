@@ -7,6 +7,7 @@ import {
   createScreenshotFunction,
   DEFAULT_DIAGNOSTICS_DIR,
   extendResourceTimingBuffer,
+  inspectCapture,
   inspectCapturePage,
   inspectPage,
   parseEnvironmentFlag,
@@ -48,16 +49,21 @@ const printWarning = (message: string): void => {
 
 /**
  * Creates the part of the adapter that diagnoses a failed capture, writing to
- * `<dir>/failures/<story id>/`
+ * `<dir>/failures/<story id>/`. With `failures` off it neither removes nor
+ * writes anything, and only compares the frames of a capture that matched
+ * after a retake.
  */
 const createDiagnosticsAdapter = (
-  dir: string,
+  { dir, failures }: Required<ScreenshotDiagnosticsOptions>,
   getPendingRequests: () => string[] | null,
 ): FailureDiagnosticsAdapter<Page, NodeScreenshotContext> => {
   const storyDir = (context: NodeScreenshotContext) =>
     resolveFailureDiagnosticsDir(dir, [context.id], path);
   return {
     prepare: async (context) => {
+      if (!failures) {
+        return false;
+      }
       await fs.rm(storyDir(context), { recursive: true, force: true });
       return true;
     },
@@ -66,6 +72,9 @@ const createDiagnosticsAdapter = (
     getPendingRequests,
     encodeFrame: (data: Buffer) => data.toString('base64'),
     write: async (_page, context, files) => {
+      if (!failures) {
+        throw new Error('Failure diagnostics are turned off.');
+      }
       const target = storyDir(context);
       await fs.mkdir(target, { recursive: true });
       return Promise.all(
@@ -123,6 +132,15 @@ export const createNodeScreenshotAdapter = (
   // is created for each capture, so this never carries over between stories.
   let previousViewport: ViewportSize | null = null;
   let pendingRequests: string[] | null = null;
+  // Read once per capture: both the `screenshot` parameters and the keys
+  // next to them come from it.
+  let storyParameters: Promise<Record<string, any>> | null = null;
+  const readStoryParameters = (page: Page, context: TestContext) => {
+    storyParameters ??= getStoryContext(page, context).then(
+      ({ parameters }) => parameters,
+    );
+    return storyParameters;
+  };
 
   return {
     createContext: (context) => ({
@@ -143,10 +161,11 @@ export const createNodeScreenshotAdapter = (
         '80% of the 15000 ms default test timeout of @storybook/test-runner; if you raised `--testTimeout`, raise this too',
     }),
 
-    getParameters: async (page, context) => {
-      const { parameters } = await getStoryContext(page, context);
-      return parameters['screenshot'] ?? {};
-    },
+    getParameters: async (page, context) =>
+      (await readStoryParameters(page, context))['screenshot'] ?? {},
+
+    getParameterKeys: async (page, context) =>
+      Object.keys(await readStoryParameters(page, context)),
 
     resolveFilepath: async (context) =>
       resolveScreenshotFilepath(output, context, path),
@@ -162,6 +181,8 @@ export const createNodeScreenshotAdapter = (
     },
 
     waitForLoadingResources,
+
+    inspectCapture: (page) => page.evaluate(inspectCapture),
 
     takeScreenshot: async (page, filepath, options) => {
       const data = await page.screenshot({
@@ -248,11 +269,8 @@ export const createNodeScreenshotAdapter = (
 
     readStrictEnvironment: () => process.env[STRICT_ENVIRONMENT_VARIABLE],
 
-    ...(diagnostics?.failures === true && {
-      diagnostics: createDiagnosticsAdapter(
-        diagnostics.dir,
-        () => pendingRequests,
-      ),
+    ...(diagnostics != null && {
+      diagnostics: createDiagnosticsAdapter(diagnostics, () => pendingRequests),
     }),
 
     ...(diagnostics?.records === true && {

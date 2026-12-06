@@ -830,6 +830,46 @@ describe('warnings', () => {
     ]);
   });
 
+  test.each([
+    {
+      checks: ['emptyRender', 'flakyCapture'] as const,
+      hint: null,
+    },
+    {
+      checks: ['unmatchedSelector', 'unloadedResource'] as const,
+      hint: 'Set STORYCAP_STRICT=1 to fail the stories that have a warning of the `unmatchedSelector` or `misspelledKey` check. The other warnings depend on timing or on what the story means to show, and never fail a story.',
+    },
+    {
+      checks: ['misspelledKey'] as const,
+      hint: 'Set STORYCAP_STRICT=1 to fail the stories that have them.',
+    },
+  ])('tells which of $checks strict mode fails', async ({ checks, hint }) => {
+    const { commands, reporters, logger } = setUp(dir);
+    const [reporter] = reporters;
+
+    await reporter!.onTestRunStart?.([]);
+    for (const check of checks) {
+      await commands.__storycap_reportWarning(
+        {},
+        { check, message: `a ${check} warning`, story },
+      );
+    }
+    await reporter!.onTestRunEnd?.([], [], 'passed');
+
+    const summary = String(logger.warn.mock.calls[0]![0]);
+    const lines = summary.split('\n');
+    expect(lines.filter((line) => line.includes('STORYCAP_STRICT'))).toEqual(
+      hint == null ? [] : [hint],
+    );
+    await expect(readList(dir)).resolves.toEqual(
+      checks.map((check) => ({
+        check,
+        message: `a ${check} warning`,
+        story,
+      })),
+    );
+  });
+
   test('lists a warning once across projects and adds one reporter', async () => {
     const reporters: Reporter[] = [];
     const logger = { warn: vi.fn<(...args: unknown[]) => void>() };

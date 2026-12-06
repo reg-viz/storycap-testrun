@@ -644,7 +644,7 @@ While the story is captured, `body` gets the `sb-show-main` and `sb-main-<layout
 **Type:** `boolean`  
 **Default:** `false`
 
-Fails a story on what is otherwise a [warning](#for-coding-agents): a `mask` or `remove` selector that matches no element, or a misspelled parameter name. The story's error carries the warning's text.
+Fails a story on what is otherwise a [warning](#for-coding-agents): a `mask` or `remove` selector that matches no element, or a misspelled parameter name (`unmatchedSelector` and `misspelledKey`). The story's error carries the warning's text. The warnings about a capture that looks wrong (`emptyRender`, `unloadedResource` and `flakyCapture`) never fail a story, in strict mode either: they depend on timing or on what the story means to show, so failing on them would make the run itself flaky.
 
 The `STORYCAP_STRICT` environment variable wins over this option: `0`, `false` or an empty value turns strict mode off, and any other value, such as `1`, turns it on. It lets you make one run strict without editing the config:
 
@@ -674,8 +674,9 @@ Two more cases produce a [warning](#for-coding-agents) instead, which fails the 
 
 - A `mask` or `remove` selector that matches no element, since some stories render an element only under some conditions.
 - A key close to the name of a parameter, such as `skipp` or `fullpage`. Other keys storycap does not know are not checked, because custom hooks may read their own keys from `parameters.screenshot`.
+- A key of the story's `parameters` that differs from `screenshot` only in case or by one character, such as `screenShot` or `screenshots`, since storycap never reads the settings under it.
 
-Turn a warning off for one story with [`checks`](#checks).
+A capture that passes but looks wrong also produces a warning, which never fails the story: see [Acting on a warning](#acting-on-a-warning). Turn a warning off for one story with [`checks`](#checks).
 
 ### `skip`
 
@@ -789,7 +790,7 @@ export const LoopingVideo = {
 
 ### `checks`
 
-**Type:** `{ unmatchedSelector?: boolean; misspelledKey?: boolean }`  
+**Type:** `{ unmatchedSelector?: boolean; misspelledKey?: boolean; emptyRender?: boolean; unloadedResource?: boolean; flakyCapture?: boolean }`  
 **Default:** every check on
 
 Turns [warnings](#for-coding-agents) off for this story, in strict mode too. Set a check to `false` when what it reports is intended:
@@ -806,10 +807,13 @@ export const LoggedOut = {
 };
 ```
 
-| Check               | Warns when                                                    |
-| ------------------- | ------------------------------------------------------------- |
-| `unmatchedSelector` | A `mask` or `remove` selector matches no element              |
-| `misspelledKey`     | A key of `parameters.screenshot` is close to a parameter name |
+| Check               | Warns when                                                                                                     | Fails in strict mode |
+| ------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------- |
+| `unmatchedSelector` | A `mask` or `remove` selector matches no element                                                               | Yes                  |
+| `misspelledKey`     | A key of `parameters.screenshot` is close to a parameter name, or a key of `parameters` misspells `screenshot` | Yes                  |
+| `emptyRender`       | Nothing in the page was visible when the story was captured                                                    | No                   |
+| `unloadedResource`  | An image or web font had failed to load, or was still loading, when the story was captured                     | No                   |
+| `flakyCapture`      | The capture passed only after a retake: two consecutive captures differed before two matched                   | No                   |
 
 ## Waiting for content before a capture
 
@@ -985,7 +989,7 @@ This section is for coding agents (and people) who write or change stories and n
 ### Where storycap reports
 
 - **Errors** fail the story's test. The message names the story and the parameter or option at fault, so it can be acted on without opening the image.
-- **Warnings** are for captures that passed but may be wrong. They do not fail the test unless [strict mode](#strict) is on. Vitest hides the output of passing tests, so storycap collects the warnings of the run and prints them as one summary after Vitest's own summary, also under the `agent` and `minimal` reporters that Vitest picks when it detects a coding agent. A run without warnings prints no summary. The summary and the list cover the checks in the table below. Other warnings, such as an unsupported image extension, the default `output.dir` outside the project root, two stories writing the same file, or a capture taken with requests still in flight, are printed on their own while the run goes, are not listed, and do not fail in strict mode.
+- **Warnings** are for captures that passed but may be wrong. They do not fail the test, except in [strict mode](#strict), where those of `unmatchedSelector` and `misspelledKey` do. Vitest hides the output of passing tests, so storycap collects the warnings of the run and prints them as one summary after Vitest's own summary, also under the `agent` and `minimal` reporters that Vitest picks when it detects a coding agent. A run without warnings prints no summary. The summary and the list cover the checks in the table below. Other warnings, such as an unsupported image extension, the default `output.dir` outside the project root, two stories writing the same file, or a capture taken with requests still in flight, are printed on their own while the run goes, are not listed, and do not fail in strict mode.
 - **The diagnostics directory** (`__storycap_diagnostics__` by default, see [`diagnostics.dir`](#diagnosticsdir)) holds `warnings.json`, the same warnings as a JSON array of `{ check, message, story: { id, name, displayName, testName, file } }`, where `story` is the context the [`output.file`](#outputfile) function receives (`displayName` with characters unsafe in a file name replaced by `_`). A run without warnings removes the file. For a capture that failed, it also holds a report under `failures/` (see [When a capture fails](#when-a-capture-fails)); for a story captured repeatedly, its captures under `repeat/` (see [Repeating a capture to find a flake](#repeating-a-capture-to-find-a-flake)); and with records on, a record of every capture under `records/` (see [Comparing two runs](#comparing-two-runs)). In CI, upload this directory as an artifact to read the list and the reports after the run.
 
 ```
@@ -996,12 +1000,21 @@ Set STORYCAP_STRICT=1 to fail the stories that have them.
 
 ### Acting on a warning
 
-| Check               | Usual fix                                                                                                                                                   |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `unmatchedSelector` | Update the `mask` or `remove` selector to the current markup. If the element is absent on purpose in this story, set `checks.unmatchedSelector` to `false`. |
-| `misspelledKey`     | Rename the key to the parameter the warning names. If a custom hook reads the key, set `checks.misspelledKey` to `false`.                                   |
+| Check               | Usual fix                                                                                                                                                                                                                                                                |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `unmatchedSelector` | Update the `mask` or `remove` selector to the current markup. If the element is absent on purpose in this story, set `checks.unmatchedSelector` to `false`.                                                                                                              |
+| `misspelledKey`     | Rename the key to the parameter the warning names, or `parameters.screenShot` to `parameters.screenshot`. If a custom hook reads the key, set `checks.misspelledKey` to `false`.                                                                                         |
+| `emptyRender`       | Find why the story shows nothing: data it is still waiting for (mock it, or wait for it in the play function), an error it caught, or content placed outside the page. If the story is empty on purpose, set `checks.emptyRender` to `false`.                            |
+| `unloadedResource`  | Fix the URL the warning names, serve a response for it, or mock the request in the story. For an image or font that loads, only slowly, raise [`flakiness.network.timeout`](#flakinessnetworktimeout). If it is meant to fail, set `checks.unloadedResource` to `false`. |
+| `flakyCapture`      | Look at the region the warning names, and make what is shown there the same in every capture (fixed data, a fixed date, no random values, no animation), wait for its final state in the play function, or hide it with [`mask`](#mask).                                 |
 
-To confirm a fix, run the story again with `STORYCAP_STRICT=1`: any warning left fails its test with the warning's text as the error.
+To confirm a fix of an `unmatchedSelector` or `misspelledKey` warning, run the story again with `STORYCAP_STRICT=1`: any such warning left fails its test with the warning's text as the error. The other three never fail a story; confirm their fix by the warning no longer appearing.
+
+What the checks of a capture that looks wrong look at, all read right before the first take and reported only once the capture has passed:
+
+- `emptyRender` reads the DOM: nothing is visible when every element and text has no size, is hidden (`display: none`, `visibility: hidden`, `opacity: 0`, clipped by an ancestor without width or height, or outside the page to the top or left), or paints nothing (no text, image, `svg`, `canvas`, form control, background, border, outline, shadow or `::before`/`::after` content). Content in a portal counts, and so does a custom element or a shadow host with a size, since a closed shadow root cannot be read. The warning names the element the story renders into and how many elements it holds.
+- `unloadedResource` lists the `<img>` elements that failed to load and the web fonts that failed, in any browser, and the images and fonts still loading, in Chromium only: those left after [`flakiness.network.timeout`](#flakinessnetworktimeout), or, with [`flakiness.network.enabled`](#flakinessnetworkenabled) off, those loading at the capture. A URL on the page's own origin is shown as its path. A CSS background image is not checked.
+- `flakyCapture` compares the two captures that differed on a canvas in the page, as for a [failed capture](#when-a-capture-fails), and lists the regions where they differ, in CSS pixels from the top left of the capture, with the element there. The comparison is left out when too little of the test runner's timeout is left for it.
 
 ### Acting on a failed capture
 

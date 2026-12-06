@@ -753,7 +753,7 @@ describe('createScreenshotFunction', () => {
       expect(timeout).toBeLessThanOrEqual(2000);
     });
 
-    test('should not wait for loading images and fonts when the story turns network off', async () => {
+    test('should only list, not wait for, loading images and fonts when the story turns network off', async () => {
       const waitForLoadingResources = vi
         .fn<NonNullable<Adapter['waitForLoadingResources']>>()
         .mockResolvedValue([]);
@@ -761,7 +761,11 @@ describe('createScreenshotFunction', () => {
 
       await run({ network: { enabled: false } }, undefined);
 
-      expect(waitForLoadingResources).not.toHaveBeenCalled();
+      expect(waitForLoadingResources).toHaveBeenCalledTimes(1);
+      expect(waitForLoadingResources).toHaveBeenCalledWith(
+        { id: 'page-1' },
+        expect.objectContaining({ timeout: 0 }),
+      );
       expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
     });
 
@@ -776,7 +780,7 @@ describe('createScreenshotFunction', () => {
 
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn).toHaveBeenCalledWith(
-        '[storycap-testrun] "test-id" was captured with 2 image(s) or font(s) still loading after `flakiness.network.timeout` (2000 ms): http://127.0.0.1/a.png, font "Late"',
+        'The capture of story "test-name" (test-id) was taken with 2 images or fonts still loading after `flakiness.network.timeout` (2000 ms): http://127.0.0.1/a.png, font "Late", so the image may show them missing or text in a fallback font. Serve a response for each URL, fix it, or mock it in the story. If this is intended, set `screenshot.checks.unloadedResource` to `false` in the story\'s parameters.',
       );
       expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
     });
@@ -3651,5 +3655,445 @@ describe('createScreenshotFunction failure diagnostics', () => {
     });
     expect(diagnostics.inspectPage).toHaveBeenCalledTimes(1);
     expect(diagnostics.readMetrics).not.toHaveBeenCalled();
+  });
+});
+
+describe('createScreenshotFunction suspicious capture checks', () => {
+  type MockPage = { id: string };
+  type Context = ScreenshotContext;
+  type Adapter = ScreenshotAdapter<MockPage, object, Context>;
+  type Diagnostics = FailureDiagnosticsAdapter<MockPage, Context>;
+
+  const page = { id: 'page-1' };
+  const hint = (check: string) =>
+    ` If this is intended, set \`screenshot.checks.${check}\` to \`false\` in the story's parameters.`;
+  const comparison: FrameComparison = {
+    sizes: [
+      { width: 100, height: 50 },
+      { width: 100, height: 50 },
+    ],
+    regions: [
+      {
+        x: 8,
+        y: 16,
+        width: 24,
+        height: 8,
+        elements: [{ selector: 'canvas#chart' }],
+      },
+    ],
+    regionCount: 1,
+    elementsComplete: true,
+  };
+
+  let adapter: Adapter;
+  let reportWarning: ReturnType<
+    typeof vi.fn<NonNullable<Adapter['reportWarning']>>
+  >;
+  let inspectCapture: ReturnType<
+    typeof vi.fn<NonNullable<Adapter['inspectCapture']>>
+  >;
+
+  const createDiagnostics = (): Diagnostics => ({
+    prepare: vi.fn<Diagnostics['prepare']>().mockResolvedValue(false),
+    inspectPage: vi
+      .fn<Diagnostics['inspectPage']>()
+      .mockResolvedValue(comparison),
+    readMetrics: vi.fn<Diagnostics['readMetrics']>().mockResolvedValue(null),
+    getPendingRequests: vi
+      .fn<Diagnostics['getPendingRequests']>()
+      .mockReturnValue(null),
+    encodeFrame: vi
+      .fn<Diagnostics['encodeFrame']>()
+      .mockImplementation((data: string) => `base64:${data}`),
+    write: vi.fn<Diagnostics['write']>().mockResolvedValue([]),
+  });
+
+  const setParameters = (parameters: ScreenshotParameters) => {
+    adapter.getParameters = vi
+      .fn<Adapter['getParameters']>()
+      .mockResolvedValue(parameters);
+  };
+
+  // Each take returns the next of `hashes` as its data and hash, repeating
+  // the last one.
+  const takeFrames = (hashes: string[]) => {
+    let taken = 0;
+    adapter.takeScreenshot = vi
+      .fn<Adapter['takeScreenshot']>()
+      .mockImplementation(async () => {
+        const hash = hashes[Math.min(taken, hashes.length - 1)];
+        taken += 1;
+        return hash;
+      });
+    adapter.createHash = vi
+      .fn<Adapter['createHash']>()
+      .mockImplementation(async (data: string) => data);
+  };
+
+  const run = (options: ScreenshotOptions<MockPage, Context> = {}) =>
+    createScreenshotFunction(adapter)(
+      page,
+      {},
+      {
+        ...options,
+        flakiness: {
+          ...options.flakiness,
+          retake: { interval: 0, ...options.flakiness?.retake },
+        },
+      },
+    );
+
+  const messages = () =>
+    reportWarning.mock.calls.map(([warning]) => warning.message);
+
+  beforeEach(() => {
+    reportWarning = vi
+      .fn<NonNullable<Adapter['reportWarning']>>()
+      .mockResolvedValue(undefined);
+    inspectCapture = vi
+      .fn<NonNullable<Adapter['inspectCapture']>>()
+      .mockResolvedValue({
+        empty: null,
+        failed: [],
+        origin: 'http://127.0.0.1',
+      });
+    adapter = {
+      createContext: () => ({ id: 'test-id', name: 'test-name' }),
+      getParameters: vi.fn<Adapter['getParameters']>().mockResolvedValue({}),
+      resolveFilepath: vi
+        .fn<Adapter['resolveFilepath']>()
+        .mockResolvedValue('/test/screenshot.png'),
+      createHash: vi
+        .fn<Adapter['createHash']>()
+        .mockResolvedValue('stable-hash'),
+      waitForStable: vi
+        .fn<Adapter['waitForStable']>()
+        .mockResolvedValue(undefined),
+      getDefaultStabilityTimeout: () => ({
+        timeout: 12_000,
+        basis: 'the test default',
+      }),
+      takeScreenshot: vi
+        .fn<Adapter['takeScreenshot']>()
+        .mockResolvedValue('screenshot-data'),
+      createAnimationsHook: () => ({}),
+      createRemovalHook: () => ({}),
+      createMaskingHook: () => ({}),
+      reportWarning,
+      inspectCapture,
+    };
+  });
+
+  test('should warn about a page that shows nothing, also in strict mode', async () => {
+    inspectCapture.mockResolvedValue({
+      empty: { root: '#storybook-root', elements: 2 },
+      failed: [],
+      origin: 'http://127.0.0.1',
+    });
+
+    await run({ strict: true });
+
+    expect(reportWarning).toHaveBeenCalledTimes(1);
+    expect(reportWarning).toHaveBeenCalledWith({
+      check: 'emptyRender',
+      message: `The page of story "test-name" (test-id) showed nothing visible when it was captured: \`#storybook-root\` holds 2 elements, but none shows anything (each has no size, is hidden, or has nothing but transparent paint), so the image shows only the background. If the story should show something, look for data it is still waiting for or an error it caught.${hint('emptyRender')}`,
+      story: { id: 'test-id', name: 'test-name' },
+    });
+    expect(adapter.takeScreenshot).toHaveBeenCalled();
+  });
+
+  test('should name an empty story root', async () => {
+    inspectCapture.mockResolvedValue({
+      empty: { root: 'body', elements: 0 },
+      failed: [],
+      origin: 'http://127.0.0.1',
+    });
+
+    await run();
+
+    expect(messages()).toEqual([
+      expect.stringContaining('`body` holds no element, so the image'),
+    ]);
+  });
+
+  test('should read the page after the preCapture hooks and before the takes', async () => {
+    const calls: string[] = [];
+    inspectCapture.mockImplementation(async () => {
+      calls.push('inspect');
+      return { empty: null, failed: [], origin: 'http://127.0.0.1' };
+    });
+    adapter.takeScreenshot = vi
+      .fn<Adapter['takeScreenshot']>()
+      .mockImplementation(async () => {
+        calls.push('take');
+        return 'data';
+      });
+
+    await run({
+      hooks: [
+        {
+          preCapture: async () => {
+            calls.push('preCapture');
+          },
+        },
+      ],
+    });
+
+    expect(calls).toEqual(['preCapture', 'inspect', 'take', 'take']);
+  });
+
+  test('should warn about images and fonts that failed or are still loading', async () => {
+    inspectCapture.mockResolvedValue({
+      empty: null,
+      failed: ['http://127.0.0.1/broken.png', 'font "Missing"'],
+      origin: 'http://127.0.0.1',
+    });
+    adapter.waitForLoadingResources = vi
+      .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+      .mockResolvedValue(['http://127.0.0.1/slow.png']);
+
+    await run({ strict: true, flakiness: { network: { timeout: 2000 } } });
+
+    expect(reportWarning).toHaveBeenCalledTimes(1);
+    expect(reportWarning).toHaveBeenCalledWith(
+      expect.objectContaining({
+        check: 'unloadedResource',
+        message: `The capture of story "test-name" (test-id) was taken with 1 image or font still loading after \`flakiness.network.timeout\` (2000 ms): /slow.png, and 2 images or fonts that failed to load: /broken.png, font "Missing", so the image may show them missing or text in a fallback font. Serve a response for each URL, fix it, or mock it in the story.${hint('unloadedResource')}`,
+      }),
+    );
+  });
+
+  test('should list the images still loading at the capture when the story turns network off', async () => {
+    adapter.waitForLoadingResources = vi
+      .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+      .mockResolvedValue(['http://127.0.0.1/slow.png']);
+    setParameters({ flakiness: { network: { enabled: false } } });
+
+    await run();
+
+    expect(messages()).toEqual([
+      expect.stringContaining(
+        'with 1 image or font still loading and not waited for, since `flakiness.network.enabled` is `false`: /slow.png,',
+      ),
+    ]);
+  });
+
+  test('should list at most five resources', async () => {
+    inspectCapture.mockResolvedValue({
+      empty: null,
+      failed: ['a', 'b', 'c', 'd', 'e', 'f', 'g'],
+      origin: 'http://127.0.0.1',
+    });
+
+    await run();
+
+    expect(messages()).toEqual([
+      expect.stringContaining(
+        '7 images or fonts that failed to load: a, b, c, d, e and 2 more,',
+      ),
+    ]);
+  });
+
+  test('should warn with the differing region when the takes matched only after a retake', async () => {
+    const diagnostics = createDiagnostics();
+    adapter.diagnostics = diagnostics;
+    takeFrames(['first', 'second', 'third', 'third']);
+
+    await run({ strict: true });
+
+    expect(diagnostics.inspectPage).toHaveBeenCalledWith(page, {
+      type: 'compare',
+      frames: ['base64:second', 'base64:third'],
+      mime: 'image/png',
+      scale: 'device',
+      fullPage: true,
+      budget: 1000,
+    });
+    expect(reportWarning).toHaveBeenCalledTimes(1);
+    expect(reportWarning).toHaveBeenCalledWith(
+      expect.objectContaining({
+        check: 'flakyCapture',
+        message: `The capture of story "test-name" (test-id) passed only after a retake: two consecutive captures differed in 1 region: 24×8 at (8, 16) on \`canvas#chart\` before two matched, so another run may capture a different state. Make what is shown there the same in every capture (fixed data, a fixed date, no random values, no animation), wait for its final state in the play function, or hide it with the \`screenshot.mask\` parameter.${hint('flakyCapture')}`,
+      }),
+    );
+  });
+
+  test('should warn without a region when the frames cannot be compared', async () => {
+    takeFrames(['first', 'second', 'second']);
+
+    await run();
+
+    expect(messages()).toEqual([
+      expect.stringContaining(
+        'passed only after a retake: two consecutive captures differed before two matched,',
+      ),
+    ]);
+  });
+
+  test('should warn without a region when the comparison fails', async () => {
+    const diagnostics = createDiagnostics();
+    vi.mocked(diagnostics.inspectPage).mockRejectedValue(
+      new Error('Could not decode frame 1.'),
+    );
+    adapter.diagnostics = diagnostics;
+    takeFrames(['first', 'second', 'second']);
+
+    await run();
+
+    expect(messages()).toEqual([
+      expect.stringContaining('two consecutive captures differed before'),
+    ]);
+  });
+
+  test('should not warn when the first two takes match', async () => {
+    const diagnostics = createDiagnostics();
+    adapter.diagnostics = diagnostics;
+    takeFrames(['same']);
+
+    await run();
+
+    expect(reportWarning).not.toHaveBeenCalled();
+    expect(diagnostics.inspectPage).not.toHaveBeenCalled();
+  });
+
+  test('should not warn about anything when the capture fails', async () => {
+    inspectCapture.mockResolvedValue({
+      empty: { root: 'body', elements: 0 },
+      failed: ['http://127.0.0.1/broken.png'],
+      origin: 'http://127.0.0.1',
+    });
+    takeFrames(['a', 'b', 'c']);
+
+    await expect(
+      run({ flakiness: { retake: { retries: 3 } } }),
+    ).rejects.toThrow(RetakeExceededError);
+
+    expect(reportWarning).not.toHaveBeenCalled();
+  });
+
+  test('should not run a check the story turns off', async () => {
+    const diagnostics = createDiagnostics();
+    adapter.diagnostics = diagnostics;
+    takeFrames(['first', 'second', 'second']);
+    setParameters({
+      checks: {
+        emptyRender: false,
+        unloadedResource: false,
+        flakyCapture: false,
+      },
+    });
+
+    await run();
+
+    expect(inspectCapture).not.toHaveBeenCalled();
+    expect(diagnostics.inspectPage).not.toHaveBeenCalled();
+    expect(reportWarning).not.toHaveBeenCalled();
+  });
+
+  test('should count the regions the comparison left out of its list', async () => {
+    const diagnostics = createDiagnostics();
+    const region = comparison.regions[0]!;
+    vi.mocked(diagnostics.inspectPage).mockResolvedValue({
+      ...comparison,
+      regions: Array.from({ length: 10 }, () => region),
+      regionCount: 40,
+    });
+    adapter.diagnostics = diagnostics;
+    takeFrames(['first', 'second', 'second']);
+
+    await run();
+
+    expect(messages()).toEqual([
+      expect.stringContaining(
+        'differed in 40 regions: 24×8 at (8, 16) on `canvas#chart`, 24×8 at (8, 16) on `canvas#chart`, 24×8 at (8, 16) on `canvas#chart`, 24×8 at (8, 16) on `canvas#chart`, 24×8 at (8, 16) on `canvas#chart` and 35 more before',
+      ),
+    ]);
+  });
+
+  test('should still report what was loading when the page cannot be read', async () => {
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    inspectCapture.mockRejectedValue(new Error('Execution context destroyed'));
+    adapter.waitForLoadingResources = vi
+      .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+      .mockResolvedValue(['http://127.0.0.1/slow.png']);
+
+    try {
+      await run({ flakiness: { network: { timeout: 2000 } } });
+    } finally {
+      consoleError.mockRestore();
+    }
+
+    expect(messages()).toEqual([
+      expect.stringContaining(
+        'with 1 image or font still loading after `flakiness.network.timeout` (2000 ms): http://127.0.0.1/slow.png,',
+      ),
+    ]);
+  });
+
+  test('should still capture when the page cannot be read', async () => {
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    inspectCapture.mockRejectedValue(new Error('Execution context destroyed'));
+
+    try {
+      await run();
+      expect(consoleError).toHaveBeenCalledWith(
+        'Could not check the capture of story "test-name" (test-id) for an empty page or images and fonts not loaded:',
+        expect.any(Error),
+      );
+    } finally {
+      consoleError.mockRestore();
+    }
+
+    expect(adapter.takeScreenshot).toHaveBeenCalled();
+    expect(reportWarning).not.toHaveBeenCalled();
+  });
+
+  describe('when a key of the story parameters misspells screenshot', () => {
+    const message = (key: string) =>
+      `The \`parameters.${key}\` key in story "test-name" (test-id) is not one storycap reads, so the settings under it were ignored. Did you mean \`parameters.screenshot\`?${hint('misspelledKey')}`;
+
+    beforeEach(() => {
+      adapter.getParameterKeys = () => [
+        'docs',
+        'screenshot',
+        'screenShot',
+        'screenshots',
+        'Screenshot',
+        'screenshotter',
+      ];
+    });
+
+    test('should warn for each key and still capture', async () => {
+      await run();
+
+      expect(messages()).toEqual([
+        message('screenShot'),
+        message('screenshots'),
+        message('Screenshot'),
+      ]);
+      expect(reportWarning).toHaveBeenCalledWith(
+        expect.objectContaining({ check: 'misspelledKey' }),
+      );
+      expect(adapter.takeScreenshot).toHaveBeenCalled();
+    });
+
+    test('should fail in strict mode', async () => {
+      await expect(run({ strict: true })).rejects.toThrow(
+        `${message('screenShot')} Strict mode (the \`strict\` option or STORYCAP_STRICT) turns this warning into a failure.`,
+      );
+      expect(adapter.takeScreenshot).not.toHaveBeenCalled();
+    });
+
+    test('should not warn when the story turns the check off', async () => {
+      setParameters({ checks: { misspelledKey: false } });
+
+      await run({ strict: true });
+
+      expect(reportWarning).not.toHaveBeenCalled();
+    });
   });
 });
