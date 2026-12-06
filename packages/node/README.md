@@ -38,7 +38,7 @@ This ensures reliable visual regression testing without the common issues of tim
 - **Not usable with Storybook 11**
   - Official support for [@storybook/test-runner][storybook-test-runner] ended with Storybook 11, and from `11.0.0-alpha.2` on it fails at startup with `previewConfig.getFieldValue is not a function`. On Storybook 11, use [`@storycap-testrun/browser`](https://github.com/reg-viz/storycap-testrun/tree/main/packages/browser) with `@storybook/addon-vitest`.
 - **Single viewport per test run**
-  - A limitation of [@storybook/test-runner](storybook-test-runner). It can be addressed by running tests in multiple Viewports as needed
+  - A limitation of [@storybook/test-runner](storybook-test-runner). It can be addressed by running tests in multiple Viewports as needed. A story can still be captured at another size with the [`viewport`](#viewport) parameter
 - **No pseudo-state variants** (`:hover`, `:focus`, etc.)
   - Intentionally excluded to avoid conflicts with other `postVisit` hooks
   - **Workaround**: Use Story play functions to set desired states before screenshot capture
@@ -333,6 +333,28 @@ A `mask` without a selector, such as `''` or `{ color: '#00ff00' }`, fails the c
 **Default:** None
 
 Removes elements corresponding to the CSS selector.
+
+### `viewport`
+
+**Type:** `{ width?: number; height?: number } | null`  
+**Default:** None
+
+Overrides the viewport the screenshot is captured at, for this story only. Both dimensions are optional: an omitted dimension keeps the page's current size. Useful for stories such as dialogs that do not fit into the viewport the test-runner opens pages with. Each dimension you set must be an integer from 1 to 10000000.
+
+```typescript
+export const Dialog = {
+  parameters: {
+    screenshot: {
+      viewport: { height: 1000 },
+    },
+  },
+};
+```
+
+The page is resized with Playwright's `page.setViewportSize()` before the `setup` hooks run, so every hook sees the resized page, and the previous size is restored after the `teardown` hooks, so later stories are not affected. Set `viewport: null` to turn off a viewport from the meta.
+
+> [!WARNING]
+> When the page has no viewport of its own (a browser context created with `viewport: null`), the resize is one-way: Playwright cannot turn viewport emulation back off, so the page keeps this size for the stories that follow on it.
 
 ### `flakiness`
 

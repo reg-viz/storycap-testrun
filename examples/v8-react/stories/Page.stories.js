@@ -15,6 +15,18 @@ export default {
 
 export const LoggedOut = {};
 
+/**
+ * Per-story viewport override — captured 480px wide, while the stories around
+ * it keep the test-runner's 1280px width
+ */
+export const NarrowViewport = {
+  parameters: {
+    screenshot: {
+      viewport: { width: 480 },
+    },
+  },
+};
+
 // More on interaction testing: https://storybook.js.org/docs/writing-tests/interaction-testing
 export const LoggedIn = {
   play: async ({ canvasElement }) => {

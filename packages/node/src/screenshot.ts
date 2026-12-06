@@ -9,7 +9,7 @@ import {
   type ScreenshotAdapter,
   type ScreenshotOutputOptions,
 } from '@storycap-testrun/internal';
-import type { Page } from 'playwright';
+import type { Page, ViewportSize } from 'playwright';
 import type { NodeScreenshotContext } from './context';
 import { createAnimationsHook } from './hooks/animation';
 import { createMaskingHook } from './hooks/masking';
@@ -23,52 +23,100 @@ import { waitForStable } from './wait-for-stable';
  */
 export const createNodeScreenshotAdapter = (
   output: Required<ScreenshotOutputOptions<NodeScreenshotContext>>,
-): ScreenshotAdapter<Page, TestContext, NodeScreenshotContext> => ({
-  createContext: (context) => ({
-    id: context.id,
-    title: context.title,
-    name: context.name,
-  }),
+): ScreenshotAdapter<Page, TestContext, NodeScreenshotContext> => {
+  // The size to put back after a capture that resized the page. The adapter
+  // is created for each capture, so this never carries over between stories.
+  let previousViewport: ViewportSize | null = null;
 
-  getParameters: async (page, context) => {
-    const { parameters } = await getStoryContext(page, context);
-    return parameters['screenshot'] ?? {};
-  },
+  return {
+    createContext: (context) => ({
+      id: context.id,
+      title: context.title,
+      name: context.name,
+    }),
 
-  resolveFilepath: async (context) => {
-    const filepath = path.join(
-      output.dir,
-      resolveScreenshotFilename(output, context),
-    );
-    warnIfUnsupportedImageExtension(filepath);
-    return filepath;
-  },
+    getParameters: async (page, context) => {
+      const { parameters } = await getStoryContext(page, context);
+      return parameters['screenshot'] ?? {};
+    },
 
-  createHash: async (data) => {
-    return createHash('sha256').update(data).digest('hex');
-  },
+    resolveFilepath: async (context) => {
+      const filepath = path.join(
+        output.dir,
+        resolveScreenshotFilename(output, context),
+      );
+      warnIfUnsupportedImageExtension(filepath);
+      return filepath;
+    },
 
-  waitForStable: async (page, context, options) => {
-    await waitForStable(page, context, options);
-  },
+    createHash: async (data) => {
+      return createHash('sha256').update(data).digest('hex');
+    },
 
-  takeScreenshot: async (page, filepath, options) => {
-    const data = await page.screenshot({
-      path: filepath,
-      animations: 'disabled',
-      caret: 'hide',
-      fullPage: options.fullPage,
-      omitBackground: options.omitBackground,
-      scale: options.scale,
-      type: options.type,
-    });
-    return data;
-  },
+    waitForStable: async (page, context, options) => {
+      await waitForStable(page, context, options);
+    },
 
-  createAnimationsHook,
-  createRemovalHook,
-  createMaskingHook,
-});
+    takeScreenshot: async (page, filepath, options) => {
+      const data = await page.screenshot({
+        path: filepath,
+        animations: 'disabled',
+        caret: 'hide',
+        fullPage: options.fullPage,
+        omitBackground: options.omitBackground,
+        scale: options.scale,
+        type: options.type,
+      });
+      return data;
+    },
+
+    prepareCapture: async (page, _context, viewport) => {
+      if (
+        viewport == null ||
+        (viewport.width == null && viewport.height == null)
+      ) {
+        return;
+      }
+      const previous = page.viewportSize();
+      const current =
+        previous ??
+        (await page.evaluate(() => ({
+          width: window.innerWidth,
+          height: window.innerHeight,
+        })));
+      const next = {
+        width: viewport.width ?? current.width,
+        height: viewport.height ?? current.height,
+      };
+      if (next.width === current.width && next.height === current.height) {
+        return;
+      }
+      try {
+        await page.setViewportSize(next);
+      } catch (error) {
+        // Playwright records the size before the browser rejects it, so later
+        // captures would read the rejected size back from `viewportSize()`.
+        if (previous != null) {
+          await page.setViewportSize(previous).catch(() => {});
+        }
+        throw error;
+      }
+      previousViewport = previous;
+    },
+
+    cleanupCapture: async (page) => {
+      const previous = previousViewport;
+      previousViewport = null;
+      if (previous != null) {
+        await page.setViewportSize(previous);
+      }
+    },
+
+    createAnimationsHook,
+    createRemovalHook,
+    createMaskingHook,
+  };
+};
 
 /**
  * Captures screenshot in Node.js environment using Playwright and Storybook test context

@@ -1,6 +1,6 @@
 import type { join } from 'node:path';
 import type { TestContext } from '@storybook/test-runner';
-import type { Page } from 'playwright';
+import type { Page, ViewportSize } from 'playwright';
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import type { createAnimationsHook } from './hooks/animation';
 import type { createMaskingHook } from './hooks/masking';
@@ -251,5 +251,103 @@ describe('createNodeScreenshotAdapter', () => {
     // The adapter should store the output configuration for use in resolveFilepath
     expect(adapter).toBeDefined();
     expect(typeof adapter.resolveFilepath).toBe('function');
+  });
+
+  describe('viewport', () => {
+    const context = { id: 'test-id', title: 'Test', name: 'test-name' };
+
+    const createViewportPage = (initial: ViewportSize | null) => {
+      let size = initial;
+      const setViewportSize = vi
+        .fn<Page['setViewportSize']>()
+        .mockImplementation(async (next) => {
+          size = next;
+        });
+      const page = {
+        viewportSize: () => size,
+        setViewportSize,
+        evaluate: vi
+          .fn<() => Promise<ViewportSize>>()
+          .mockResolvedValue({ width: 1024, height: 768 }),
+      } as unknown as Page;
+      return { page, setViewportSize, size: () => size };
+    };
+
+    test('leaves the page alone without a per-story viewport', async () => {
+      const { page, setViewportSize } = createViewportPage({
+        width: 1280,
+        height: 720,
+      });
+      const adapter = createNodeScreenshotAdapter(mockOutput);
+
+      await adapter.prepareCapture!(page, context, null);
+      await adapter.prepareCapture!(page, context, {});
+      await adapter.cleanupCapture!(page, context);
+
+      expect(setViewportSize).not.toHaveBeenCalled();
+    });
+
+    test('resizes to the per-story viewport and restores the previous size', async () => {
+      const { page, setViewportSize, size } = createViewportPage({
+        width: 1280,
+        height: 720,
+      });
+      const adapter = createNodeScreenshotAdapter(mockOutput);
+
+      await adapter.prepareCapture!(page, context, { width: 480 });
+      expect(size()).toEqual({ width: 480, height: 720 });
+
+      await adapter.cleanupCapture!(page, context);
+      expect(size()).toEqual({ width: 1280, height: 720 });
+      expect(setViewportSize).toHaveBeenCalledTimes(2);
+    });
+
+    test('skips the resize when the page already has the size', async () => {
+      const { page, setViewportSize } = createViewportPage({
+        width: 1280,
+        height: 720,
+      });
+      const adapter = createNodeScreenshotAdapter(mockOutput);
+
+      await adapter.prepareCapture!(page, context, { height: 720 });
+      await adapter.cleanupCapture!(page, context);
+
+      expect(setViewportSize).not.toHaveBeenCalled();
+    });
+
+    test('fills an omitted dimension from the window without viewport emulation, and keeps the size', async () => {
+      const { page, size } = createViewportPage(null);
+      const adapter = createNodeScreenshotAdapter(mockOutput);
+
+      await adapter.prepareCapture!(page, context, { height: 1000 });
+      expect(size()).toEqual({ width: 1024, height: 1000 });
+
+      await adapter.cleanupCapture!(page, context);
+      expect(size()).toEqual({ width: 1024, height: 1000 });
+    });
+
+    test('puts the previous size back when the resize fails', async () => {
+      const { page, setViewportSize, size } = createViewportPage({
+        width: 1280,
+        height: 720,
+      });
+      const error = new Error('rejected');
+      setViewportSize.mockImplementationOnce(async () => {
+        throw error;
+      });
+      const adapter = createNodeScreenshotAdapter(mockOutput);
+
+      await expect(
+        adapter.prepareCapture!(page, context, { width: 480 }),
+      ).rejects.toBe(error);
+      expect(setViewportSize).toHaveBeenLastCalledWith({
+        width: 1280,
+        height: 720,
+      });
+
+      await adapter.cleanupCapture!(page, context);
+      expect(setViewportSize).toHaveBeenCalledTimes(2);
+      expect(size()).toEqual({ width: 1280, height: 720 });
+    });
   });
 });
