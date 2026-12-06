@@ -11,6 +11,7 @@ import {
   type ScreenshotOptions,
   type ScreenshotAdapter,
 } from './screenshot';
+import { sleep } from './utility';
 
 type SetupHook = NonNullable<
   ScreenshotHook<unknown, ScreenshotContext>['setup']
@@ -180,6 +181,27 @@ describe('retakeScreenshotIfNeeded', () => {
     ).rejects.toThrow(RetakeExceededError);
 
     expect(takeFn).toHaveBeenCalledTimes(2);
+  });
+
+  test('should take no further capture once the signal aborts', async () => {
+    const controller = new AbortController();
+    const reason = new Error('aborted');
+    takeFn.mockImplementation(async () => {
+      controller.abort(reason);
+      return 'screenshot-data';
+    });
+    hashFn.mockResolvedValue('hash123');
+
+    const options = {
+      retake: { enabled: true, interval: 10, retries: 10 },
+      metrics: { enabled: true, retries: 1000 },
+    };
+
+    await expect(
+      retakeScreenshotIfNeeded(takeFn, hashFn, options, controller.signal),
+    ).rejects.toBe(reason);
+
+    expect(takeFn).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -619,6 +641,220 @@ describe('createScreenshotFunction', () => {
         scale: 'device',
       }),
     );
+  });
+
+  describe('when the signal from getSignal aborts', () => {
+    const timeoutError = new Error('Hook timed out in 5000ms.');
+    let controller: AbortController;
+    let cleanupCapture: ReturnType<
+      typeof vi.fn<NonNullable<Adapter['cleanupCapture']>>
+    >;
+
+    beforeEach(() => {
+      controller = new AbortController();
+      cleanupCapture = vi
+        .fn<NonNullable<Adapter['cleanupCapture']>>()
+        .mockResolvedValue(undefined);
+      mockAdapter.getSignal = vi
+        .fn<NonNullable<Adapter['getSignal']>>()
+        .mockReturnValue(controller.signal);
+      mockAdapter.cleanupCapture = cleanupCapture;
+    });
+
+    test('should stop while waiting for stability and write nothing', async () => {
+      const preCapture = vi.fn<NonNullable<Hook['preCapture']>>();
+      const postCapture = vi.fn<NonNullable<Hook['postCapture']>>();
+      const animationsPostCapture = vi.fn<NonNullable<Hook['postCapture']>>();
+      const maskPostCapture = vi.fn<NonNullable<Hook['postCapture']>>();
+      mockAdapter.createAnimationsHook = vi
+        .fn<Adapter['createAnimationsHook']>()
+        .mockReturnValue({ postCapture: animationsPostCapture });
+      mockAdapter.createMaskingHook = vi
+        .fn<Adapter['createMaskingHook']>()
+        .mockReturnValue({ postCapture: maskPostCapture });
+      mockAdapter.getParameters = vi
+        .fn<Adapter['getParameters']>()
+        .mockResolvedValue({ mask: { selector: '.mask', color: '#ff0000' } });
+      // Never settles, like a story whose metrics never stop changing.
+      mockAdapter.waitForStable = vi
+        .fn<Adapter['waitForStable']>()
+        .mockImplementation(() => {
+          controller.abort(timeoutError);
+          return new Promise<void>(() => {});
+        });
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await expect(
+        screenshotFn(
+          { id: 'page-1' },
+          { testId: 'test-1' },
+          { hooks: [{ preCapture, postCapture }] },
+        ),
+      ).rejects.toBe(timeoutError);
+
+      expect(mockAdapter.getSignal).toHaveBeenCalledWith({ testId: 'test-1' });
+      expect(mockAdapter.waitForStable).toHaveBeenCalledWith(
+        { id: 'page-1' },
+        expect.anything(),
+        expect.objectContaining({ signal: controller.signal }),
+      );
+      expect(preCapture).not.toHaveBeenCalled();
+      expect(mockAdapter.resolveFilepath).not.toHaveBeenCalled();
+      expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+      expect(postCapture).not.toHaveBeenCalled();
+      // The built-in hooks still remove their style and mask boxes, so they
+      // do not stay on the page for the next story.
+      expect(animationsPostCapture).toHaveBeenCalledTimes(1);
+      expect(maskPostCapture).toHaveBeenCalledTimes(1);
+      expect(cleanupCapture).toHaveBeenCalledTimes(1);
+    });
+
+    test('should remove mask boxes placed after the abort teardown ran', async () => {
+      const calls: string[] = [];
+      let finishPlacing = () => {};
+      mockAdapter.getParameters = vi
+        .fn<Adapter['getParameters']>()
+        .mockResolvedValue({ mask: { selector: '.mask', color: '#ff0000' } });
+      mockAdapter.createMaskingHook = vi
+        .fn<Adapter['createMaskingHook']>()
+        .mockReturnValue({
+          // Like the browser mask, which measures elements before adding boxes.
+          preCapture: () => {
+            controller.abort(timeoutError);
+            return new Promise<void>((resolve) => {
+              finishPlacing = () => {
+                calls.push('place');
+                resolve();
+              };
+            });
+          },
+          postCapture: async () => {
+            calls.push('remove');
+          },
+        });
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await expect(
+        screenshotFn({ id: 'page-1' }, { testId: 'test-1' }),
+      ).rejects.toBe(timeoutError);
+
+      finishPlacing();
+      await sleep(0);
+
+      expect(calls).toEqual(['remove', 'place', 'remove']);
+      expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+    });
+
+    test('should restore only after a prepareCapture in flight has settled', async () => {
+      const calls: string[] = [];
+      let finishPrepare = () => {};
+      mockAdapter.prepareCapture = vi
+        .fn<NonNullable<Adapter['prepareCapture']>>()
+        .mockImplementation(() => {
+          controller.abort(timeoutError);
+          return new Promise<void>((resolve) => {
+            finishPrepare = () => {
+              calls.push('prepared');
+              resolve();
+            };
+          });
+        });
+      cleanupCapture.mockImplementation(async () => {
+        calls.push('cleanup');
+      });
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+      const result = screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+
+      await sleep(0);
+      expect(cleanupCapture).not.toHaveBeenCalled();
+
+      finishPrepare();
+      await expect(result).rejects.toBe(timeoutError);
+
+      expect(calls).toEqual(['prepared', 'cleanup']);
+      expect(mockAdapter.waitForStable).not.toHaveBeenCalled();
+    });
+
+    test('should not start the next hook or capture after a hook in flight ends', async () => {
+      let finishFirstHook = () => {};
+      const firstHookDone = new Promise<void>((resolve) => {
+        finishFirstHook = resolve;
+      });
+      const secondSetup = vi.fn<NonNullable<Hook['setup']>>();
+      const firstSetup = vi
+        .fn<NonNullable<Hook['setup']>>()
+        .mockImplementation(async () => {
+          controller.abort(timeoutError);
+          await firstHookDone;
+        });
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await expect(
+        screenshotFn(
+          { id: 'page-1' },
+          { testId: 'test-1' },
+          { hooks: [{ setup: firstSetup }, { setup: secondSetup }] },
+        ),
+      ).rejects.toBe(timeoutError);
+      expect(cleanupCapture).toHaveBeenCalledTimes(1);
+
+      finishFirstHook();
+      await sleep(0);
+
+      expect(secondSetup).not.toHaveBeenCalled();
+      expect(mockAdapter.waitForStable).not.toHaveBeenCalled();
+      expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+    });
+
+    test('should not retake or run postCapture after a capture in flight ends', async () => {
+      const postCapture = vi.fn<NonNullable<Hook['postCapture']>>();
+      let finishTake = (_data: string) => {};
+      mockAdapter.takeScreenshot = vi
+        .fn<Adapter['takeScreenshot']>()
+        .mockImplementation(() => {
+          controller.abort(timeoutError);
+          return new Promise<string>((resolve) => {
+            finishTake = resolve;
+          });
+        });
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await expect(
+        screenshotFn(
+          { id: 'page-1' },
+          { testId: 'test-1' },
+          { hooks: [{ postCapture }] },
+        ),
+      ).rejects.toBe(timeoutError);
+
+      finishTake('screenshot-data');
+      await sleep(0);
+
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalledTimes(1);
+      expect(postCapture).not.toHaveBeenCalled();
+      expect(cleanupCapture).toHaveBeenCalledTimes(1);
+    });
+
+    test('should capture as before when the signal is already aborted on entry', async () => {
+      controller.abort(new Error('Test timed out in 5000ms.'));
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+
+      expect(mockAdapter.waitForStable).toHaveBeenCalledWith(
+        { id: 'page-1' },
+        expect.anything(),
+        { enabled: true, retries: 1000 },
+      );
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
+      expect(cleanupCapture).toHaveBeenCalledTimes(1);
+    });
   });
 
   test('should apply delay when specified', async () => {

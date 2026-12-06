@@ -65,6 +65,31 @@ describe('waitForStableMetrics', () => {
     ).rejects.toThrow(MetricsTimeoutError);
   });
 
+  test('should stop polling once the signal aborts', async () => {
+    const controller = new AbortController();
+    const reason = new Error('aborted');
+    let nodes = 0;
+    const getMetrics = vi.fn<GetMetrics>(() => {
+      nodes++;
+      if (nodes === 2) {
+        controller.abort(reason);
+      }
+      return Promise.resolve({ metrics: [{ name: 'Nodes', value: nodes }] });
+    });
+    const session = {
+      send: (method: string) =>
+        method === 'Performance.getMetrics'
+          ? getMetrics()
+          : Promise.resolve(undefined),
+    } as CDPSession;
+
+    await expect(
+      waitForStableMetrics(session, 1000, 'story', controller.signal),
+    ).rejects.toBe(reason);
+
+    expect(getMetrics).toHaveBeenCalledTimes(2);
+  });
+
   test.each([
     {
       retries: MIN_STABLE_METRICS_RETRIES - 1,

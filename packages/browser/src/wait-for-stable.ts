@@ -5,9 +5,10 @@ import { cdp, server } from 'vitest/browser';
 const waitForStableMetrics = async (
   context: ScreenshotContext,
   retries: number,
+  signal: AbortSignal | undefined,
 ) => {
   const client = cdp();
-  await waitForStableMetricsBase(client, retries, context.id);
+  await waitForStableMetricsBase(client, retries, context.id, signal);
 };
 
 const waitForDOMContentLoaded = () => {
@@ -86,16 +87,18 @@ export const waitForStable = async (
   {
     enabled,
     retries,
+    signal,
   }: {
     enabled: boolean;
     retries: number;
+    signal?: AbortSignal;
   },
 ): Promise<void> => {
   const name = server.browser;
 
   if (enabled && name === 'chromium') {
     await waitForPageReady();
-    await waitForStableMetrics(context, retries);
+    await waitForStableMetrics(context, retries, signal);
   } else {
     if (enabled) {
       console.warn(
