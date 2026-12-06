@@ -904,7 +904,10 @@ export const createScreenshotFunction = <
     if (!opts.captureFailed && adapter.hasFailed?.(context) === true) {
       // The story fails, so an image from an earlier run must not pass for
       // this run's result, unless the story is not captured at all.
-      const failedParams = await adapter.getParameters(page, context);
+      // A page that cannot be read must not replace the error the story failed with.
+      const failedParams = await Promise.resolve(
+        adapter.getParameters(page, context),
+      ).catch(() => null);
       if (failedParams?.skip === true) {
         return;
       }
@@ -954,6 +957,7 @@ export const createScreenshotFunction = <
     // verified image of this capture is put back at this path.
     const filepath = await adapter.resolveFilepath(ctx);
     await removeScreenshot?.(page, filepath);
+    signal?.throwIfAborted();
 
     let strict: Promise<boolean> | undefined;
     const isStrict = (): Promise<boolean> => {

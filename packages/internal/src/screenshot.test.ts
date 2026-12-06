@@ -1399,6 +1399,22 @@ describe('createScreenshotFunction', () => {
       expect(calls).toEqual(['remove /test/screenshot.png']);
     });
 
+    test('should remove the image of a failed story whose parameters cannot be read, keeping its error', async () => {
+      mockAdapter.hasFailed = vi
+        .fn<NonNullable<Adapter['hasFailed']>>()
+        .mockReturnValue(true);
+      mockAdapter.getParameters = vi
+        .fn<Adapter['getParameters']>()
+        .mockRejectedValue(new Error('page closed'));
+
+      await createScreenshotFunction(mockAdapter)(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+      );
+
+      expect(calls).toEqual(['remove /test/screenshot.png']);
+    });
+
     test('should keep the image of a skipped story that failed', async () => {
       mockAdapter.hasFailed = vi
         .fn<NonNullable<Adapter['hasFailed']>>()
@@ -2673,6 +2689,8 @@ describe('createScreenshotFunction', () => {
         ),
       ).rejects.toBe(timeoutError);
 
+      expect(cleanupCapture).not.toHaveBeenCalled();
+      expect(mockAdapter.waitForStable).not.toHaveBeenCalled();
       expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
     });
 

@@ -409,7 +409,7 @@ By default, a story whose test already failed when `screenshot()` runs in `after
 
 With `--retry`, `afterEach` runs after every attempt and sees only that attempt's result, so a story that passes on a retry is captured from the attempt that passed. With `captureFailed: true`, every attempt writes the same file, and the last attempt's image is kept.
 
-A story that is not captured writes no file, and `screenshot()` removes the image an earlier run left at its path, so a visual regression tool reports it as deleted rather than comparing that image as this run's result.
+A story that is not captured writes no file, and `screenshot()` removes the image an earlier run left at its path, so a visual regression tool reports it as deleted rather than comparing that image as this run's result. A story with `skip: true` keeps that image.
 
 ### `flakiness.metrics.enabled`
 

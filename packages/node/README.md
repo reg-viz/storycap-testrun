@@ -135,7 +135,7 @@ By default, a story whose play function threw is not captured: `@storybook/test-
 
 `hasFailure` is passed by `@storybook/test-runner` 0.21.0 and later. With an earlier version, every story is captured as before.
 
-A story that is not captured writes no file, and `screenshot()` removes the image an earlier run left at its path, so a visual regression tool reports it as deleted rather than comparing that image as this run's result.
+A story that is not captured writes no file, and `screenshot()` removes the image an earlier run left at its path, so a visual regression tool reports it as deleted rather than comparing that image as this run's result. A story with `skip: true` keeps that image.
 
 ### `output.dir`
 

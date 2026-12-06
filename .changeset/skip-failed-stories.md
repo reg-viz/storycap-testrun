@@ -25,7 +25,7 @@ for it:
   story as before).
 
 An image an earlier run wrote at the same path is removed, so it is not
-compared as this run's result.
+compared as this run's result, unless the story sets `skip: true`.
 
 Set the new `captureFailed` option to `true` to capture failed stories as
 before, for example to see the broken state while debugging:
