@@ -328,6 +328,23 @@ storycap({
 });
 ```
 
+Stories that resolve to the same file overwrite each other's image, and their tests still pass. The run prints a warning when a story writes to the file of another story, or of the same story in another project or browser instance, from earlier in the run. A test that writes its own file again, as on a `--retry`, is not warned about.
+
+For a flat layout, with every file in one folder, name the files by `[id]`, which is unique to each story: `file: '[id].png'`. A story's `.test()` children share its ID, so when stories have children, add `[testName]` for them as well:
+
+```typescript
+storycap({
+  output: {
+    file: (context) =>
+      context.testName === ''
+        ? `${context.id}.png`
+        : `${context.id}--${context.testName}.png`,
+  },
+});
+```
+
+`output.file` has no placeholder for the project or the browser instance, so projects that capture the same stories need an `output.dir` each. The browser instances of one project share its storycap plugin and its `output.dir`: to capture the same stories in several instances, put each instance in a project of its own, with its own `output.dir`. Runs split across machines, as with `--shard`, are not compared with each other: a file that two machines write is not detected. Paths are compared as written, so two names that differ only in case, which are one file on a case-insensitive file system, are not detected either.
+
 ## Options
 
 Options that can be specified as the third argument in the `screenshot` function.

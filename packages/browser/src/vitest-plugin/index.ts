@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import {
+  describeStory,
   resolveScreenshotFilepath,
   type ScreenshotImageType,
   type ScreenshotOutputOptions,
@@ -45,6 +46,51 @@ const warnIfDefaultDirOutsideProjectRoot = (
   }
 };
 
+type PathOwner = {
+  context: BrowserScreenshotContext;
+  project: string;
+};
+
+// Module scope like `warned`, so that a path written by another project or
+// browser instance, which may have a plugin instance of its own, is seen too.
+const owners = new Map<string, PathOwner>();
+
+const describeOwner = ({ context, project }: PathOwner): string =>
+  project === ''
+    ? describeStory(context)
+    : `${describeStory(context)} in project ${JSON.stringify(project)}`;
+
+/**
+ * Warns when a story writes its screenshot to a path that another story
+ * already resolved to in this run, which would replace that image without a
+ * word. The same test writing again, as on a `--retry`, is not warned about.
+ * Vitest refuses two projects of one name, so the name tells instances apart.
+ */
+const warnIfPathTaken = (filepath: string, owner: PathOwner): void => {
+  // A relative `output.dir` in one project and an absolute one in another
+  // can name the same file.
+  const key = path.resolve(filepath);
+  const previous = owners.get(key);
+  if (previous == null) {
+    owners.set(key, owner);
+    return;
+  }
+  const sameTest =
+    previous.context.id === owner.context.id &&
+    previous.context.testName === owner.context.testName;
+  if (sameTest && previous.project === owner.project) {
+    return;
+  }
+  const hint = sameTest
+    ? 'Give each project its own `output.dir` in the storycap plugin options, since `output.file` has no placeholder for the project. The browser instances of one project share its plugin, so move each instance into a project of its own.'
+    : 'Put `[id]` in `output.file`, and `[testName]` too when a story has `.test()` children, so that each story gets its own file.';
+  const message = `[storycap-testrun] ${describeOwner(owner)} writes its screenshot to ${JSON.stringify(filepath)}, the file of ${describeOwner(previous)} earlier in this run, so one image replaces the other. ${hint}`;
+  if (!warned.has(message)) {
+    warned.add(message);
+    console.warn(message);
+  }
+};
+
 export type ResolveScreenshotFilepathParams = [
   context: BrowserScreenshotContext,
 ];
@@ -58,7 +104,9 @@ const createResolveScreenshotFilepath =
     if (defaultDirCwd != null) {
       warnIfDefaultDirOutsideProjectRoot(output.dir, defaultDirCwd, project);
     }
-    return resolveScreenshotFilepath(output, context, path);
+    const filepath = resolveScreenshotFilepath(output, context, path);
+    warnIfPathTaken(filepath, { context, project: project.name });
+    return filepath;
   };
 
 export type TakeScreenshotParams = [
@@ -554,6 +602,7 @@ export default function vitestStorycapPluginOptions(
     configureVitest({ vitest }) {
       vitest.onTestsRerun(() => {
         warned.clear();
+        owners.clear();
       });
     },
   };
