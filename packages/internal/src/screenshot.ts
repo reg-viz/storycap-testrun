@@ -253,6 +253,47 @@ export const warnIfUnsupportedImageExtension = (filepath: string): void => {
   );
 };
 
+/**
+ * The parts of Node's `path` module that `resolveScreenshotFilepath` uses.
+ * They are passed in because this package also runs in the browser, where
+ * `node:path` cannot be imported.
+ */
+export type ScreenshotPathModule = {
+  join: (...paths: string[]) => string;
+  relative: (from: string, to: string) => string;
+  isAbsolute: (path: string) => boolean;
+  sep: string;
+};
+
+/**
+ * Resolves the path a screenshot is written to by joining `output.dir` and the
+ * resolved `output.file`. An absolute `output.file` is nested under
+ * `output.dir`, as `path.join` does. Throws when the joined path falls outside
+ * `output.dir`, for example through `..` in a story title, and warns once when
+ * its extension names no supported image format.
+ */
+export const resolveScreenshotFilepath = <Context extends ScreenshotContext>(
+  output: Required<ScreenshotOutputOptions<Context>>,
+  context: Context,
+  path: ScreenshotPathModule,
+): string => {
+  const filename = resolveScreenshotFilename(output, context);
+  const filepath = path.join(output.dir, filename);
+  const relative = path.relative(output.dir, filepath);
+  if (
+    relative === '' ||
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
+    throw new Error(
+      `Screenshot path ${JSON.stringify(filepath)} falls outside \`output.dir\` ${JSON.stringify(output.dir)}: \`output.file\` resolved to ${JSON.stringify(filename)} for story ${JSON.stringify(context.id)}, which is not a file inside \`output.dir\`. A \`..\` segment in the template or in a placeholder value (such as a story title or a test file outside the project root), a Windows drive letter, or an empty file name causes this. Pass a function as \`output.file\` that returns a relative path inside \`output.dir\`.`,
+    );
+  }
+  warnIfUnsupportedImageExtension(filepath);
+  return filepath;
+};
+
 export type RetakeScreenshotTakeFn<T> = () => Promise<T>;
 export type RetakeScreenshotHashFn<T> = (data: T) => Promise<string>;
 

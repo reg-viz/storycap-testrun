@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import type { ScreenshotContext } from './context';
 import { RetakeExceededError } from './error';
@@ -9,6 +10,7 @@ import type {
 import {
   resolveScreenshotOptions,
   resolveScreenshotFilename,
+  resolveScreenshotFilepath,
   retakeScreenshotIfNeeded,
   createScreenshotFunction,
   getScreenshotImageType,
@@ -176,6 +178,90 @@ describe('resolveScreenshotFilename', () => {
 
     expect(fileFn).toHaveBeenCalledWith(mockContext);
     expect(result).toBe('custom-filename.png');
+  });
+});
+
+describe('resolveScreenshotFilepath', () => {
+  const context = { id: 'story-123', name: 'Primary', file: 'a.stories.tsx' };
+
+  test('joins the resolved file to dir', () => {
+    const output = { dir: '/out', file: '[file]/[name].png' };
+    expect(resolveScreenshotFilepath(output, context, path.posix)).toBe(
+      '/out/a.stories.tsx/Primary.png',
+    );
+  });
+
+  test('nests an absolute file under dir', () => {
+    const output = { dir: '/out', file: () => '/abs/Primary.png' };
+    expect(resolveScreenshotFilepath(output, context, path.posix)).toBe(
+      '/out/abs/Primary.png',
+    );
+  });
+
+  test.each([
+    ['a `..` segment in a placeholder value', '[file]/[name].png', '../x'],
+    ['a `..` segment in the template', '../[name].png', 'a.stories.tsx'],
+    ['a value that climbs above dir', '[file]/[name].png', 'a/../../x'],
+    ['a file that resolves to dir itself', '[file]', '.'],
+  ])('throws on %s', (_, file, value) => {
+    expect(() =>
+      resolveScreenshotFilepath(
+        { dir: '/out', file },
+        { ...context, file: value },
+        path.posix,
+      ),
+    ).toThrow('falls outside `output.dir` "/out"');
+  });
+
+  test('names the joined path, the resolved file and the story', () => {
+    expect(() =>
+      resolveScreenshotFilepath(
+        { dir: '/out/shots', file: '[file]/[name].png' },
+        { ...context, file: '../a.stories.tsx' },
+        path.posix,
+      ),
+    ).toThrow(
+      new Error(
+        'Screenshot path "/out/a.stories.tsx/Primary.png" falls outside `output.dir` "/out/shots": `output.file` resolved to "../a.stories.tsx/Primary.png" for story "story-123", which is not a file inside `output.dir`. A `..` segment in the template or in a placeholder value (such as a story title or a test file outside the project root), a Windows drive letter, or an empty file name causes this. Pass a function as `output.file` that returns a relative path inside `output.dir`.',
+      ),
+    );
+  });
+
+  test.each(['..a/[name].png', 'a../[name].png', '[name]..png'])(
+    'allows %j, whose dots are not a `..` segment',
+    (file) => {
+      expect(() =>
+        resolveScreenshotFilepath({ dir: '/out', file }, context, path.posix),
+      ).not.toThrow();
+    },
+  );
+
+  test('resolves a relative dir against the working directory', () => {
+    const output = { dir: 'shots', file: '[name]/../../x.png' };
+    expect(() =>
+      resolveScreenshotFilepath(output, context, path.posix),
+    ).toThrow('falls outside `output.dir` "shots"');
+  });
+
+  test('checks Windows paths with backslashes', () => {
+    const output = { dir: 'C:\\out', file: '[file]\\[name].png' };
+    expect(resolveScreenshotFilepath(output, context, path.win32)).toBe(
+      'C:\\out\\a.stories.tsx\\Primary.png',
+    );
+    expect(() =>
+      resolveScreenshotFilepath(
+        output,
+        { ...context, file: '..\\x' },
+        path.win32,
+      ),
+    ).toThrow('falls outside `output.dir`');
+  });
+
+  test('throws on a Windows path with a drive letter, which cannot be nested', () => {
+    const output = { dir: 'C:\\out', file: () => 'D:\\tmp\\Primary.png' };
+    expect(() =>
+      resolveScreenshotFilepath(output, context, path.win32),
+    ).toThrow('falls outside `output.dir` "C:\\\\out"');
   });
 });
 

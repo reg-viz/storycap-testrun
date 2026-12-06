@@ -283,6 +283,8 @@ browser: {
 
 Specifies the root directory for saving screenshot images.
 
+The default follows the directory Vitest is run from, not the project root. When the two differ, for example with `vitest --root packages/web` or with a root config whose `projects` lists `packages/web/vitest.config.ts`, the run prints a warning once per project: every project run from that directory writes into the same `__screenshots__` folder, so their images can overwrite each other. Set `output.dir` to choose the folder, such as one next to the project's Vitest config; setting it also silences the warning.
+
 ##### `output.file`
 
 **Type:** `string | ((context: BrowserScreenshotContext) => string)`  
@@ -308,9 +310,11 @@ When specifying a `string`, the following templates can be used:
 - `[id]`: Story ID
 - `[name]`: Story's export name (`Primary` for `export const Primary`)
 - `[displayName]`: Story's display name, as Storybook names the test: the `name` the story sets as a string literal, otherwise the name Storybook derives from the export name (`My Story` for `export const MyStory`). `/`, `\`, `<`, `>`, `:`, `"`, `|`, `?`, `*` and control characters are replaced by `_`, so `name: 'Forms/Login'` becomes `Forms_Login`, and a name of `.` or `..` becomes `_` or `__`. A story with `.test()` children has the story's display name in every test, so its tests share one file
-- `[file]`: Test file path
+- `[file]`: Test file path, relative to the project root and with its full name, `.stories.*` included: the default writes the story `Primary` in `src/Button.stories.tsx` to `src/Button.stories.tsx/Primary.png`. To drop `.stories.tsx`, pass a function as in the example below
 
 Any other name in square brackets, such as `[title]`, makes the story fail with an error that lists the placeholders above. Only the string you pass is checked: brackets inside a value, such as a story file under `app/[slug]/`, do not raise this error. To write brackets literally, pass a function.
+
+The file name is joined to `output.dir`, so an absolute path, such as one a function returns, is nested under `output.dir` rather than used as it is: `/tmp/Primary.png` is written to `<output.dir>/tmp/Primary.png`. A file name that resolves outside `output.dir` makes the story fail with an error. A `..` segment in the template, or in a value, moves it out: a story file outside the project root gives `[file]` a leading `../`. A Windows path with a drive letter, such as `C:\tmp\Primary.png`, cannot be nested and fails the same way.
 
 When specifying a function, you can access the context object, which has the same fields (`id`, `name`, `displayName` and `file`):
 
