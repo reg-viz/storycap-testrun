@@ -202,20 +202,24 @@ export type RetakeScreenshotTakeFn<T> = () => Promise<T>;
 export type RetakeScreenshotHashFn<T> = (data: T) => Promise<string>;
 
 /**
- * Retakes screenshot until two consecutive captures produce identical images
+ * Retakes screenshot until two consecutive captures produce identical images.
+ * Once `signal` aborts, no further capture is taken and it rejects with the signal's reason.
  * TODO: unit test
  */
 export const retakeScreenshotIfNeeded = async <T>(
   take: RetakeScreenshotTakeFn<T>,
   hash: RetakeScreenshotHashFn<T>,
   options: RequiredDeep<ScreenshotFlakinessOptions>,
+  signal?: AbortSignal,
 ): Promise<T> => {
   if (!options.retake.enabled) {
+    signal?.throwIfAborted();
     return await take();
   }
 
   let latest = '';
   for (let i = 0; i < options.retake.retries; i++) {
+    signal?.throwIfAborted();
     const data = await take();
     const base64 = await hash(data);
     if (base64 === latest) {
@@ -263,12 +267,19 @@ export type ScreenshotAdapter<
   createHash: (data: any) => Promise<string>;
 
   /**
+   * Returns a signal that aborts when the test framework gives up on the
+   * current capture (e.g., the hook calling it timed out). Once it aborts,
+   * the capture stops at the next step and writes nothing more.
+   */
+  getSignal?: (context: TContext) => AbortSignal | undefined;
+
+  /**
    * Waits for page metrics to stabilize before screenshot capture
    */
   waitForStable: (
     page: Page,
     context: SContext,
-    options: { enabled: boolean; retries: number },
+    options: { enabled: boolean; retries: number; signal?: AbortSignal },
   ) => Promise<void>;
 
   /**
@@ -320,6 +331,37 @@ export type ScreenshotAdapter<
 };
 
 /**
+ * Runs one capture step and settles with it, or rejects with the signal's
+ * reason as soon as the signal aborts. The step itself keeps running, since a
+ * browser command or a user hook cannot be cancelled; the loops inside the
+ * steps check the signal so that nothing new starts after the abort.
+ */
+const runUntilAborted = async <T>(
+  run: () => Promise<T> | T,
+  signal: AbortSignal | undefined,
+): Promise<T> => {
+  if (signal == null) {
+    return run();
+  }
+  signal.throwIfAborted();
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(signal.reason);
+    };
+    // Listening before the step starts also catches an abort raised while it
+    // runs synchronously.
+    signal.addEventListener('abort', onAbort, { once: true });
+    void new Promise<T>((settle) => {
+      settle(run());
+    })
+      .then(resolve, reject)
+      .finally(() => {
+        signal.removeEventListener('abort', onAbort);
+      });
+  });
+};
+
+/**
  * Creates screenshot function that orchestrates the complete capture workflow with hooks and options
  * TODO: unit test
  */
@@ -347,9 +389,8 @@ export const createScreenshotFunction = <
     assertValidRetakeOptions(opts.flakiness.retake);
     assertValidMask({ context: ctx, raw: rawParams.mask, mask: params.mask });
 
-    const hooks: ScreenshotHook<Page, Context>[] = [
-      adapter.createAnimationsHook(),
-    ];
+    const animationsHook = adapter.createAnimationsHook();
+    const hooks: ScreenshotHook<Page, Context>[] = [animationsHook];
 
     if (params.remove != null) {
       hooks.push(adapter.createRemovalHook(params.remove));
@@ -365,30 +406,55 @@ export const createScreenshotFunction = <
 
     hooks.push(maskOtherPhases, ...opts.hooks);
 
-    if (placeMask != null) {
-      hooks.push({ preCapture: placeMask });
-    }
+    // A signal that is already aborted belongs to an earlier failure of this
+    // test (its own timeout, a cancelled run), not to this call; honoring it
+    // would stop capturing failed stories, which were always captured.
+    const providedSignal = adapter.getSignal?.(context);
+    const signal = providedSignal?.aborted ? undefined : providedSignal;
 
-    const processor = createHookProcessor(hooks);
+    if (placeMask != null) {
+      hooks.push({
+        preCapture: async (p, c) => {
+          await placeMask(p, c);
+          // The abort teardown may already have run while the mask was still
+          // measuring, so boxes added after it are removed here.
+          if (signal?.aborted) {
+            await maskOtherPhases.postCapture?.(p, c, '');
+          }
+        },
+      });
+    }
+    const step = <T>(run: () => Promise<T> | T): Promise<T> =>
+      runUntilAborted(run, signal);
+
+    const processor = createHookProcessor(hooks, signal);
+    let prepared: Promise<void> = Promise.resolve();
 
     try {
       // Runs before the hooks so that mask positions and user hooks read the
       // layout dimensions the screenshot will actually be taken at.
-      await adapter.prepareCapture?.(page, ctx, params.viewport);
+      prepared = Promise.resolve(
+        adapter.prepareCapture?.(page, ctx, params.viewport),
+      );
+      await step(() => prepared);
 
-      await processor.setup(page, ctx);
+      await step(() => processor.setup(page, ctx));
 
-      await adapter.waitForStable(page, ctx, {
-        ...opts.flakiness.metrics,
-      });
+      await step(() =>
+        adapter.waitForStable(page, ctx, {
+          ...opts.flakiness.metrics,
+          ...(signal != null && { signal }),
+        }),
+      );
 
-      if (params.delay != null) {
-        await sleep(params.delay);
+      const { delay } = params;
+      if (delay != null) {
+        await step(() => sleep(delay));
       }
 
-      await processor.preCapture(page, ctx);
+      await step(() => processor.preCapture(page, ctx));
 
-      const filepath = await adapter.resolveFilepath(ctx);
+      const filepath = await step(() => adapter.resolveFilepath(ctx));
       const type = JPEG_EXTENSIONS.has(
         filepath.slice(filepath.lastIndexOf('.')),
       )
@@ -404,21 +470,42 @@ export const createScreenshotFunction = <
         ...(params.scale != null && { scale: params.scale }),
       };
 
-      await retakeScreenshotIfNeeded(
-        async () => {
-          return adapter.takeScreenshot(page, filepath, {
-            ...imageOptions,
-            type,
-            viewport: params.viewport,
-          });
-        },
-        adapter.createHash,
-        opts.flakiness,
+      await step(() =>
+        retakeScreenshotIfNeeded(
+          async () => {
+            return adapter.takeScreenshot(page, filepath, {
+              ...imageOptions,
+              type,
+              viewport: params.viewport,
+            });
+          },
+          adapter.createHash,
+          opts.flakiness,
+          signal,
+        ),
       );
 
-      await processor.postCapture(page, ctx, filepath);
+      await step(() => processor.postCapture(page, ctx, filepath));
     } finally {
-      await adapter.cleanupCapture?.(page, ctx);
+      // Reached as soon as the signal aborts, without waiting for the step in
+      // flight (prepare excepted): a late restore would undo the viewport of
+      // the next story.
+      try {
+        if (signal?.aborted) {
+          // The page goes on to the next story, so the animation style and
+          // mask boxes the built-in hooks added would stay in it. Their
+          // postCapture only undoes those DOM changes and reads no filepath.
+          await createHookProcessor([
+            animationsHook,
+            maskOtherPhases,
+          ]).postCapture(page, ctx, '');
+        }
+      } finally {
+        // A restore that overtakes a prepare still in flight finds nothing
+        // to undo, and the prepare would then leave the page resized.
+        await prepared.catch(() => {});
+        await adapter.cleanupCapture?.(page, ctx);
+      }
     }
   };
 };

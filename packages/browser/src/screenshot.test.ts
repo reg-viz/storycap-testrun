@@ -184,6 +184,18 @@ describe('createBrowserScreenshotAdapter', () => {
     expect(waitForStable).toHaveBeenCalledWith(context, options);
   });
 
+  test('should take the signal from the Vitest test context', () => {
+    const controller = new AbortController();
+    const adapter = createBrowserScreenshotAdapter();
+
+    const signal = adapter.getSignal?.({
+      ...mockContext,
+      signal: controller.signal,
+    });
+
+    expect(signal).toBe(controller.signal);
+  });
+
   test('should take screenshot via browser command', async () => {
     const { commands } = await import('vitest/browser');
     const adapter = createBrowserScreenshotAdapter();

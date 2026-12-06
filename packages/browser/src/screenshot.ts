@@ -127,6 +127,10 @@ export const createBrowserScreenshotAdapter = (): ScreenshotAdapter<
 
   getParameters: (_, context) => context.story.parameters?.['screenshot'] ?? {},
 
+  // Vitest aborts it when the hook calling `screenshot()` times out, and then
+  // renders the next story while this capture would still be running.
+  getSignal: (context) => context.signal,
+
   resolveFilepath: async (context) => {
     return commands.resolveScreenshotFilepath(context);
   },

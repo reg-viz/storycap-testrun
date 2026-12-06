@@ -226,4 +226,29 @@ describe('createHookProcessor', () => {
 
     expect(executionOrder).toEqual(['sync1', 'async', 'sync2']);
   });
+
+  test.each(['setup', 'preCapture', 'postCapture'] as const)(
+    'should start no further %s hook once the signal aborts',
+    async (phase) => {
+      const controller = new AbortController();
+      const reason = new Error('aborted');
+      const first = vi
+        .fn<() => Promise<void>>()
+        .mockImplementation(async () => {
+          controller.abort(reason);
+        });
+      const second = vi.fn<() => Promise<void>>();
+      const processor = createHookProcessor<MockPage, MockContext>(
+        [{ [phase]: first }, { [phase]: second }],
+        controller.signal,
+      );
+
+      await expect(
+        processor[phase](mockPage, mockContext, '/test/screenshot.png'),
+      ).rejects.toBe(reason);
+
+      expect(first).toHaveBeenCalledTimes(1);
+      expect(second).not.toHaveBeenCalled();
+    },
+  );
 });

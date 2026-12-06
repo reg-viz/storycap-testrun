@@ -25,12 +25,14 @@ export const MIN_STABLE_METRICS_RETRIES: number =
   STABLE_METRIC_NAMES.length * SAME_FRAME_THRESHOLD + 1;
 
 /**
- * Waits for page metrics to stabilize by monitoring DOM nodes, style recalculations, and layout counts
+ * Waits for page metrics to stabilize by monitoring DOM nodes, style recalculations, and layout counts.
+ * Once `signal` aborts, it stops polling and rejects with the signal's reason.
  */
 export const waitForStableMetrics = async (
   session: CDPSession,
   retries: number,
   errorContextId: string,
+  signal?: AbortSignal,
 ): Promise<void> => {
   // Checked here rather than with the other options: adapters skip metrics
   // monitoring outside Chromium, where the value is never used. The loop below
@@ -59,6 +61,7 @@ export const waitForStableMetrics = async (
   };
 
   for (let i = 0; i < retries; i++) {
+    signal?.throwIfAborted();
     const { metrics } = await session.send('Performance.getMetrics');
     if (STABLE_METRIC_NAMES.every((name) => check(metrics, name))) {
       return; // Stable
