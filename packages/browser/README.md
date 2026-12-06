@@ -59,9 +59,9 @@ This makes it ideal for teams who need more than basic screenshots - providing t
 
 - Vitest browser mode with Playwright provider
 - `@storybook/addon-vitest` setup
-- `browser.api.allowWrite` and `browser.api.allowExec` set to `true` in the Vitest project config
+- `api.allowWrite` and `api.allowExec` set to `true` in the Vitest project config (`browser.api.allowWrite` and `browser.api.allowExec` on Vitest 4)
   - Storybook 9.1.21, 10.6.2, 11.0.0-alpha.6 and later turn both off by default ([GHSA-px85-f4q5-jh77](https://github.com/storybookjs/storybook/security/advisories/GHSA-px85-f4q5-jh77)), and Vitest refuses the CDP session that the stability metrics use without both. Without them every capture fails with `Cannot use CDP because browser API write or exec operations are disabled`.
-  - With both on, anything that can connect to the Vitest browser server can write files and use CDP. Keep that server on localhost (do not point `browser.api.host` or Vite's `server.host` at a network address), and set the two flags only on the projects that use storycap, not in the root config. Setting them explicitly also overrides Vitest's own default, which turns both off when `browser.api.host` exposes the server to the network.
+  - With both on, anything that can connect to the Vitest browser server can write files and use CDP. Keep that server on localhost (do not point `api.host`, `browser.api.host` on Vitest 4, or Vite's `server.host` at a network address), and set the two flags only on the projects that use storycap, not in the root config. Setting them explicitly also overrides Vitest's own default, which turns both off when `api.host` (`browser.api.host` on Vitest 4) exposes the server to the network.
 
 ### Limitations
 
@@ -118,14 +118,15 @@ export default defineConfig({
         ],
         test: {
           name: 'storybook',
+          // Required with Storybook 9.1.21, 10.6.2, 11.0.0-alpha.6 and later.
+          // On Vitest 4, set it under `browser` instead (`browser.api`).
+          // Keep `api.host` unset (localhost only), see Requirements.
+          api: { allowWrite: true, allowExec: true },
           browser: {
             enabled: true,
             provider: playwright(),
             headless: true,
             instances: [{ browser: 'chromium' }],
-            // Required with Storybook 9.1.21, 10.6.2, 11.0.0-alpha.6 and later.
-            // Keep `browser.api.host` unset (localhost only), see Requirements.
-            api: { allowWrite: true, allowExec: true },
           },
           setupFiles: ['./.storybook/vitest.setup.ts'],
         },
@@ -140,13 +141,9 @@ export default defineConfig({
 Create `.storybook/vitest.setup.ts`:
 
 ```typescript
-import { setProjectAnnotations } from '@storybook/react-vite'; // Adjust for your framework
 import { screenshot } from '@storycap-testrun/browser';
-import { page } from '@vitest/browser/context';
 import { afterEach, beforeEach } from 'vitest';
-import * as projectAnnotations from './preview';
-
-setProjectAnnotations([projectAnnotations]);
+import { page } from 'vitest/browser';
 
 // Sizes the iframe while the test body runs. The captured image uses the
 // storycap plugin's viewport option instead.
@@ -158,6 +155,19 @@ afterEach(async (context) => {
   await screenshot(page, context);
 });
 ```
+
+**Storybook 9 and 10.0 to 10.2**
+
+These versions do not apply your project annotations (`.storybook/preview`) to the tests themselves, so add a `setProjectAnnotations` call to the setup file:
+
+```typescript
+import { setProjectAnnotations } from '@storybook/react-vite'; // Adjust for your framework
+import * as projectAnnotations from './preview';
+
+setProjectAnnotations([projectAnnotations]);
+```
+
+Leave it out on Storybook 10.3 and later: `@storybook/addon-vitest` applies the annotations itself, and on Storybook 11 the call fails every test file with `SB_ADDON_VITEST_0002`.
 
 **`beforeEach` with `page.viewport()`**
 
@@ -201,7 +211,7 @@ declare module '@storybook/react' {
 ### `screenshot(page, context, options)`
 
 - `page: BrowserPage`
-  - The page instance from `@vitest/browser/context`.
+  - The page instance from `vitest/browser`.
 - `context: TestContext`
   - The test context from Vitest passed in setup hooks.
 - `options: BrowserScreenshotOptions`
