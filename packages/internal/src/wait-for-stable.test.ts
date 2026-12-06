@@ -39,6 +39,18 @@ describe('waitForStableMetrics', () => {
     expect(getMetrics).toHaveBeenCalledTimes(MIN_STABLE_METRICS_RETRIES);
   });
 
+  test('should accept a fractional count that rounds up to the minimum', async () => {
+    const { session, getMetrics } = createStaticSession();
+
+    await waitForStableMetrics(
+      session,
+      MIN_STABLE_METRICS_RETRIES - 0.5,
+      'story',
+    );
+
+    expect(getMetrics).toHaveBeenCalledTimes(MIN_STABLE_METRICS_RETRIES);
+  });
+
   test('should time out on a page that keeps changing', async () => {
     let nodes = 0;
     const session = {

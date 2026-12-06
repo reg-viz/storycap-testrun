@@ -132,7 +132,8 @@ const MIN_RETAKE_RETRIES = 2;
 const assertValidRetakeOptions = (
   retake: RequiredDeep<ScreenshotRetakeOptions>,
 ): void => {
-  if (retake.enabled && !(retake.retries >= MIN_RETAKE_RETRIES)) {
+  // The retake loop runs `Math.ceil(retries)` times, so 1.5 still works.
+  if (retake.enabled && !(Math.ceil(retake.retries) >= MIN_RETAKE_RETRIES)) {
     throw new RangeError(
       `\`flakiness.retake.retries\` must be ${MIN_RETAKE_RETRIES} or more, got ${retake.retries}. Retake compares two consecutive captures, so it needs at least ${MIN_RETAKE_RETRIES}. To capture once without comparing, set \`flakiness.retake.enabled\` to \`false\`.`,
     );

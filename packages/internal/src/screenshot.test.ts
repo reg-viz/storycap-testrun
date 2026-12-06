@@ -306,6 +306,7 @@ describe('createScreenshotFunction', () => {
   // Chromium, so a small metrics count must not stop the capture.
   test.each([
     { retake: { retries: 2 }, metrics: { retries: 10 } },
+    { retake: { retries: 1.5 } },
     { retake: { enabled: false, retries: 0 } },
     { metrics: { retries: 5 } },
     { metrics: { enabled: false, retries: 0 } },
