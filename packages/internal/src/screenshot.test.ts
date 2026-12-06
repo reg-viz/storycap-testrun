@@ -1415,6 +1415,29 @@ describe('createScreenshotFunction', () => {
       expect(calls).toEqual(['remove /test/screenshot.png']);
     });
 
+    test('should log rather than throw when the image of a failed story cannot be removed', async () => {
+      const consoleError = vi
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+      mockAdapter.hasFailed = vi
+        .fn<NonNullable<Adapter['hasFailed']>>()
+        .mockReturnValue(true);
+      removeScreenshot.mockRejectedValue(new Error('EISDIR'));
+
+      try {
+        await createScreenshotFunction(mockAdapter)(
+          { id: 'page-1' },
+          { testId: 'test-1' },
+        );
+        expect(consoleError).toHaveBeenCalledTimes(1);
+        expect(consoleError.mock.calls[0]![0]).toBe(
+          'Failed to remove the screenshot of story "test-name" (test-id) after its test failed:',
+        );
+      } finally {
+        consoleError.mockRestore();
+      }
+    });
+
     test('should keep the image of a skipped story that failed', async () => {
       mockAdapter.hasFailed = vi
         .fn<NonNullable<Adapter['hasFailed']>>()

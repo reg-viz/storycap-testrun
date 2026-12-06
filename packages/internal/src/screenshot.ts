@@ -903,16 +903,23 @@ export const createScreenshotFunction = <
     const ctx = adapter.createContext(context);
     if (!opts.captureFailed && adapter.hasFailed?.(context) === true) {
       // The story fails, so an image from an earlier run must not pass for
-      // this run's result, unless the story is not captured at all.
-      // A page that cannot be read must not replace the error the story failed with.
+      // this run's result, unless the story is not captured at all. Nothing
+      // here throws: test-runner would report it in place of the story's error.
       const failedParams = await Promise.resolve(
         adapter.getParameters(page, context),
       ).catch(() => null);
       if (failedParams?.skip === true) {
         return;
       }
-      const filepath = await adapter.resolveFilepath(ctx);
-      await adapter.removeScreenshot?.(page, filepath);
+      await adapter
+        .resolveFilepath(ctx)
+        .then((filepath) => adapter.removeScreenshot?.(page, filepath))
+        .catch((removeError: unknown) => {
+          console.error(
+            `Failed to remove the screenshot of ${describeStory(ctx)} after its test failed:`,
+            removeError,
+          );
+        });
       return;
     }
 
