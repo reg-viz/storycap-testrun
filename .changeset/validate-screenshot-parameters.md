@@ -26,8 +26,8 @@ Invalid `screenshot.skip` parameter in story "SkipFalseString" (c2--skip-false-s
 - `skip`, `fullPage`, `omitBackground`: `true` or `false`
 - `delay`: a number of milliseconds, `0` or more
 - `scale`: `'css'` or `'device'`
-- `mask`, `remove`: a non-empty selector; in `@storycap-testrun/browser` it must
-  also parse as a CSS selector, and a `mask` color must be a value the CSS
+- `mask`, `remove`: a non-empty selector that parses as a CSS selector; in
+  `@storycap-testrun/browser` a `mask` color must also be a value the CSS
   `background` property accepts (colors and gradients both work)
 - `viewport`: an object whose `width` and `height` are integers from 1 to 10000000. `@storycap-testrun/node` checks it too, although it does not apply
   the parameter yet.

@@ -34,3 +34,11 @@ captured because it failed, and, for an adapter without `moveScreenshot`,
 when the capture fails after its takes wrote there.
 The `__storycap_removeScreenshot` browser command of the Vitest plugin also
 removes the file at an output path that `resolveScreenshotFilepath` returned.
+
+In `@storycap-testrun/node`, a `mask` or `remove` selector that does not parse
+as a CSS selector now fails the story with the same error as in browser,
+``TypeError: Invalid `screenshot.mask` parameter in story "Bad Mask"
+(example--bad-mask): expected a valid CSS selector, got "[[[".``, instead of
+Playwright's `SyntaxError: Failed to execute 'querySelectorAll' on
+'Document'`, which named neither the story nor the parameter. Its image is
+removed like that of any other failed story.

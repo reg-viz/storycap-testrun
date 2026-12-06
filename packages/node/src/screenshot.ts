@@ -92,6 +92,16 @@ export const createNodeScreenshotAdapter = (
       return data;
     },
 
+    isValidSelector: async (page, selector) =>
+      page.evaluate((value) => {
+        try {
+          document.createDocumentFragment().querySelector(value);
+          return true;
+        } catch {
+          return false;
+        }
+      }, selector),
+
     removeScreenshot: async (_page, filepath) => {
       await fs.rm(filepath, { force: true });
     },
