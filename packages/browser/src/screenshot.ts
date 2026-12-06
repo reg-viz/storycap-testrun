@@ -88,6 +88,39 @@ function assertTestContextWithStory(
   }
 }
 
+// Path separators, characters Windows rejects in a file name, and control
+// characters. `output.file` is joined to `output.dir`, so a raw display name
+// like `a/b` would add a directory and `../x` would leave `output.dir`.
+const UNSAFE_FILENAME_CHARACTERS = /[/\\<>:"|?*\p{Cc}]/gu;
+
+/**
+ * Makes a story name safe to use as one segment of a file path
+ */
+export const toSafeFilename = (value: string): string => {
+  const safe = value.replace(UNSAFE_FILENAME_CHARACTERS, '_');
+  return safe === '.' || safe === '..' ? safe.replaceAll('.', '_') : safe;
+};
+
+// Storybook's Vitest transform names the test after the story, except for a
+// story with `.test()` children: it becomes a suite named after the story plus
+// two spaces, holding a `base story` test and one test per child.
+const STORY_SUITE_SUFFIX = '  ';
+
+/**
+ * Returns the display name of the story the test was generated from
+ */
+const getStoryDisplayName = (task: TestContext['task']): string => {
+  const suite = task.suite;
+  if (
+    suite != null &&
+    suite !== task.file &&
+    suite.name.endsWith(STORY_SUITE_SUFFIX)
+  ) {
+    return suite.name.slice(0, -STORY_SUITE_SUFFIX.length);
+  }
+  return task.name;
+};
+
 /**
  * Creates screenshot adapter for Vitest browser environment with Storybook integration
  * TODO: unit test
@@ -101,6 +134,7 @@ export const createBrowserScreenshotAdapter = (): ScreenshotAdapter<
     id: context.story.id,
     file: context.task.file.name,
     name: context.story.storyName,
+    displayName: toSafeFilename(getStoryDisplayName(context.task)),
   }),
 
   getParameters: (_, context) => context.story.parameters?.['screenshot'] ?? {},

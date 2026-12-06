@@ -134,8 +134,13 @@ export const resolveScreenshotFilename = <Context extends ScreenshotContext>(
   context: Context,
 ): string => {
   if (typeof output.file === 'string') {
+    // A replacer function keeps a `$` in a value from being read as a
+    // replacement pattern. Keys are still substituted one after another, not
+    // in one pass, because an earlier value holding `[name]` (a `[name]`
+    // folder in a story path) is substituted again today, and existing
+    // baselines are written at those paths.
     return Object.entries(context).reduce(
-      (acc, [key, value]) => acc.replaceAll(`[${key}]`, value),
+      (acc, [key, value]) => acc.replaceAll(`[${key}]`, () => String(value)),
       output.file,
     );
   }

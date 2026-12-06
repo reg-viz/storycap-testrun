@@ -306,10 +306,11 @@ Any other extension, or none, still writes PNG data, and the run prints a warnin
 When specifying a `string`, the following templates can be used:
 
 - `[id]`: Story ID
-- `[name]`: Story's name
+- `[name]`: Story's export name (`Primary` for `export const Primary`)
+- `[displayName]`: Story's display name, as Storybook names the test: the `name` the story sets as a string literal, otherwise the name Storybook derives from the export name (`My Story` for `export const MyStory`). `/`, `\`, `<`, `>`, `:`, `"`, `|`, `?`, `*` and control characters are replaced by `_`, so `name: 'Forms/Login'` becomes `Forms_Login`, and a name of `.` or `..` becomes `_` or `__`. A story with `.test()` children has the story's display name in every test, so its tests share one file
 - `[file]`: Test file path
 
-When specifying a function, you can access the context object:
+When specifying a function, you can access the context object, which has the same fields (`id`, `name`, `displayName` and `file`):
 
 ```typescript
 storycap({
