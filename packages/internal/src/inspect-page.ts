@@ -85,12 +85,27 @@ export type FrameComparison = {
 };
 
 /**
+ * The text of one element, from its own text nodes
+ */
+export type ObservedText = {
+  /**
+   * A selector for the element, as in `ObservedElement`, followed by ` (2)`,
+   * ` (3)` and so on for later elements with the same selector
+   */
+  selector: string;
+  /** Its text with whitespace collapsed, at most 200 characters */
+  text: string;
+};
+
+/**
  * What `inspectPage` does: start recording changes, finish recording and
- * return them, or compare two frames (base64 images of type `mime`)
+ * return them, read the text of the elements in the page, or compare two
+ * frames (base64 images of type `mime`)
  */
 export type InspectPageRequest =
   | { type: 'start' }
   | { type: 'finish' }
+  | { type: 'text' }
   | {
       type: 'compare';
       frames: string[];
@@ -114,7 +129,9 @@ export type InspectPageResult<R extends InspectPageRequest> = R extends {
   ? null
   : R extends { type: 'finish' }
     ? PageActivity
-    : FrameComparison;
+    : R extends { type: 'text' }
+      ? ObservedText[]
+      : FrameComparison;
 
 /**
  * Runs in the page to diagnose a failed capture. The node package passes its
@@ -123,7 +140,7 @@ export type InspectPageResult<R extends InspectPageRequest> = R extends {
  */
 export const inspectPage = async (
   request: InspectPageRequest,
-): Promise<PageActivity | FrameComparison | null> => {
+): Promise<PageActivity | FrameComparison | ObservedText[] | null> => {
   const stateKey = '__storycapPageActivity';
   type Recording = {
     observer: MutationObserver;
@@ -189,6 +206,39 @@ export const inspectPage = async (
           .map((name) => `.${CSS.escape(name)}`)
           .join('')
       : `${element.localName}#${CSS.escape(element.id)}`;
+
+  if (request.type === 'text') {
+    // Two elements share a selector when they sit deeper than the five
+    // levels it names, or share an id or `data-testid`; the later ones are
+    // numbered so that each keeps its own text.
+    const texts = new Map<string, string>();
+    const seen = new Map<string, number>();
+    const elements = Array.from(document.body?.querySelectorAll('*') ?? []);
+    for (const element of elements.slice(0, 10_000)) {
+      if (
+        ['script', 'style', 'noscript', 'template'].includes(element.localName)
+      ) {
+        continue;
+      }
+      const own = Array.from(element.childNodes)
+        .filter((node) => node.nodeType === Node.TEXT_NODE)
+        .map((node) => node.textContent ?? '')
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (own === '') {
+        continue;
+      }
+      const selector = selectorOf(element);
+      const occurrence = (seen.get(selector) ?? 0) + 1;
+      seen.set(selector, occurrence);
+      texts.set(
+        occurrence === 1 ? selector : `${selector} (${occurrence})`,
+        own.slice(0, 200),
+      );
+    }
+    return Array.from(texts, ([selector, text]) => ({ selector, text }));
+  }
 
   if (request.type === 'start') {
     globals[stateKey]?.observer.disconnect();

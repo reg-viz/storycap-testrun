@@ -979,7 +979,7 @@ This section is for coding agents (and people) who write or change stories and n
 
 - **Errors** fail the story's test. The message names the story and the parameter or option at fault, so it can be acted on without opening the image.
 - **Warnings** are for captures that passed but may be wrong. They do not fail the test unless [strict mode](#strict) is on. Vitest hides the output of passing tests, so storycap collects the warnings of the run and prints them as one summary after Vitest's own summary, also under the `agent` and `minimal` reporters that Vitest picks when it detects a coding agent. A run without warnings prints no summary. The summary and the list cover the checks in the table below. Other warnings, such as an unsupported image extension, the default `output.dir` outside the project root, two stories writing the same file, or a capture taken with requests still in flight, are printed on their own while the run goes, are not listed, and do not fail in strict mode.
-- **The diagnostics directory** (`__storycap_diagnostics__` by default, see [`diagnostics.dir`](#diagnosticsdir)) holds `warnings.json`, the same warnings as a JSON array of `{ check, message, story: { id, name, displayName, testName, file } }`, where `story` is the context the [`output.file`](#outputfile) function receives (`displayName` with characters unsafe in a file name replaced by `_`). A run without warnings removes the file. For a capture that failed, it also holds a report under `failures/` (see [When a capture fails](#when-a-capture-fails)). In CI, upload this directory as an artifact to read the list and the reports after the run.
+- **The diagnostics directory** (`__storycap_diagnostics__` by default, see [`diagnostics.dir`](#diagnosticsdir)) holds `warnings.json`, the same warnings as a JSON array of `{ check, message, story: { id, name, displayName, testName, file } }`, where `story` is the context the [`output.file`](#outputfile) function receives (`displayName` with characters unsafe in a file name replaced by `_`). A run without warnings removes the file. For a capture that failed, it also holds a report under `failures/` (see [When a capture fails](#when-a-capture-fails)), and for a story captured repeatedly, its captures under `repeat/` (see [Repeating a capture to find a flake](#repeating-a-capture-to-find-a-flake)). In CI, upload this directory as an artifact to read the list and the reports after the run.
 
 ```
 [storycap-testrun] 1 warning, also listed in /path/to/project/__storycap_diagnostics__/warnings.json:
@@ -1030,6 +1030,48 @@ The report is in `<diagnostics.dir>/failures/<project>/<story id>/`, where `<pro
 | Page metrics changed, nothing else     | Something changes style or layout without changing the DOM or running an animation, such as a script that edits style sheet rules. Look for timers and `requestAnimationFrame` loops in the story.                                                        |
 
 When `screenshot()` runs for a story, the report an earlier run wrote for it is removed, so a story that captures, fails in its play function, is skipped, or fails parameter validation leaves none. A report stays only for a story whose capture failed in the latest run, or that did not reach `screenshot()` in it: one that was deleted, renamed or filtered out of the run. A story that captures is not watched and spends no extra time. Page metrics and requests are read only in Chromium. Set [`diagnostics.failures`](#diagnosticsfailures) to `false` to fail as before, without watching the page.
+
+### Repeating a capture to find a flake
+
+A story whose image differs between CI runs (a flake in visual regression testing) can be captured many times in one local run. Set `STORYCAP_REPEAT` to the number of captures and pick the story with Vitest's own filters, the file and `-t` with the story's name:
+
+```sh
+STORYCAP_REPEAT=10 npx vitest run --project storybook src/Clock.stories.tsx -t "Default"
+```
+
+Before each capture after the first, `screenshot()` renders the story again with `context.story.run()`, which mounts it anew and runs its play function again, then captures it the usual way (the wait for the page to settle, the retakes, `mask` and `remove`). If two or more distinct images come out, the test fails with `RepeatCaptureError`, which names how many there were, the regions where they differ from the first, the element at each region, and the text that changed between captures:
+
+```
+RepeatCaptureError: Repeated capture of story "Default" (example-clock--default) found 4 distinct images in 4 captures (no CPU slowdown); image 1 in capture 1, image 2 in capture 2, image 3 in capture 3 and 1 more; images 2, 3, 4 differ from image 1 in 2 regions: 120×48 at (16, 128) on `div[data-testid="swatch"]`, 48×16 at (64, 96) on `#clock`; text that differs between captures: `#clock` "18:27:12.960" in capture 1, "18:27:13.819" in capture 2, "18:27:14.606" in capture 3 and 1 more. Captures and the full report: "/path/to/project/__storycap_diagnostics__/repeat/storybook (chromium)/example-clock--default/report.md"
+```
+
+If every capture is identical, the test passes and storycap prints the result, so a fix such as a mocked clock can be confirmed by running the same command again:
+
+```
+[storycap-testrun] Repeated capture of story "Default" (example-clock--default): all 10 captures are identical (no CPU slowdown). Captures and report: "/path/to/project/__storycap_diagnostics__/repeat/storybook (chromium)/example-clock--default/report.md"
+```
+
+The captures and the report go to `<diagnostics.dir>/repeat/<project>/<story id>/`, with the project and the story id as in [When a capture fails](#when-a-capture-fails): `capture-01.png` and so on, in the format of the story's screenshot, `report.md` with each capture, how each distinct image differs from the first and the text that changed, and `report.json` with the same data as `{ story, requested, cpuSlowdown, captures, images, texts, stopped, errors }`. The screenshot output directory is not touched: a repeated capture is an investigation, not a baseline. Each run removes what the previous repeated capture of the story left.
+
+| Variable                | Values                                                                                                                                                                                                                                           |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `STORYCAP_REPEAT`       | A whole number from 2 to 100, or `true` for 10 captures. Unset, empty, `0` or `false` captures once as usual. Any other value fails the story.                                                                                                   |
+| `STORYCAP_CPU_SLOWDOWN` | A factor from 1 to 100 by which Chromium slows the CPU while the story is captured repeatedly, through CDP (`Emulation.setCPUThrottlingRate`), such as `4` for the "4x slowdown" of Chrome DevTools. It has no effect without `STORYCAP_REPEAT`. |
+
+A slow CI machine runs timers, animations and data loading at another pace than a fast laptop, so a flake that depends on timing may show only under a slowdown:
+
+```sh
+STORYCAP_REPEAT=10 STORYCAP_CPU_SLOWDOWN=4 npx vitest run --project storybook src/Clock.stories.tsx -t "Default"
+```
+
+Under a slowdown the story is rendered again before the first capture too, so every capture comes from a render at that speed. The result states the slowdown it ran with, and the CPU runs at full speed again before the next story.
+
+Limits:
+
+- Every capture after the first runs with the story's images and fonts already in the browser cache, so a flake that comes only from a slow first load (a web font or an image that arrives late on CI) does not reproduce here.
+- All the captures run in the one `afterEach` hook that calls `screenshot()`, within Vitest's `hookTimeout` (30 s by default in browser mode). Before a capture that would not fit, the repeat stops and fails with how many captures it took. The time left is counted from the call to `screenshot()`, so call it first in the hook. Ask for fewer captures, or raise `hookTimeout` in the test config of the Vitest project that runs the stories. In a config with `test.projects`, a `--hookTimeout` flag on the command line did not reach the project in Vitest 4.1.
+- Each Vitest project that runs the story repeats it, so pick one with `--project`.
+- A capture that fails on its own, such as with `RetakeExceededError`, fails the story with that error and the number of the capture.
 
 ## CHANGELOG
 

@@ -14,6 +14,36 @@ describe('inspectPage', () => {
     document.getAnimations = () => [];
   });
 
+  test('should read the own text of each element by selector', async () => {
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      '<p id="time">  12:01 <b>pm</b>\n  today </p><script>var x = 1;</script>',
+    );
+
+    await expect(inspectPage({ type: 'text' })).resolves.toEqual([
+      { selector: '#feed > li.item', text: 'a' },
+      { selector: 'body > div.card.wide > span:nth-of-type(1)', text: '0' },
+      { selector: 'body > div.card.wide > span.n:nth-of-type(2)', text: '1' },
+      { selector: 'section[data-testid="clock"] > p', text: '12:00' },
+      { selector: '#time', text: '12:01 today' },
+      { selector: '#time > b', text: 'pm' },
+    ]);
+  });
+
+  test('should number the elements that share a selector, each with its own text', async () => {
+    // Six levels deep: the selector names the last five, which are the same
+    // in both cards.
+    document.body.innerHTML = `
+      <div class="card"><div class="b"><div class="c"><ul><li><span>12:01</span></li></ul></div></div></div>
+      <div class="card"><div class="b"><div class="c"><ul><li><span>12:02</span></li></ul></div></div></div>
+    `;
+
+    await expect(inspectPage({ type: 'text' })).resolves.toEqual([
+      { selector: 'div.b > div.c > ul > li > span', text: '12:01' },
+      { selector: 'div.b > div.c > ul > li > span (2)', text: '12:02' },
+    ]);
+  });
+
   const record = async (change: () => void): Promise<PageActivity> => {
     await inspectPage({ type: 'start' });
     change();

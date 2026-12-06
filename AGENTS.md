@@ -75,6 +75,10 @@ Multi-layer approach:
 
 When a capture fails with `MetricsTimeoutError`, `StabilityTimeoutError` or `RetakeExceededError`, `createScreenshotFunction` watches the page for up to 1 s through `ScreenshotAdapter.diagnostics` (fitted into the runner timeout given as `DefaultStabilityTimeout.runnerTimeout`, so the runner's timeout does not replace the error unless writing the files and restoring the page (teardown hooks, `cleanupCapture`) take longer than the 500 ms kept before it), appends a summary to the error, and writes `report.md`, `report.json` and (retake) the last two frames under `<diagnostics.dir>/failures/`. `inspectPage` runs in the page and must not use anything outside its own body, since the node package passes it to `page.evaluate`. A story's earlier report is removed as soon as `screenshot()` runs for it, before its parameters are read and also when it failed in its test and is not captured.
 
+### Repeat Capture (packages/browser/src/repeat.ts, packages/internal/src/repeat-capture.ts)
+
+Browser only. With `STORYCAP_REPEAT` set, `screenshot()` runs `createScreenshotFunction` once per capture with an adapter whose `resolveFilepath` points into `<diagnostics.dir>/repeat/`, rendering the story again with `context.story.run()` in between. A postCapture hook hashes each image and compares a new one with the first through `inspectPage` (`compare`, and `text` for the DOM text). `STORYCAP_CPU_SLOWDOWN` sets `Emulation.setCPUThrottlingRate` for the repeat and resets it to 1 afterwards. The captures share Vitest's `hookTimeout`, so each capture's default time limit is fitted to what is left of it.
+
 ## Code Conventions
 
 - **ESM**: `"type": "module"` throughout. Dual ESM+CJS output via tsdown

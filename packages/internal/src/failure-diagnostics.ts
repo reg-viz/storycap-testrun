@@ -1,4 +1,12 @@
 import type { ScreenshotContext } from './context';
+import {
+  code,
+  describeElementCell,
+  describeRegion,
+  list,
+  plural,
+  table,
+} from './format';
 import type {
   FrameComparison,
   InspectPageRequest,
@@ -128,7 +136,7 @@ export type FailureDiagnosticsAdapter<
 };
 
 /**
- * The parts of Node's `path` module that `resolveFailureDiagnosticsDir` uses
+ * The parts of Node's `path` module that `resolveDiagnosticsSubdir` uses
  */
 type PathModule = {
   join: (...paths: string[]) => string;
@@ -160,8 +168,26 @@ export const resolveFailureDiagnosticsDir = (
   diagnosticsDir: string,
   segments: string[],
   path: PathModule,
+): string =>
+  resolveDiagnosticsSubdir(
+    diagnosticsDir,
+    FAILURE_DIAGNOSTICS_DIRNAME,
+    segments,
+    path,
+  );
+
+/**
+ * Returns `<diagnosticsDir>/<subdir>/<segment>/...`, with each segment made
+ * safe for a file name, and throws when the result falls outside
+ * `<diagnosticsDir>/<subdir>`.
+ */
+export const resolveDiagnosticsSubdir = (
+  diagnosticsDir: string,
+  subdir: string,
+  segments: string[],
+  path: PathModule,
 ): string => {
-  const root = path.join(diagnosticsDir, FAILURE_DIAGNOSTICS_DIRNAME);
+  const root = path.join(diagnosticsDir, subdir);
   const dir = path.join(root, ...segments.map(toSafeSegment));
   const relative = path.relative(root, dir);
   if (
@@ -184,16 +210,6 @@ const FILENAME = /^(?:report\.(?:md|json)|frame-[12]\.(?:png|jpg|webp))$/;
  */
 export const isFailureDiagnosticsFilename = (name: string): boolean =>
   FILENAME.test(name);
-
-const MAX_LISTED = 3;
-
-const list = (items: string[]): string =>
-  items.length > MAX_LISTED
-    ? `${items.slice(0, MAX_LISTED).join(', ')} and ${items.length - MAX_LISTED} more`
-    : items.join(', ');
-
-const plural = (count: number, noun: string): string =>
-  `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 const describeAnimation = ({
   type,
@@ -229,15 +245,6 @@ const describeMutation = ({
       return `text of \`${target}\` changed ${plural(count, 'time')}`;
   }
 };
-
-const describeRegion = ({
-  x,
-  y,
-  width,
-  height,
-  elements,
-}: FrameComparison['regions'][number]): string =>
-  `${width}×${height} at (${x}, ${y})${elements[0] == null ? '' : ` on \`${elements[0].selector}\``}`;
 
 const signed = (value: number): string =>
   value > 0 ? `+${value}` : String(value);
@@ -298,25 +305,6 @@ export const summarizeFailureDiagnostics = <Context extends ScreenshotContext>(
   }
   return `Diagnostics from watching the page for ${observation.duration} ms after the failure: ${parts.join('; ')}. Full report: ${JSON.stringify(reportPath)}`;
 };
-
-const escapeCell = (value: string): string =>
-  value.replaceAll('|', '\\|').replaceAll('\n', ' ');
-
-const table = (header: string[], rows: string[][]): string[] => [
-  `| ${header.join(' | ')} |`,
-  `| ${header.map(() => '---').join(' | ')} |`,
-  ...rows.map((row) => `| ${row.map(escapeCell).join(' | ')} |`),
-];
-
-const code = (value: string): string => `\`${value.replaceAll('`', "'")}\``;
-
-const describeElementCell = (element: {
-  selector: string;
-  text?: string;
-}): string =>
-  element.text == null
-    ? code(element.selector)
-    : `${code(element.selector)} "${element.text}"`;
 
 /**
  * Renders the full report of a failed capture as Markdown

@@ -2,10 +2,16 @@ import { rmSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import {
+  CPU_SLOWDOWN_ENVIRONMENT_VARIABLE,
   DEFAULT_DIAGNOSTICS_DIR,
   describeStory,
+  getScreenshotImageType,
   isFailureDiagnosticsFilename,
   isTemporaryScreenshotFilepath,
+  MAX_REPEAT_COUNT,
+  REPEAT_DIAGNOSTICS_DIRNAME,
+  REPEAT_ENVIRONMENT_VARIABLE,
+  resolveDiagnosticsSubdir,
   resolveFailureDiagnosticsDir,
   resolveScreenshotFilepath,
   STRICT_ENVIRONMENT_VARIABLE,
@@ -185,6 +191,24 @@ export type WriteDiagnosticsParams = [
   files: FailureDiagnosticsFile[],
 ];
 export type WriteDiagnosticsResult = Promise<string[]>;
+
+export type ReadRepeatEnvironmentParams = [];
+export type ReadRepeatEnvironmentResult = Promise<{
+  repeat: string | undefined;
+  cpuSlowdown: string | undefined;
+}>;
+
+export type PrepareRepeatParams = [
+  context: BrowserScreenshotContext,
+  count: number,
+];
+export type PrepareRepeatResult = Promise<string[]>;
+
+export type WriteRepeatReportParams = [
+  context: BrowserScreenshotContext,
+  files: FailureDiagnosticsFile[],
+];
+export type WriteRepeatReportResult = Promise<string[]>;
 
 type FrameStyles = {
   iframe: string | null;
@@ -506,6 +530,101 @@ const createWriteDiagnostics =
       files.map(async ({ name, content, encoding }) => {
         const file = path.join(dir, name);
         await fs.writeFile(file, Buffer.from(content, encoding));
+        return file;
+      }),
+    );
+  };
+
+/**
+ * Reads the repeat settings from the Vitest process, for the same reason as
+ * `readStrictEnvironment`.
+ */
+const readRepeatEnvironment: BrowserCommand<
+  ReadRepeatEnvironmentParams
+> = async (): ReadRepeatEnvironmentResult => ({
+  repeat: process.env[REPEAT_ENVIRONMENT_VARIABLE],
+  cpuSlowdown: process.env[CPU_SLOWDOWN_ENVIRONMENT_VARIABLE],
+});
+
+/**
+ * Returns the directory of one story's repeated captures, with the project
+ * in its path for the same reason as `resolveStoryDiagnosticsDir`.
+ */
+const resolveRepeatDir = (
+  diagnosticsDir: string,
+  project: TestProject,
+  context: BrowserScreenshotContext,
+): string =>
+  resolveDiagnosticsSubdir(
+    diagnosticsDir,
+    REPEAT_DIAGNOSTICS_DIRNAME,
+    [
+      ...(project.name === '' ? [] : [project.name]),
+      context.testName === ''
+        ? context.id
+        : `${context.id}--${context.testName}`,
+    ],
+    path,
+  );
+
+/**
+ * Removes what an earlier repeated capture of the story left, and resolves
+ * with the path of each of `count` captures, in the format the story's
+ * screenshot is written in. Any code on the page can call a command, so it
+ * only ever removes a story directory under `<diagnostics.dir>/repeat/`.
+ */
+const createPrepareRepeat =
+  (
+    diagnosticsDir: string,
+    output: Required<ScreenshotOutputOptions<BrowserScreenshotContext>>,
+  ): BrowserCommand<PrepareRepeatParams> =>
+  async ({ project }, context, count): PrepareRepeatResult => {
+    if (!Number.isInteger(count) || count < 1 || count > MAX_REPEAT_COUNT) {
+      throw new Error(
+        `Cannot capture a story ${count} times: the count must be a whole number from 1 to ${MAX_REPEAT_COUNT}.`,
+      );
+    }
+    const dir = resolveRepeatDir(diagnosticsDir, project, context);
+    // The output path is resolved only for its format; nothing is written
+    // there.
+    const type =
+      getScreenshotImageType(
+        resolveScreenshotFilepath(output, context, path),
+      ) ?? 'png';
+    const extension = type === 'jpeg' ? 'jpg' : type;
+    await fs.rm(dir, { recursive: true, force: true });
+    const width = Math.max(2, String(count).length);
+    return Array.from({ length: count }, (_, index) =>
+      path.join(
+        dir,
+        `capture-${String(index + 1).padStart(width, '0')}.${extension}`,
+      ),
+    );
+  };
+
+const REPEAT_REPORT_FILENAME = /^report\.(?:md|json)$/;
+
+/**
+ * Writes the report of a repeated capture and resolves with the path of each
+ * file. Only `report.md` and `report.json` are accepted, for the same reason
+ * as in `createPrepareRepeat`.
+ */
+const createWriteRepeatReport =
+  (diagnosticsDir: string): BrowserCommand<WriteRepeatReportParams> =>
+  async ({ project }, context, files): WriteRepeatReportResult => {
+    for (const { name, encoding } of files) {
+      if (!REPEAT_REPORT_FILENAME.test(name) || encoding !== 'utf8') {
+        throw new Error(
+          `Cannot write ${JSON.stringify(name)}: it is not a report of a repeated capture.`,
+        );
+      }
+    }
+    const dir = resolveRepeatDir(diagnosticsDir, project, context);
+    await fs.mkdir(dir, { recursive: true });
+    return Promise.all(
+      files.map(async ({ name, content }) => {
+        const file = path.join(dir, name);
+        await fs.writeFile(file, content, 'utf8');
         return file;
       }),
     );
@@ -984,6 +1103,13 @@ export default function vitestStorycapPluginOptions(
                 diagnosticsDir,
                 diagnosticsFailures,
               ),
+              __storycap_readRepeatEnvironment: readRepeatEnvironment,
+              __storycap_prepareRepeat: createPrepareRepeat(
+                diagnosticsDir,
+                opts.output,
+              ),
+              __storycap_writeRepeatReport:
+                createWriteRepeatReport(diagnosticsDir),
             },
           },
         },
