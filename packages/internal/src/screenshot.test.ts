@@ -1185,7 +1185,6 @@ describe('createScreenshotFunction', () => {
       });
 
       expect(mockAdapter.hasFailed).toHaveBeenCalledWith(mockContext);
-      expect(mockAdapter.getParameters).not.toHaveBeenCalled();
       expect(prepareCapture).not.toHaveBeenCalled();
       expect(setup).not.toHaveBeenCalled();
       expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
@@ -1398,7 +1397,22 @@ describe('createScreenshotFunction', () => {
       );
 
       expect(calls).toEqual(['remove /test/screenshot.png']);
-      expect(mockAdapter.getParameters).not.toHaveBeenCalled();
+    });
+
+    test('should keep the image of a skipped story that failed', async () => {
+      mockAdapter.hasFailed = vi
+        .fn<NonNullable<Adapter['hasFailed']>>()
+        .mockReturnValue(true);
+      mockAdapter.getParameters = vi
+        .fn<Adapter['getParameters']>()
+        .mockResolvedValue({ skip: true });
+      await createScreenshotFunction(mockAdapter)(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+      );
+
+      expect(removeScreenshot).not.toHaveBeenCalled();
+      expect(mockAdapter.resolveFilepath).not.toHaveBeenCalled();
     });
 
     test('should fail the capture when the image at the output path cannot be removed', async () => {

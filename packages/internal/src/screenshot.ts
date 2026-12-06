@@ -903,7 +903,11 @@ export const createScreenshotFunction = <
     const ctx = adapter.createContext(context);
     if (!opts.captureFailed && adapter.hasFailed?.(context) === true) {
       // The story fails, so an image from an earlier run must not pass for
-      // this run's result.
+      // this run's result, unless the story is not captured at all.
+      const failedParams = await adapter.getParameters(page, context);
+      if (failedParams?.skip === true) {
+        return;
+      }
       const filepath = await adapter.resolveFilepath(ctx);
       await adapter.removeScreenshot?.(page, filepath);
       return;
