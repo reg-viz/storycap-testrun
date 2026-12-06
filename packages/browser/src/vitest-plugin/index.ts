@@ -1,3 +1,4 @@
+import { rmSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import {
@@ -540,6 +541,14 @@ const removeLeftoverScreenshots = async (): Promise<void> => {
   );
 };
 
+// On Ctrl-C or SIGTERM Vitest calls `process.exit()` without closing, so
+// `onClose` never runs; only a synchronous `exit` listener still can.
+process.once('exit', () => {
+  for (const filepath of writtenScreenshots) {
+    rmSync(filepath, { force: true });
+  }
+});
+
 /**
  * Creates a browser command that takes screenshots.
  * The iframe wrapper CSS is already adjusted by prepareViewport before this
@@ -624,10 +633,12 @@ const createTakeScreenshot =
     }
 
     await fs.mkdir(path.dirname(filepath), { recursive: true });
-    await fs.writeFile(filepath, buffer);
+    // Registered before writing, so that an exit during the write still
+    // removes the partial file.
     if (isTemporaryScreenshotFilepath(filepath)) {
       writtenScreenshots.add(filepath);
     }
+    await fs.writeFile(filepath, buffer);
 
     return Buffer.from(buffer).toString('base64');
   };

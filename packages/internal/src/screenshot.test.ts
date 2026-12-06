@@ -1184,16 +1184,20 @@ describe('createScreenshotFunction', () => {
       const postCapture = vi.fn<NonNullable<Hook['postCapture']>>();
       const screenshotFn = createScreenshotFunction(mockAdapter);
 
-      await expect(
-        screenshotFn(
-          { id: 'page-1' },
-          { testId: 'test-1' },
-          {
-            flakiness: { retake: { retries: 3, interval: 0 } },
-            hooks: [{ postCapture }],
-          },
-        ),
-      ).rejects.toThrow(RetakeExceededError);
+      const result = screenshotFn(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        {
+          flakiness: { retake: { retries: 3, interval: 0 } },
+          hooks: [{ postCapture }],
+        },
+      );
+      await expect(result).rejects.toThrow(RetakeExceededError);
+      // The message names the story and the setting even though the
+      // temporary image was removed before the error was thrown again.
+      await expect(result).rejects.toThrow(
+        'Could not capture a stable screenshot of story "test-name" (test-id): no two consecutive captures matched in 3 captures, the count set by the `flakiness.retake.retries` option.',
+      );
 
       expect(mockAdapter.takeScreenshot).toHaveBeenCalledTimes(3);
       expect(moveScreenshot).not.toHaveBeenCalled();

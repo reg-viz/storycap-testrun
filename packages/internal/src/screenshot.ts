@@ -357,7 +357,7 @@ const TEMPORARY_FILENAME = /^\.storycap-[a-z0-9]+\.tmp$/;
  * system's 255-byte limit on a name.
  */
 const createTemporaryFilepath = (filepath: string): string =>
-  `${directoryOf(filepath)}.storycap-${Math.random().toString(36).slice(2, 10)}.tmp`;
+  `${directoryOf(filepath)}.storycap-${Math.random().toString(36).slice(2, 10).padEnd(8, '0')}.tmp`;
 
 /**
  * Returns whether `temporaryFilepath` has the shape of a temporary path for an

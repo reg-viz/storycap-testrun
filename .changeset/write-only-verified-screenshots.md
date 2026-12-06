@@ -16,7 +16,8 @@ output path only after two consecutive takes match. When the takes never
 match, a take fails, or the Vitest hook calling `screenshot()` times out, the
 temporary file is removed and the output path is left as it was. A temporary
 file the page could not remove, such as after a timeout in the last story of
-a test file, is removed when Vitest closes. A `postCapture` or
+a test file, is removed when Vitest closes, or when its process exits after
+Ctrl-C or SIGTERM. A `postCapture` or
 `teardown` hook that throws still fails the story after its image was saved.
 The image format is still chosen by the output path's extension.
 
