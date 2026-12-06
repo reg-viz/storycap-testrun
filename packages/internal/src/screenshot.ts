@@ -302,11 +302,16 @@ export const createScreenshotFunction = <
       hooks.push(adapter.createRemovalHook(params.remove));
     }
 
+    hooks.push(...opts.hooks);
+
+    // The mask reads element positions once in its preCapture, so it goes
+    // after the user hooks: a layout change they make there would otherwise
+    // leave the overlay where the element used to be.
     if (params.mask != null) {
       hooks.push(adapter.createMaskingHook(params.mask));
     }
 
-    const processor = createHookProcessor([...hooks, ...opts.hooks]);
+    const processor = createHookProcessor(hooks);
 
     try {
       // Runs before the hooks so that mask positions and user hooks read the
