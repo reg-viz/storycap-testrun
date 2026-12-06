@@ -300,6 +300,9 @@ The file's extension, in any case, selects the image format:
 
 Any other extension, or none, still writes PNG data, and the run prints a warning naming the first such file.
 
+> [!WARNING]
+> With Playwright 1.61 or earlier, a `.webp` file name makes the screenshot fail with `type: expected one of (png|jpeg)`. Earlier releases of this package wrote PNG data under such a name, so upgrade Playwright or rename the files when you update.
+
 When specifying a `string`, the following templates can be used:
 
 - `[id]`: Story ID
