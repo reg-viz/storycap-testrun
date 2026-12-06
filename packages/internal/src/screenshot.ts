@@ -131,7 +131,7 @@ export const resolveScreenshotOptions = <
  * option, key by key within `metrics` and `retake`. A key the story leaves
  * out or sets to `null` keeps the option's value.
  */
-export const mergeFlakinessParameters = (
+const mergeFlakinessParameters = (
   options: RequiredDeep<ScreenshotFlakinessOptions>,
   parameters: ScreenshotFlakinessParameters | null,
 ): RequiredDeep<ScreenshotFlakinessOptions> => {
