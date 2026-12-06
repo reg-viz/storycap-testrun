@@ -19,6 +19,23 @@ export type ScreenshotViewportConfig = {
 };
 
 /**
+ * Per-story override of the `flakiness` option of `screenshot()`. Each key set
+ * here replaces that key of the option; a key left out or `null` keeps the
+ * option's value.
+ */
+export type ScreenshotFlakinessParameters = {
+  metrics?: {
+    enabled?: boolean | null;
+    retries?: number | null;
+  } | null;
+  retake?: {
+    enabled?: boolean | null;
+    interval?: number | null;
+    retries?: number | null;
+  } | null;
+};
+
+/**
  * Optional parameters for controlling screenshot behavior
  */
 export type ScreenshotParameters = {
@@ -30,6 +47,7 @@ export type ScreenshotParameters = {
   omitBackground?: boolean | null;
   scale?: 'css' | 'device' | null;
   viewport?: ScreenshotViewportConfig | null;
+  flakiness?: ScreenshotFlakinessParameters | null;
 };
 
 /**
@@ -56,6 +74,7 @@ const defaultScreenshotParameters = {
   omitBackground: null,
   scale: null,
   viewport: null,
+  flakiness: null,
 } satisfies ScreenshotParameters;
 
 /**

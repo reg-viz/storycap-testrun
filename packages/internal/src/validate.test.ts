@@ -82,6 +82,42 @@ describe('validateScreenshotParameters', () => {
       parameters: { viewport },
       message: `${prefix(`screenshot.viewport.${key}`)}expected an integer from 1 to 10000000, got ${got}.`,
     })),
+    {
+      parameters: { flakiness: 'off' },
+      message: `${prefix('screenshot.flakiness')}expected an object with \`metrics\` and/or \`retake\`, got "off".`,
+    },
+    {
+      parameters: { flakiness: { metrics: false } },
+      message: `${prefix('screenshot.flakiness.metrics')}expected an object, got false.`,
+    },
+    {
+      parameters: { flakiness: { retake: [] } },
+      message: `${prefix('screenshot.flakiness.retake')}expected an object, got [].`,
+    },
+    {
+      parameters: { flakiness: { metrics: { enabled: 'false' } } },
+      message: `${prefix('screenshot.flakiness.metrics.enabled')}expected \`true\` or \`false\`, got "false".`,
+    },
+    {
+      parameters: { flakiness: { retake: { enabled: 0 } } },
+      message: `${prefix('screenshot.flakiness.retake.enabled')}expected \`true\` or \`false\`, got 0.`,
+    },
+    {
+      parameters: { flakiness: { metrics: { retries: '50' } } },
+      message: `${prefix('screenshot.flakiness.metrics.retries')}expected a number, got "50".`,
+    },
+    {
+      parameters: { flakiness: { retake: { retries: Number.NaN } } },
+      message: `${prefix('screenshot.flakiness.retake.retries')}expected a number, got NaN.`,
+    },
+    {
+      parameters: { flakiness: { retake: { interval: '100' } } },
+      message: `${prefix('screenshot.flakiness.retake.interval')}expected a number of milliseconds, 0 or more, got "100".`,
+    },
+    {
+      parameters: { flakiness: { retake: { interval: -1 } } },
+      message: `${prefix('screenshot.flakiness.retake.interval')}expected a number of milliseconds, 0 or more, got -1.`,
+    },
   ])('should reject $parameters', async ({ parameters, message }) => {
     const result = validateScreenshotParameters({ parameters, context });
 
@@ -116,6 +152,17 @@ describe('validateScreenshotParameters', () => {
       viewport: null,
     },
     { viewport: { height: 800 } },
+    {
+      flakiness: {
+        metrics: { enabled: false, retries: 50 },
+        retake: { enabled: true, interval: 0, retries: 3 },
+      },
+    },
+    { flakiness: null },
+    { flakiness: { metrics: null, retake: { retries: null, enabled: null } } },
+    // The minimum counts depend on the option the value is merged with, so
+    // they are checked after merging.
+    { flakiness: { metrics: { retries: 3 }, retake: { retries: 0 } } },
     // Custom hooks may read their own keys, so unknown keys are left alone.
     { skipp: true, fullpage: false, myHook: { anything: 1 } },
     // A skipped story is checked only for `skip`.
@@ -126,6 +173,7 @@ describe('validateScreenshotParameters', () => {
       viewport: '400x300',
       fullPage: 'false',
       omitBackground: 'yes',
+      flakiness: 'off',
     },
   ])('should accept %o', async (parameters) => {
     await expect(

@@ -2,7 +2,10 @@ import { describe, test, expect, vi, beforeEach } from 'vitest';
 import type { ScreenshotContext } from './context';
 import { RetakeExceededError } from './error';
 import type { ScreenshotHook } from './hook';
-import type { ScreenshotParameters } from './parameters';
+import type {
+  ScreenshotFlakinessParameters,
+  ScreenshotParameters,
+} from './parameters';
 import {
   resolveScreenshotOptions,
   resolveScreenshotFilename,
@@ -417,6 +420,111 @@ describe('createScreenshotFunction', () => {
     await screenshotFn({ id: 'page-1' }, { testId: 'test-1' }, { flakiness });
 
     expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
+  });
+
+  describe('when the story sets parameters.screenshot.flakiness', () => {
+    const run = async (
+      flakiness: ScreenshotFlakinessParameters | null,
+      options: ScreenshotOptions<MockPage, MockScreenshotContext>['flakiness'],
+    ) => {
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue({ flakiness });
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+      await screenshotFn(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        options == null ? {} : { flakiness: options },
+      );
+    };
+
+    test('should merge metrics over the option key by key', async () => {
+      await run({ metrics: { enabled: false } }, { metrics: { retries: 50 } });
+
+      expect(mockAdapter.waitForStable).toHaveBeenCalledWith(
+        { id: 'page-1' },
+        expect.anything(),
+        { enabled: false, retries: 50 },
+      );
+    });
+
+    test('should merge retake over the option key by key', async () => {
+      const hashes = ['a', 'b', 'b'];
+      mockAdapter.createHash = vi
+        .fn<Adapter['createHash']>()
+        .mockImplementation(async () => hashes.shift() ?? 'b');
+
+      // Two captures that differ use up the story's 2 retries, so it fails
+      // before the third capture that the option's 5 would have allowed.
+      await expect(
+        run(
+          { retake: { retries: 2 } },
+          { retake: { retries: 5, interval: 0 } },
+        ),
+      ).rejects.toThrow(RetakeExceededError);
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalledTimes(2);
+    });
+
+    test('should keep the option for keys set to null', async () => {
+      await run(
+        { metrics: { enabled: null, retries: null }, retake: null },
+        { metrics: { enabled: false, retries: 50 } },
+      );
+
+      expect(mockAdapter.waitForStable).toHaveBeenCalledWith(
+        { id: 'page-1' },
+        expect.anything(),
+        { enabled: false, retries: 50 },
+      );
+    });
+
+    test('should capture once when the story turns retake off', async () => {
+      mockAdapter.createHash = vi
+        .fn<Adapter['createHash']>()
+        .mockImplementation(async () => String(Math.random()));
+
+      await run({ retake: { enabled: false } }, undefined);
+
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([
+      {
+        flakiness: { retake: { retries: 1 } },
+        options: undefined,
+        got: 1,
+      },
+      // The option's count is checked as merged with the story's value too.
+      {
+        flakiness: { retake: { enabled: true } },
+        options: { retake: { enabled: false, retries: 0 } },
+        got: 0,
+      },
+    ])(
+      'should reject the merged retake count $flakiness over $options',
+      async ({ flakiness, options, got }) => {
+        await expect(run(flakiness, options)).rejects.toThrow(
+          `\`flakiness.retake.retries\` must be 2 or more, got ${got}.`,
+        );
+        expect(mockAdapter.waitForStable).not.toHaveBeenCalled();
+        expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+      },
+    );
+
+    test('should accept a small option count that the story turns off', async () => {
+      await run({ retake: { enabled: false } }, { retake: { retries: 1 } });
+
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalledTimes(1);
+    });
+
+    test('should reject a value of the wrong type before any capture step', async () => {
+      await expect(
+        run({ retake: { retries: '3' } } as never, undefined),
+      ).rejects.toThrow(
+        'Invalid `screenshot.flakiness.retake.retries` parameter in story "test-name" (test-id): expected a number, got "3".',
+      );
+      expect(mockAdapter.waitForStable).not.toHaveBeenCalled();
+    });
   });
 
   test('should skip screenshot when parameters.skip is true', async () => {

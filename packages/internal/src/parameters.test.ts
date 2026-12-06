@@ -15,6 +15,7 @@ describe('resolveScreenshotParameters', () => {
       omitBackground: null,
       scale: null,
       viewport: null,
+      flakiness: null,
     });
   });
 
@@ -34,6 +35,7 @@ describe('resolveScreenshotParameters', () => {
       omitBackground: null,
       scale: null,
       viewport: null,
+      flakiness: null,
     });
   });
 
@@ -105,6 +107,7 @@ describe('resolveScreenshotParameters', () => {
       omitBackground: null,
       scale: null,
       viewport: null,
+      flakiness: null,
     });
   });
 
@@ -122,6 +125,7 @@ describe('resolveScreenshotParameters', () => {
       omitBackground: null,
       scale: 'css',
       viewport: null,
+      flakiness: null,
     });
   });
 

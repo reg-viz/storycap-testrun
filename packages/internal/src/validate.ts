@@ -229,6 +229,65 @@ export const validateScreenshotParameters = async ({
       }
     }
   }
+
+  // Only the types are checked here: the minimum retry counts depend on the
+  // option the story's value is merged with, so they are checked on the
+  // merged value.
+  const { flakiness } = parameters;
+  if (flakiness != null) {
+    if (!isPlainObject(flakiness)) {
+      throw invalidParameter({
+        context,
+        name: 'flakiness',
+        expected: 'an object with `metrics` and/or `retake`',
+        value: flakiness,
+      });
+    }
+    for (const group of ['metrics', 'retake'] as const) {
+      const options = flakiness[group];
+      if (options == null) {
+        continue;
+      }
+      const name = `flakiness.${group}`;
+      if (!isPlainObject(options)) {
+        throw invalidParameter({
+          context,
+          name,
+          expected: 'an object',
+          value: options,
+        });
+      }
+      const { enabled, retries, interval } = options;
+      assertBoolean(`${name}.enabled`, enabled);
+      if (
+        retries != null &&
+        !(typeof retries === 'number' && !Number.isNaN(retries))
+      ) {
+        throw invalidParameter({
+          context,
+          name: `${name}.retries`,
+          expected: 'a number',
+          value: retries,
+        });
+      }
+      if (
+        group === 'retake' &&
+        interval != null &&
+        !(
+          typeof interval === 'number' &&
+          Number.isFinite(interval) &&
+          interval >= 0
+        )
+      ) {
+        throw invalidParameter({
+          context,
+          name: `${name}.interval`,
+          expected: 'a number of milliseconds, 0 or more',
+          value: interval,
+        });
+      }
+    }
+  }
 };
 
 // Retake returns once two consecutive captures hash the same.
