@@ -2,6 +2,7 @@ import { describe, test, expect, vi, beforeEach } from 'vitest';
 import type { ScreenshotContext } from './context';
 import { RetakeExceededError } from './error';
 import type { ScreenshotHook } from './hook';
+import type { ScreenshotParameters } from './parameters';
 import {
   resolveScreenshotOptions,
   resolveScreenshotFilename,
@@ -381,6 +382,90 @@ describe('createScreenshotFunction', () => {
     await screenshotFn(mockPage, mockContext);
 
     expect(mockAdapter.createMaskingHook).toHaveBeenCalledWith(maskConfig);
+  });
+
+  // Story parameters come from story files, which are often plain JS, so the
+  // casts stand for values the type no longer accepts.
+  test.each([
+    {
+      mask: { color: '#00ff00' } as unknown as NonNullable<
+        ScreenshotParameters['mask']
+      >,
+      message:
+        'Invalid `screenshot.mask` parameter in story "test-name" (test-id): expected a non-empty selector, got {"color":"#00ff00"}. Storybook merges a story\'s `mask` object with an object `mask` from the meta, but replaces a string one, so give the object its own `selector`. To turn off an inherited mask, set `mask: null`.',
+    },
+    {
+      mask: '',
+      message:
+        'Invalid `screenshot.mask` parameter in story "test-name" (test-id): expected a non-empty selector, got "". To turn off an inherited mask, set `mask: null`.',
+    },
+    {
+      mask: '  ',
+      message:
+        'Invalid `screenshot.mask` parameter in story "test-name" (test-id): expected a non-empty selector, got "  ".',
+    },
+    {
+      mask: { selector: '', color: '#00ff00' },
+      message:
+        'Invalid `screenshot.mask` parameter in story "test-name" (test-id): expected a non-empty selector, got {"selector":"","color":"#00ff00"}.',
+    },
+    {
+      mask: {
+        selector: undefined,
+        color: '#00ff00',
+      } as unknown as NonNullable<ScreenshotParameters['mask']>,
+      message:
+        'Invalid `screenshot.mask` parameter in story "test-name" (test-id): expected a non-empty selector, got {"color":"#00ff00"}.',
+    },
+  ])(
+    'should reject mask $mask before any capture step runs',
+    async ({ mask, message }) => {
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue({ mask });
+      const prepareCapture = vi
+        .fn<NonNullable<Adapter['prepareCapture']>>()
+        .mockResolvedValue(undefined);
+      mockAdapter.prepareCapture = prepareCapture;
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      const result = screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+      await expect(result).rejects.toThrow(TypeError);
+      await expect(result).rejects.toThrow(message);
+
+      expect(mockAdapter.createMaskingHook).not.toHaveBeenCalled();
+      expect(prepareCapture).not.toHaveBeenCalled();
+      expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+    },
+  );
+
+  test('should not reject a mask without selector for a skipped story', async () => {
+    mockAdapter.getParameters = vi
+      .fn<NonNullable<Adapter['getParameters']>>()
+      .mockResolvedValue({ skip: true, mask: '' });
+
+    const screenshotFn = createScreenshotFunction(mockAdapter);
+
+    await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+
+    expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+  });
+
+  test('should mask with the default color when mask has only a selector', async () => {
+    mockAdapter.getParameters = vi
+      .fn<NonNullable<Adapter['getParameters']>>()
+      .mockResolvedValue({ mask: { selector: '.mask' } });
+
+    const screenshotFn = createScreenshotFunction(mockAdapter);
+
+    await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+
+    expect(mockAdapter.createMaskingHook).toHaveBeenCalledWith({
+      selector: '.mask',
+      color: '#ff00ff',
+    });
+    expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
   });
 
   test('should place masks after user preCapture and remove them before user postCapture', async () => {

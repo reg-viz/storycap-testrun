@@ -288,10 +288,12 @@ The delay in milliseconds before capturing the screenshot. Waits after completin
 
 ### `mask`
 
-**Type:** `string | { selector: string; color: string }`  
+**Type:** `string | { selector: string; color?: string } | null`  
 **Default:** None
 
-Masks elements corresponding to the CSS selector with a rectangle. Useful for hiding elements that inevitably differ in content with each render.
+Masks elements corresponding to the CSS selector with a rectangle. Useful for hiding elements that inevitably differ in content with each render. `color` defaults to `#ff00ff`.
+
+A `mask` without a selector, such as `''` or `{ color: '#00ff00' }`, fails the capture with a `TypeError`. Storybook replaces a string `mask` from the meta with a story's `mask` object instead of merging them, so an object that changes only `color` still needs its `selector`. Write `selector` in every `mask` object, the meta's included: the `ScreenshotParameters` type requires it even where Storybook would merge it in from an object `mask` on the meta. Set `mask: null` to turn off a mask from the meta.
 
 ### `remove`
 
