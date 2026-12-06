@@ -61,6 +61,23 @@ describe('resolveScreenshotParameters', () => {
     });
   });
 
+  test.each([null, undefined])(
+    'should use the default color for a mask color of %s',
+    (color) => {
+      const result = resolveScreenshotParameters({
+        mask: {
+          selector: '.custom-selector',
+          color: color as unknown as string,
+        },
+      });
+
+      expect(result.mask).toEqual({
+        selector: '.custom-selector',
+        color: '#ff00ff',
+      });
+    },
+  );
+
   test('should require selector in a mask object', () => {
     const colorOnly: ScreenshotParameters = {
       // @ts-expect-error -- a mask object without selector fails at capture

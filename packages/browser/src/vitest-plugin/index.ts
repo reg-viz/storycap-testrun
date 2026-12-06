@@ -49,6 +49,9 @@ export type RestoreViewportResult = Promise<void>;
 export type ResetPointerParams = [];
 export type ResetPointerResult = Promise<void>;
 
+export type WarnParams = [message: string];
+export type WarnResult = Promise<void>;
+
 type FrameStyles = {
   iframe: string | null;
   wrapper: string | null;
@@ -220,6 +223,25 @@ const resetPointer: BrowserCommand<ResetPointerParams> = async (
   context,
 ): ResetPointerResult => {
   await context.page.mouse.move(-1, -1);
+};
+
+// Module scope, so a story captured by several projects (one plugin instance
+// each) or in several test files warns once.
+const warned = new Set<string>();
+
+/**
+ * Prints a warning from the browser once per run. Vitest's default reporter
+ * drops what a passing test writes to the console, so the browser cannot
+ * print it there itself.
+ */
+const warn: BrowserCommand<WarnParams> = async (
+  _context,
+  message,
+): WarnResult => {
+  if (!warned.has(message)) {
+    warned.add(message);
+    console.warn(message);
+  }
 };
 
 /**
@@ -489,10 +511,17 @@ export default function vitestStorycapPluginOptions(
               __storycap_prepareViewport: createPrepareViewport(opts.viewport),
               __storycap_restoreViewport: restoreViewport,
               __storycap_resetPointer: resetPointer,
+              __storycap_warn: warn,
             },
           },
         },
       };
+    },
+    // Watch mode keeps this module loaded, and each rerun is a run of its own.
+    configureVitest({ vitest }) {
+      vitest.onTestsRerun(() => {
+        warned.clear();
+      });
     },
   };
 }

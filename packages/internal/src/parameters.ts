@@ -78,6 +78,9 @@ export const resolveScreenshotParameters = (
           : {
               ...defaultScreenshotMaskConfig,
               ...parameters.mask,
+              // A plain JS story file can write `color: undefined` or `null`,
+              // which the spread would carry over the default.
+              color: parameters.mask.color ?? defaultScreenshotMaskConfig.color,
             }
         : null,
   };

@@ -9,6 +9,10 @@ import type {
 } from './parameters';
 import { resolveScreenshotParameters } from './parameters';
 import { sleep, type RequiredDeep } from './utility';
+import {
+  validateRetakeOptions,
+  validateScreenshotParameters,
+} from './validate';
 
 /**
  * Configuration for screenshot output directory and filename
@@ -119,56 +123,6 @@ export const resolveScreenshotOptions = <
       ...options.image,
     },
   };
-};
-
-// Retake returns once two consecutive captures hash the same.
-const MIN_RETAKE_RETRIES = 2;
-
-/**
- * Rejects a retake count that can never get two equal captures, so the error
- * names the minimum and how to turn retake off instead of every capture failing
- * with `RetakeExceededError`.
- */
-const assertValidRetakeOptions = (
-  retake: RequiredDeep<ScreenshotRetakeOptions>,
-): void => {
-  // The retake loop runs `Math.ceil(retries)` times, so 1.5 still works.
-  if (retake.enabled && !(Math.ceil(retake.retries) >= MIN_RETAKE_RETRIES)) {
-    throw new RangeError(
-      `\`flakiness.retake.retries\` must be ${MIN_RETAKE_RETRIES} or more, got ${retake.retries}. Retake compares two consecutive captures, so it needs at least ${MIN_RETAKE_RETRIES}. To capture once without comparing, set \`flakiness.retake.enabled\` to \`false\`.`,
-    );
-  }
-};
-
-/**
- * Rejects a `mask` without a selector, so the error names the story and its
- * `mask` instead of the selector engine failing with "The provided selector is empty".
- * Checks the value after Storybook merged meta and story parameters, so untyped
- * story files that split an object `mask` between meta and story keep working.
- */
-const assertValidMask = ({
-  context,
-  raw,
-  mask,
-}: {
-  context: ScreenshotContext;
-  raw: ScreenshotParameters['mask'];
-  mask: ScreenshotMaskConfig | null;
-}): void => {
-  // Story files are often plain JS, so `selector` may not be a string at all.
-  const selector: unknown = mask?.selector;
-  if (
-    mask != null &&
-    (typeof selector !== 'string' || selector.trim() === '')
-  ) {
-    const hint =
-      typeof raw === 'object'
-        ? " Storybook merges a story's `mask` object with an object `mask` from the meta, but replaces a string one, so give the object its own `selector`."
-        : '';
-    throw new TypeError(
-      `Invalid \`screenshot.mask\` parameter in story "${context.name}" (${context.id}): expected a non-empty selector, got ${JSON.stringify(raw)}.${hint} To turn off an inherited mask, set \`mask: null\`.`,
-    );
-  }
 };
 
 /**
@@ -356,6 +310,32 @@ export type ScreenshotAdapter<
   ) => ScreenshotHook<Page, SContext>;
 
   /**
+   * Returns whether the page accepts `color` as the background of a mask box.
+   * Without it, a `mask` color is checked only to be a non-empty string.
+   */
+  isValidMaskColor?: (page: Page, color: string) => Promise<boolean> | boolean;
+
+  /**
+   * Returns whether the page parses `selector` as a CSS selector.
+   * Without it, `mask` and `remove` selectors are checked only to be non-empty strings.
+   */
+  isValidSelector?: (
+    page: Page,
+    selector: string,
+  ) => Promise<boolean> | boolean;
+
+  /**
+   * Counts the elements matching `selector`, to warn when a `mask` or
+   * `remove` selector matches nothing. Without it or `warn`, no warning is given.
+   */
+  countElements?: (page: Page, selector: string) => Promise<number> | number;
+
+  /**
+   * Prints a warning where the test run shows it, once per run for the same message.
+   */
+  warn?: (message: string) => Promise<void> | void;
+
+  /**
    * Prepares the capture environment before hooks run (e.g., adjust viewport/iframe).
    * Called before hooks.setup() so that all user hooks see the correct layout.
    * `viewport` carries the per-story viewport override, if any.
@@ -405,6 +385,22 @@ const runUntilAborted = async <T>(
 };
 
 /**
+ * Describes a `mask` or `remove` selector that matched no element. It is a
+ * warning rather than an error, since some stories render the element only
+ * under some conditions.
+ */
+const noMatchMessage = ({
+  context,
+  name,
+  selector,
+}: {
+  context: ScreenshotContext;
+  name: 'mask' | 'remove';
+  selector: string;
+}): string =>
+  `The \`screenshot.${name}\` selector ${JSON.stringify(selector)} in story "${context.name}" (${context.id}) matched no element, so nothing was ${name === 'mask' ? 'masked' : 'removed'}.`;
+
+/**
  * Creates screenshot function that orchestrates the complete capture workflow with hooks and options
  * TODO: unit test
  */
@@ -423,21 +419,54 @@ export const createScreenshotFunction = <
     const ctx = adapter.createContext(context);
     const opts = resolveScreenshotOptions(options);
     const rawParams = await adapter.getParameters(page, context);
+    const { isValidMaskColor, isValidSelector, countElements, warn } = adapter;
+    await validateScreenshotParameters({
+      parameters: rawParams,
+      context: ctx,
+      isValidMaskColor:
+        isValidMaskColor && ((color) => isValidMaskColor(page, color)),
+      isValidSelector:
+        isValidSelector && ((selector) => isValidSelector(page, selector)),
+    });
     const params = resolveScreenshotParameters(rawParams);
 
     if (params.skip) {
       return;
     }
 
-    assertValidRetakeOptions(opts.flakiness.retake);
-    assertValidMask({ context: ctx, raw: rawParams.mask, mask: params.mask });
+    validateRetakeOptions(opts.flakiness.retake);
 
     const builtInHooks: ScreenshotHook<Page, Context>[] = [
       adapter.createAnimationsHook(),
     ];
 
-    if (params.remove != null) {
-      builtInHooks.push(adapter.createRemovalHook(params.remove));
+    const { remove } = params;
+    if (remove != null) {
+      if (countElements != null && warn != null) {
+        // The removal hook runs in setup and again in preCapture, so an
+        // element that renders late is removed too; counting before both
+        // keeps the first removal from hiding a match.
+        let matched = false;
+        const count = async (p: Page) => {
+          matched ||= (await countElements(p, remove)) > 0;
+        };
+        builtInHooks.push({
+          setup: count,
+          preCapture: async (p, c) => {
+            await count(p);
+            if (!matched) {
+              await warn(
+                noMatchMessage({
+                  context: c,
+                  name: 'remove',
+                  selector: remove,
+                }),
+              );
+            }
+          },
+        });
+      }
+      builtInHooks.push(adapter.createRemovalHook(remove));
     }
 
     // The mask reads element positions once in its preCapture, so only that
@@ -457,6 +486,22 @@ export const createScreenshotFunction = <
     const providedSignal = adapter.getSignal?.(context);
     const signal = providedSignal?.aborted ? undefined : providedSignal;
 
+    const { mask } = params;
+    if (mask != null && countElements != null && warn != null) {
+      hooks.push({
+        preCapture: async (p, c) => {
+          if ((await countElements(p, mask.selector)) === 0) {
+            await warn(
+              noMatchMessage({
+                context: c,
+                name: 'mask',
+                selector: mask.selector,
+              }),
+            );
+          }
+        },
+      });
+    }
     if (placeMask != null) {
       hooks.push({
         preCapture: async (p, c) => {
