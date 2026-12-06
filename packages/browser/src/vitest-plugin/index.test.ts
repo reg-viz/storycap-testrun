@@ -47,7 +47,7 @@ describe('__storycap_prepareViewport', () => {
     });
     const context = createMockContext({ width: 1280, height: 720 });
 
-    await commands.__storycap_prepareViewport(context);
+    await commands.__storycap_prepareViewport(context, {});
 
     expect(context.page.setViewportSize).toHaveBeenCalledWith({
       width: 1366,
@@ -62,8 +62,10 @@ describe('__storycap_prepareViewport', () => {
     const context = createMockContext({ width: 1366, height: 600 });
 
     await commands.__storycap_prepareViewport(context, {
-      width: 375,
-      height: 800,
+      viewport: {
+        width: 375,
+        height: 800,
+      },
     });
 
     expect(context.page.setViewportSize).toHaveBeenCalledWith({
@@ -78,7 +80,9 @@ describe('__storycap_prepareViewport', () => {
     });
     const context = createMockContext({ width: 1366, height: 600 });
 
-    await commands.__storycap_prepareViewport(context, { height: 800 });
+    await commands.__storycap_prepareViewport(context, {
+      viewport: { height: 800 },
+    });
 
     expect(context.page.setViewportSize).toHaveBeenCalledWith({
       width: 1366,
@@ -90,7 +94,9 @@ describe('__storycap_prepareViewport', () => {
     const commands = getCommands();
     const context = createMockContext({ width: 1280, height: 720 });
 
-    await commands.__storycap_prepareViewport(context, { height: 800 });
+    await commands.__storycap_prepareViewport(context, {
+      viewport: { height: 800 },
+    });
 
     expect(context.page.setViewportSize).toHaveBeenCalledWith({
       width: 1280,
@@ -104,9 +110,113 @@ describe('__storycap_prepareViewport', () => {
     });
     const context = createMockContext({ width: 1366, height: 600 });
 
-    await commands.__storycap_prepareViewport(context, { height: 600 });
+    await commands.__storycap_prepareViewport(context, {
+      viewport: { height: 600 },
+    });
 
     expect(context.page.setViewportSize).not.toHaveBeenCalled();
+  });
+
+  describe('with the storybookViewport option', () => {
+    const storybookViewport = { width: 320, height: 568 };
+
+    test("Storybook's viewport wins over the plugin viewport", async () => {
+      const commands = getCommands({
+        viewport: { width: 1280, height: 720 },
+        storybookViewport: true,
+      });
+      const context = createMockContext({ width: 1280, height: 720 });
+
+      await commands.__storycap_prepareViewport(context, { storybookViewport });
+
+      expect(context.page.setViewportSize).toHaveBeenCalledWith(
+        storybookViewport,
+      );
+      expect(context.page.evaluate).toHaveBeenCalledWith(expect.any(Function), {
+        w: 320,
+        h: 568,
+      });
+    });
+
+    test("a partial per-story override wins over Storybook's viewport", async () => {
+      const commands = getCommands({
+        viewport: { width: 1280, height: 720 },
+        storybookViewport: true,
+      });
+      const context = createMockContext({ width: 1280, height: 720 });
+
+      await commands.__storycap_prepareViewport(context, {
+        viewport: { width: 500 },
+        storybookViewport,
+      });
+
+      expect(context.page.setViewportSize).toHaveBeenCalledWith({
+        width: 500,
+        height: 568,
+      });
+    });
+
+    test('a story without a Storybook viewport uses the plugin viewport', async () => {
+      const commands = getCommands({
+        viewport: { width: 1366, height: 600 },
+        storybookViewport: true,
+      });
+      const context = createMockContext({ width: 1280, height: 720 });
+
+      await commands.__storycap_prepareViewport(context, {
+        viewport: null,
+        storybookViewport: null,
+      });
+
+      expect(context.page.setViewportSize).toHaveBeenCalledWith({
+        width: 1366,
+        height: 600,
+      });
+    });
+
+    test('resizes a context without a viewport of its own', async () => {
+      const commands = getCommands({ storybookViewport: true });
+      const context = createMockContext(null);
+
+      await commands.__storycap_prepareViewport(context, { storybookViewport });
+
+      expect(context.page.setViewportSize).toHaveBeenCalledWith(
+        storybookViewport,
+      );
+    });
+
+    test('restoreViewport undoes the resize', async () => {
+      const commands = getCommands({
+        viewport: { width: 1280, height: 720 },
+        storybookViewport: true,
+      });
+      const context = createMockContext({ width: 1280, height: 720 });
+
+      await commands.__storycap_prepareViewport(context, { storybookViewport });
+      await commands.__storycap_restoreViewport(context);
+
+      expect(context.page.setViewportSize).toHaveBeenLastCalledWith({
+        width: 1280,
+        height: 720,
+      });
+    });
+  });
+
+  test("ignores Storybook's viewport without the storybookViewport option", async () => {
+    const commands = getCommands({
+      viewport: { width: 1280, height: 720 },
+    });
+    const context = createMockContext({ width: 1280, height: 720 });
+
+    await commands.__storycap_prepareViewport(context, {
+      storybookViewport: { width: 320, height: 568 },
+    });
+
+    expect(context.page.setViewportSize).not.toHaveBeenCalled();
+    expect(context.page.evaluate).toHaveBeenCalledWith(expect.any(Function), {
+      w: 1280,
+      h: 720,
+    });
   });
 
   test('a rejected resize does not leak into the next capture on the page', async () => {
@@ -128,13 +238,17 @@ describe('__storycap_prepareViewport', () => {
     );
 
     await expect(
-      commands.__storycap_prepareViewport(context, { width: -100 }),
+      commands.__storycap_prepareViewport(context, {
+        viewport: { width: -100 },
+      }),
     ).rejects.toThrow('Screen width and height values must be positive');
     await commands.__storycap_restoreViewport(context);
 
     expect(context.page.viewportSize()).toEqual({ width: 1280, height: 720 });
 
-    await commands.__storycap_prepareViewport(context, { width: 400 });
+    await commands.__storycap_prepareViewport(context, {
+      viewport: { width: 400 },
+    });
     await commands.__storycap_restoreViewport(context);
 
     expect(context.page.setViewportSize).toHaveBeenLastCalledWith({
@@ -152,7 +266,9 @@ describe('__storycap_prepareViewport', () => {
       .mockRejectedValueOnce(new Error('page closed'));
 
     await expect(
-      commands.__storycap_prepareViewport(context, { width: -100 }),
+      commands.__storycap_prepareViewport(context, {
+        viewport: { width: -100 },
+      }),
     ).rejects.toThrow('rejected size');
   });
 
@@ -162,7 +278,9 @@ describe('__storycap_prepareViewport', () => {
     });
     const context = createMockContext({ width: 1366, height: 600 });
 
-    await commands.__storycap_prepareViewport(context, { height: 800 });
+    await commands.__storycap_prepareViewport(context, {
+      viewport: { height: 800 },
+    });
     await commands.__storycap_restoreViewport(context);
 
     expect(context.page.setViewportSize).toHaveBeenLastCalledWith({
@@ -177,7 +295,7 @@ describe('__storycap_prepareViewport', () => {
     });
     const context = createMockContext({ width: 1366, height: 600 });
 
-    await commands.__storycap_prepareViewport(context);
+    await commands.__storycap_prepareViewport(context, {});
 
     // Rewriting the iframe inline style re-rasterizes its content and changes
     // image resampling, so an iframe that already has the capture size is not touched.
@@ -209,7 +327,9 @@ describe('__storycap_prepareViewport', () => {
     });
     const context = createMockContext({ width: 1366, height: 600 });
 
-    await commands.__storycap_prepareViewport(context, { height: 800 });
+    await commands.__storycap_prepareViewport(context, {
+      viewport: { height: 800 },
+    });
 
     expect(context.page.evaluate).toHaveBeenCalledWith(expect.any(Function), {
       w: 1366,
@@ -250,7 +370,9 @@ describe('__storycap_prepareViewport', () => {
     });
     const context = createMockContext({ width: 1366, height: 600 });
 
-    await commands.__storycap_prepareViewport(context, { height: 800 });
+    await commands.__storycap_prepareViewport(context, {
+      viewport: { height: 800 },
+    });
     await commands.__storycap_restoreViewport(context);
 
     const [fn, styles] = context.page.evaluate.mock.calls[1];

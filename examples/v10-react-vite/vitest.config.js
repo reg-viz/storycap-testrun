@@ -19,7 +19,7 @@ const screenshotFile = (context) =>
     `${context.name}.png`,
   );
 
-const project = ({ name, viewport, dir, contextOptions }) =>
+const project = ({ name, viewport, storybookViewport, dir, contextOptions }) =>
   defineProject({
     extends: true,
     plugins: [
@@ -32,6 +32,7 @@ const project = ({ name, viewport, dir, contextOptions }) =>
       }),
       storycap({
         viewport,
+        storybookViewport,
         output: {
           ...(dir != null && {
             dir: path.join(process.cwd(), '__screenshots__', dir),
@@ -64,6 +65,8 @@ export default defineConfig({
       project({
         name: 'storybook',
         viewport: { width: 1280, height: 720 },
+        // Changes only the images of stories that set a Storybook viewport.
+        storybookViewport: true,
       }),
       // A viewport larger than the Playwright context viewport, and a scale
       // factor other than 1, are the two configurations where a capture can be

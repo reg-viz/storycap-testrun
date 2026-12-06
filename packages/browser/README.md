@@ -148,7 +148,7 @@ import { afterEach, beforeEach } from 'vitest';
 import { page } from 'vitest/browser';
 
 // Sizes the iframe while the test body runs. The captured image uses the
-// storycap plugin's viewport option instead.
+// storycap plugin's viewport option instead (see `storybookViewport`).
 beforeEach(async () => {
   await page.viewport(1280, 720);
 });
@@ -173,9 +173,9 @@ Leave it out on Storybook 10.3 and later: `@storybook/addon-vitest` applies the 
 
 **`beforeEach` with `page.viewport()`**
 
-`page.viewport()` sizes the Vitest iframe while your test body runs, so it is what play functions and interaction assertions see. It does not decide the screenshot dimensions: immediately before capturing, storycap lays the story out at the plugin's `viewport` size, and the image is taken at that size.
+`page.viewport()` sizes the Vitest iframe while your test body runs, so it is what play functions and interaction assertions see. It does not decide the screenshot dimensions: immediately before capturing, storycap lays the story out at the plugin's `viewport` size, and the image is taken at that size. To capture a story at the viewport Storybook sets for it instead, see [`storybookViewport`](#storybookviewport); with that option, the frame size at the end of the test body decides the image size of such a story.
 
-Set it when a play function depends on the viewport. Otherwise the captured image size is controlled by the plugin's `viewport` option, optionally overridden per story with the [`viewport` parameter](#viewport-1).
+Set it when a play function depends on the viewport. Otherwise the captured image size is controlled by the plugin's `viewport` option, or the Storybook viewport with `storybookViewport`, optionally overridden per story with the [`viewport` parameter](#viewport-1).
 
 **`afterEach` with `screenshot()`**
 
@@ -246,6 +246,7 @@ The plugin bridges Vitest's test execution with screenshot capture, providing th
 type VitestStorycapPluginOptions = {
   output?: ScreenshotOutputOptions<BrowserScreenshotContext>;
   viewport?: { width: number; height: number };
+  storybookViewport?: boolean;
 };
 ```
 
@@ -274,13 +275,47 @@ browser: {
 ```
 
 > [!NOTE]
-> `page.viewport()` from `vitest/browser` does not change this size. It sizes the Vitest iframe during the test body only.
+> `page.viewport()` from `vitest/browser` does not change this size. It sizes the Vitest iframe during the test body only. With [`storybookViewport`](#storybookviewport), the frame size of a story that has a Storybook viewport is used instead.
 
 > [!TIP]
 > Individual stories can override these dimensions with the per-story [`viewport` parameter](#viewport-1).
 
 > [!WARNING]
 > When the Playwright context has no viewport of its own — `contextOptions: { viewport: null }` — the resize is one-way: Playwright cannot turn viewport emulation back off, so the page keeps this size for the rest of the run. Give the context a viewport as above to avoid it.
+
+##### `storybookViewport`
+
+**Type:** `boolean`  
+**Default:** `false`
+
+Captures a story at the viewport Storybook renders it in, for stories that set one. `@storybook/addon-vitest` sizes the frame to that viewport before the story runs, and without this option storycap resizes it to the plugin's `viewport` before the capture, so the image shows a layout at one size with values that the story read at another, such as `window.innerWidth`.
+
+```javascript
+storycap({
+  viewport: { width: 1280, height: 720 },
+  storybookViewport: true,
+});
+```
+
+```javascript
+// "Small mobile": captured at 320x568
+export const Mobile = {
+  globals: { viewport: { value: 'mobile1', isRotated: false } },
+};
+```
+
+A story has a Storybook viewport when `@storybook/addon-vitest` applies one to it: the `viewport` global (`globals.viewport.value`), or else `parameters.viewport.defaultViewport` on Storybook 9 and 10, unless `parameters.viewport.disable` is set. The image takes the size of the frame addon-vitest set. A viewport that addon-vitest does not apply, such as a name it does not know, leaves the frame at its 1200x900 default, and the story is captured at the plugin's `viewport`; so is a story whose viewport is exactly 1200x900. The frame is read as `screenshot()` starts, so in a story that has a Storybook viewport, a `page.viewport()` call in its play function decides the image size too.
+
+> [!WARNING]
+> The same one-way caveat as the plugin's `viewport` option applies: when the Playwright context has no viewport of its own (`contextOptions: { viewport: null }`), the first story captured at a Storybook viewport turns on viewport emulation, and the page keeps that size for the rest of the run, so later stories without a viewport option of their own are captured at it. Set the plugin's `viewport`, or give the context a viewport, to avoid it.
+
+The size is chosen in this order:
+
+1. The story's [`viewport` parameter](#viewport-1). A dimension it leaves out comes from the next step.
+2. The Storybook viewport.
+3. The plugin's `viewport` option, then the Playwright context viewport.
+
+A `defaultViewport` set in `.storybook/preview` applies to every story, so turning this option on changes the images of all of them.
 
 ##### `output.dir`
 
@@ -629,7 +664,7 @@ The screenshot resolution scale. `'css'` produces screenshots at CSS pixel dimen
 **Type:** `{ width?: number; height?: number }`
 **Default:** None
 
-Overrides the viewport the screenshot is captured at, for this story only. Both dimensions are optional — an omitted dimension falls back to the plugin's `viewport` option (or the Playwright context viewport when the plugin option is not set). Useful for stories such as dialogs that do not fit into the globally configured viewport.
+Overrides the viewport the screenshot is captured at, for this story only. Both dimensions are optional — an omitted dimension falls back to the story's Storybook viewport with the [`storybookViewport`](#storybookviewport) plugin option, otherwise to the plugin's `viewport` option (or the Playwright context viewport when the plugin option is not set). Useful for stories such as dialogs that do not fit into the globally configured viewport.
 
 Each dimension you set must be an integer from 1 to 10000000. Any other value fails that story with an error naming the story and the parameter. Later stories are not affected.
 
@@ -678,7 +713,7 @@ export const LoopingVideo = {
 
 `screenshot()` captures a story in these steps:
 
-1. Resizes the page to the plugin's [`viewport`](#viewport) option, or to the story's [`viewport` parameter](#viewport-1).
+1. Resizes the page to the plugin's [`viewport`](#viewport) option, to the story's Storybook viewport with [`storybookViewport`](#storybookviewport), or to the story's [`viewport` parameter](#viewport-1).
 2. `setup`: the built-in hooks end CSS animations and remove the elements matching the `remove` parameter, then your hooks run in the order of `hooks`.
 3. Waits for the page to load and settle ([`flakiness.metrics`](#flakinessmetricsenabled) in Chromium), then for the [`delay`](#delay) parameter.
 4. `preCapture`: the built-in hook removes the `remove` elements again, your hooks run, and then the built-in hook places the [`mask`](#mask) boxes.
