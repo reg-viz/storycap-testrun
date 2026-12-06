@@ -85,6 +85,12 @@ const clipRect = (
   };
 };
 
+const removeMasks = async () => {
+  document.querySelectorAll('x-storycap-mask').forEach((el) => {
+    el.remove();
+  });
+};
+
 /**
  * Creates hook that overlays colored masks on elements matching the selector
  */
@@ -131,9 +137,7 @@ export const createMaskingHook = (
     });
   },
 
-  postCapture: async () => {
-    document.querySelectorAll('x-storycap-mask').forEach((el) => {
-      el.remove();
-    });
-  },
+  postCapture: removeMasks,
+
+  teardown: removeMasks,
 });

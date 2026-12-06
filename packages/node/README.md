@@ -212,16 +212,33 @@ export type NodeScreenshotHook = {
     context: NodeScreenshotContext,
     filepath: string,
   ) => Promise<void>;
+  teardown?: (page: Page, context: NodeScreenshotContext) => Promise<void>;
 };
 ```
 
 Each is executed in the following lifecycle:
 
-| Method        | Description                                             |
-| :------------ | :------------------------------------------------------ |
-| `setup`       | Immediately after the `screenshot` function is executed |
-| `preCapture`  | After `waitForPageReady` is executed                    |
-| `postCapture` | After the screenshot is saved to `filepath`             |
+| Method        | Description                                                 |
+| :------------ | :---------------------------------------------------------- |
+| `setup`       | Immediately after the `screenshot` function is executed     |
+| `preCapture`  | After `waitForPageReady` is executed                        |
+| `postCapture` | After the screenshot is saved to `filepath`                 |
+| `teardown`    | At the end of every capture, whether it succeeded or failed |
+
+`setup`, `preCapture`, and `postCapture` run in the order of `hooks`. `postCapture` runs only when the screenshot was saved, so undo changes to the page in `teardown` instead: test-runner reuses the page for the next story, and a change left there after a failed capture would appear in that story's screenshot. `teardown` runs in the reverse order of `hooks`, after the built-in hooks have removed their mask boxes and animation style, and every hook's `teardown` runs even when another one throws. It also runs when the capture failed before the hook's other methods ran, so it must do nothing when there is nothing to undo.
+
+```typescript
+const highlight: NodeScreenshotHook = {
+  async setup(page) {
+    await page.evaluate(() => document.body.classList.add('screenshot'));
+  },
+  async teardown(page) {
+    await page.evaluate(() => document.body.classList.remove('screenshot'));
+  },
+};
+```
+
+If the capture failed, its error is the one `screenshot` throws, and an error from `teardown` is logged with `console.error`. Otherwise an error from `teardown` makes `screenshot` throw it.
 
 The built-in functions like Masking and Removal are implemented using Hooks.
 

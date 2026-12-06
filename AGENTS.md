@@ -47,15 +47,16 @@ Monorepo with three packages providing stable screenshot capture for Storybook v
 
 ### Core Pattern: ScreenshotAdapter
 
-Both browser and node packages implement `ScreenshotAdapter` (defined in `packages/internal/src/screenshot.ts`). The adapter plugs into `createScreenshotFunction()` which orchestrates the full capture flow: context creation → parameter resolution → hook setup → stability wait → retake loop → post-capture hooks.
+Both browser and node packages implement `ScreenshotAdapter` (defined in `packages/internal/src/screenshot.ts`). The adapter plugs into `createScreenshotFunction()` which orchestrates the full capture flow: context creation → parameter resolution → hook setup → stability wait → retake loop → post-capture hooks → teardown hooks (always, also on failure) → `cleanupCapture`.
 
 ### Hook Lifecycle
 
-Three phases defined in `packages/internal/src/hook.ts`:
+Four phases defined in `packages/internal/src/hook.ts`:
 
 1. **setup** — Before metrics monitoring (e.g., disable CSS animations)
 2. **preCapture** — Immediately before screenshot (e.g., mask/remove elements)
-3. **postCapture** — After screenshot saved (e.g., custom file processing)
+3. **postCapture** — After screenshot saved (e.g., custom file processing). Skipped when the capture fails
+4. **teardown** — After every capture, also when it failed or was aborted; runs user hooks in reverse order after the built-in ones, ignores the abort signal, and runs every hook even if one throws. Undo page changes here, not in postCapture (e.g., remove the animation style and mask boxes)
 
 Built-in hooks: animation disabling, element removal, element masking. Custom hooks via `ScreenshotHook<Page, Context>`.
 

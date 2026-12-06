@@ -1,4 +1,5 @@
 import type { ScreenshotMaskConfig } from '@storycap-testrun/internal';
+import type { Page } from 'playwright';
 import type { NodeScreenshotHook } from './types';
 
 /**
@@ -127,6 +128,14 @@ const drawMasks = async ({ selector, color }: ScreenshotMaskConfig) => {
   });
 };
 
+const removeMasks = async (page: Page) => {
+  await page.evaluate(() => {
+    document.querySelectorAll('x-storycap-mask').forEach((el) => {
+      el.remove();
+    });
+  });
+};
+
 /**
  * Creates hook that overlays colored masks on elements matching the selector using Playwright
  */
@@ -140,11 +149,7 @@ export const createMaskingHook = (
     });
   },
 
-  postCapture: async (page) => {
-    await page.evaluate(() => {
-      document.querySelectorAll('x-storycap-mask').forEach((el) => {
-        el.remove();
-      });
-    });
-  },
+  postCapture: removeMasks,
+
+  teardown: removeMasks,
 });
