@@ -577,6 +577,31 @@ See [Page | Playwright][playwright-screenshot].
 
 See [Page | Playwright][playwright-screenshot].
 
+### `layout`
+
+**Type:** `boolean`  
+**Default:** `false`
+
+> [!WARNING]
+> Experimental. Its behavior may change in a minor release, and whether it becomes the default in a later major release is not decided.
+
+Lays the story out by its [`layout` parameter](https://storybook.js.org/docs/configure/story-layout) while it is captured, as Storybook's preview does. `@storybook/addon-vitest` renders stories without it, so by default a `centered` story is captured in the top-left corner, and stories have none of the `1rem` padding that Storybook's default `padded` layout adds.
+
+```typescript
+await screenshot(page, context, {
+  layout: true,
+});
+```
+
+| `layout` parameter         | Captured as                                               |
+| :------------------------- | :-------------------------------------------------------- |
+| `'centered'`               | Centered in the viewport, with a `1rem` padding around it |
+| `'padded'`, or not set     | With a `1rem` padding                                     |
+| `'fullscreen'`             | Unchanged                                                 |
+| `'none'`, or another value | Unchanged, without the `8px` body margin Storybook shows  |
+
+While the story is captured, `body` gets the `sb-show-main` and `sb-main-<layout>` classes that Storybook's preview sets, which turn on the layout CSS that `@storybook/addon-vitest` already puts on the page. The element the story renders into has no `#storybook-root` id, so storycap adds the rule that centers `#storybook-root` for it instead. Both are removed when the capture ends, whether it succeeded or not, so the test body and play functions still run without them. Turning it on changes the images of `centered` and `padded` stories, and of stories that set no `layout`.
+
 ## Parameters
 
 These are parameters that can be specified for each Story.
@@ -764,7 +789,7 @@ Images in the page (except `loading="lazy"` ones) and web fonts that are still l
 
 `screenshot()` captures a story in these steps:
 
-1. Resizes the page to the plugin's [`viewport`](#viewport) option, to the story's Storybook viewport with [`storybookViewport`](#storybookviewport), or to the story's [`viewport` parameter](#viewport-1).
+1. Resizes the page to the plugin's [`viewport`](#viewport) option, to the story's Storybook viewport with [`storybookViewport`](#storybookviewport), or to the story's [`viewport` parameter](#viewport-1). With the [`layout`](#layout) option, also lays the story out by its `layout` parameter.
 2. `setup`: the built-in hooks end CSS animations and remove the elements matching the `remove` parameter, then your hooks run in the order of `hooks`.
 3. Waits for the page to load and settle. In Chromium, it waits until the rendering metrics stop changing ([`flakiness.metrics`](#flakinessmetricsenabled)) and the requests in flight finish ([`flakiness.network`](#flakinessnetworkenabled)), both at the same time. Then it waits for the [`delay`](#delay) parameter, and then, in Chromium with `flakiness.network.enabled`, for the `<img>` elements and web fonts still loading, within what is left of [`flakiness.network.timeout`](#flakinessnetworktimeout).
 4. `preCapture`: the built-in hook removes the `remove` elements again, your hooks run, and then the built-in hook places the [`mask`](#mask) boxes.
