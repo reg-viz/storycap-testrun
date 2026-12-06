@@ -74,6 +74,8 @@ This makes it ideal for teams who need more than basic screenshots - providing t
   - When capturing full-page screenshots of content larger than the viewport, elements with `position: fixed` or `position: sticky` may appear duplicated in the output image.
 - **Incompatible with `browser.ui`**
   - The Vitest UI keeps mutating the page, so the CDP metrics never settle and every capture ends in `MetricsTimeoutError`. `browser.ui` is already off whenever `headless: true` is set.
+- **Incompatible with `sequence.concurrent`**
+  - The stories of one file render into one shared page, so concurrent tests would all capture whichever story rendered last. `screenshot()` fails a test that runs concurrently instead. Leave `sequence.concurrent` off for the project that runs the stories (Vitest 4 reads it only from the root config) and do not pass `--sequence.concurrent`.
 - **Only Chromium is exercised**
   - The examples and CI run Chromium. Firefox and WebKit should work through the hash-verification fallback, but are not verified.
 

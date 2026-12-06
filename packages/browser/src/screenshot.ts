@@ -1,8 +1,9 @@
 import {
   createScreenshotFunction,
+  describeStory,
   type ScreenshotAdapter,
 } from '@storycap-testrun/internal';
-import type { TestContext } from 'vitest';
+import type { RunnerTask, TestContext } from 'vitest';
 import type { BrowserPage } from 'vitest/browser';
 import { commands } from 'vitest/browser';
 import type { BrowserScreenshotContext } from './context';
@@ -146,6 +147,22 @@ const getChildTestName = (context: TestContextWithStory): string => {
 };
 
 /**
+ * Whether the test, or a suite holding it, runs concurrently with its siblings
+ */
+const runsConcurrently = (task: TestContext['task']): boolean => {
+  for (
+    let current: RunnerTask | undefined = task;
+    current != null;
+    current = current.suite
+  ) {
+    if (current.concurrent === true) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/**
  * Creates screenshot adapter for Vitest browser environment with Storybook integration
  * TODO: unit test
  */
@@ -264,6 +281,15 @@ export const screenshot = async (
   assertTestContextWithStory(context);
 
   const adapter = createBrowserScreenshotAdapter();
+
+  // Stories in one file render into one shared document, so concurrent tests
+  // would each capture whichever story rendered last and still pass.
+  if (runsConcurrently(context.task)) {
+    throw new Error(
+      `Cannot capture ${describeStory(adapter.createContext(context))}: its test runs concurrently with other tests in the same file, and those stories render into one shared page, so every screenshot would show whichever story rendered last. Run the Storybook tests in sequence: do not pass \`--sequence.concurrent\`, and set \`sequence.concurrent\` to \`false\` in the Vitest project that runs them (Vitest 4 reads it only from the root config).`,
+    );
+  }
+
   const fn = createScreenshotFunction(adapter);
 
   // Vitest keeps the real mouse where the last story left it, and the next

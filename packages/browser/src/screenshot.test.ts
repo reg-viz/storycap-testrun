@@ -624,14 +624,21 @@ describe('toSafeFilename', () => {
 });
 
 describe('screenshot', () => {
-  const createStoryContext = (parameters: Record<string, any> = {}) =>
+  const createStoryContext = (
+    parameters: Record<string, any> = {},
+    task: Record<string, unknown> = {},
+  ) =>
     Object.assign(() => {}, {
       story: {
         id: 'hover--b-no-hover',
         storyName: 'B No Hover',
         parameters,
       },
-      task: { name: 'B No Hover', file: { name: 'HoverLeak.stories.jsx' } },
+      task: {
+        name: 'B No Hover',
+        file: { name: 'HoverLeak.stories.jsx' },
+        ...task,
+      },
     }) as unknown as TestContext;
 
   beforeEach(() => {
@@ -710,6 +717,42 @@ describe('screenshot', () => {
       screenshot({} as BrowserPage, createStoryContext()),
     ).rejects.toThrow('capture failed');
     expect(commands.__storycap_resetPointer).toHaveBeenCalledTimes(1);
+  });
+
+  describe('a test that runs concurrently', () => {
+    const file = { name: 'HoverLeak.stories.jsx' };
+
+    test.each([
+      ['the test is concurrent', { concurrent: true }],
+      [
+        'the suite holding the test is concurrent',
+        { suite: { name: 'B No Hover  ', concurrent: true, suite: file } },
+      ],
+    ])('fails without capturing when %s', async (_, task) => {
+      const { commands } = await import('vitest/browser');
+
+      await expect(
+        screenshot({} as BrowserPage, createStoryContext({}, task)),
+      ).rejects.toThrow(
+        'Cannot capture story "B No Hover" (hover--b-no-hover): its test runs concurrently with other tests in the same file, and those stories render into one shared page, so every screenshot would show whichever story rendered last. Run the Storybook tests in sequence: do not pass `--sequence.concurrent`, and set `sequence.concurrent` to `false` in the Vitest project that runs them (Vitest 4 reads it only from the root config).',
+      );
+      expect(commands.resolveScreenshotFilepath).not.toHaveBeenCalled();
+      expect(commands.__storycap_takeScreenshot).not.toHaveBeenCalled();
+    });
+
+    test('captures a test whose suites are not concurrent', async () => {
+      const { commands } = await import('vitest/browser');
+
+      await screenshot(
+        {} as BrowserPage,
+        createStoryContext(
+          {},
+          { concurrent: false, suite: { name: 'group', suite: file } },
+        ),
+      );
+
+      expect(commands.__storycap_takeScreenshot).toHaveBeenCalled();
+    });
   });
 
   test('a failed reset keeps the capture error', async () => {
