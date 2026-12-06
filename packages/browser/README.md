@@ -410,6 +410,8 @@ Milliseconds without a request starting or finishing after which pending fetch a
 
 The longest the capture waits for requests, in milliseconds. When it passes, the screenshot is taken anyway, and a warning lists the requests still in flight. Requests that never finish, like an image whose server never answers, make every capture of that story wait this long; turn the wait off for that story with the [`flakiness`](#flakiness) parameter.
 
+Keep it well below the test framework's timeout, since the capture also spends time on metrics monitoring, retakes and hooks: Vitest's browser-mode hook timeout defaults to 30 s.
+
 ### `flakiness.network.minimumWait`
 
 **Type:** `boolean`  
@@ -418,7 +420,7 @@ The longest the capture waits for requests, in milliseconds. When it passes, the
 Before the checks start, every capture waits until no request has finished for 500 ms, so it takes at least 500 ms. Set this to `false` to skip that wait when the wait for in-flight requests runs (Chromium with `flakiness.network.enabled`); elsewhere it is kept, because it is then the only wait for the network.
 
 > [!WARNING]
-> Skipping it makes captures faster but can change images that are correct today: a story whose content appears on a timer within those 500 ms, without a request, is captured before it appears.
+> Skipping it makes captures faster but can change images that are correct today. Requests are tracked only from the start of the capture, so this wait is what covers the requests the story started while rendering. Without it, a story is captured before its content appears when that content waits for a fetch, a font or a CSS background image the story started before the capture, or for a timer within those 500 ms. A `<img>` still loading is waited for either way.
 
 ### `flakiness.retake.enabled`
 

@@ -228,6 +228,8 @@ Milliseconds without a request starting or finishing after which pending fetch a
 
 The longest the capture waits for requests, in milliseconds. When it passes, the screenshot is taken anyway, and a warning lists the requests still in flight. Requests that never finish, like an image whose server never answers, make every capture of that story wait this long; turn the wait off for that story with the [`flakiness`](#flakiness) parameter.
 
+Keep it well below the test framework's timeout, since the capture also spends time on metrics monitoring, retakes and hooks: the test-runner's test timeout defaults to 15 s, so a story that waits the full 10 s and takes several seconds more to render can fail with a timeout before the warning.
+
 ### `flakiness.network.minimumWait`
 
 **Type:** `boolean`  
