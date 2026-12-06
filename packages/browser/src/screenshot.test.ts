@@ -45,6 +45,12 @@ vi.mock('vitest/browser', () => ({
     __storycap_warn: vi
       .fn<Commands['__storycap_warn']>()
       .mockResolvedValue(undefined),
+    __storycap_reportWarning: vi
+      .fn<Commands['__storycap_reportWarning']>()
+      .mockResolvedValue(undefined),
+    __storycap_readStrictEnvironment: vi
+      .fn<Commands['__storycap_readStrictEnvironment']>()
+      .mockResolvedValue('1'),
   },
   server: { config: { hookTimeout: 30_000 } },
 }));
@@ -583,10 +589,27 @@ describe('createBrowserScreenshotAdapter', () => {
   test('should send warnings to the plugin', async () => {
     const { commands } = await import('vitest/browser');
     const adapter = createBrowserScreenshotAdapter();
+    const warning = {
+      check: 'unmatchedSelector' as const,
+      message: 'a warning',
+      story: {
+        id: 'test-id',
+        name: 'test-name',
+        displayName: 'Test name',
+        testName: '',
+        file: 'test.ts',
+      },
+    };
 
-    await adapter.warn?.('a warning');
+    await adapter.reportWarning?.(warning);
 
-    expect(commands.__storycap_warn).toHaveBeenCalledWith('a warning');
+    expect(commands.__storycap_reportWarning).toHaveBeenCalledWith(warning);
+  });
+
+  test('should read strict mode from the plugin', async () => {
+    const adapter = createBrowserScreenshotAdapter();
+
+    await expect(adapter.readStrictEnvironment?.()).resolves.toBe('1');
   });
 
   test('should accept viewport overrides at the size limits', async () => {
@@ -996,6 +1019,8 @@ describe('screenshot', () => {
       '__storycap_restoreViewport',
       '__storycap_resetPointer',
       '__storycap_warn',
+      '__storycap_reportWarning',
+      '__storycap_readStrictEnvironment',
     ] as const;
     type Name = (typeof names)[number];
     let saved: Partial<Record<Name, unknown>>;
@@ -1018,7 +1043,7 @@ describe('screenshot', () => {
       await expect(
         screenshot({} as BrowserPage, createStoryContext()),
       ).rejects.toThrow(
-        'Cannot capture story "B No Hover" (hover--b-no-hover): the storycap Vitest plugin is not registered in this Vitest project, so its browser commands (`resolveScreenshotFilepath`, `__storycap_takeScreenshot`, `__storycap_moveScreenshot`, `__storycap_removeScreenshot`, `__storycap_prepareViewport`, `__storycap_restoreViewport`, `__storycap_resetPointer`, `__storycap_warn`) do not exist. Add `storycap()` from \'@storycap-testrun/browser/vitest-plugin\' to the `plugins` of the Vitest project that runs the Storybook tests.',
+        'Cannot capture story "B No Hover" (hover--b-no-hover): the storycap Vitest plugin is not registered in this Vitest project, so its browser commands (`resolveScreenshotFilepath`, `__storycap_takeScreenshot`, `__storycap_moveScreenshot`, `__storycap_removeScreenshot`, `__storycap_prepareViewport`, `__storycap_restoreViewport`, `__storycap_resetPointer`, `__storycap_warn`, `__storycap_reportWarning`, `__storycap_readStrictEnvironment`) do not exist. Add `storycap()` from \'@storycap-testrun/browser/vitest-plugin\' to the `plugins` of the Vitest project that runs the Storybook tests.',
       );
     });
   });

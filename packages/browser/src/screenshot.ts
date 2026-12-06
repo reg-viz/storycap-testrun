@@ -20,8 +20,12 @@ import type {
   RemoveScreenshotResult,
   PrepareViewportParams,
   PrepareViewportResult,
+  ReadStrictEnvironmentParams,
+  ReadStrictEnvironmentResult,
   ResetPointerParams,
   ResetPointerResult,
+  ReportWarningParams,
+  ReportWarningResult,
   ResolveScreenshotFilepathParams,
   ResolveScreenshotFilepathResult,
   RestoreViewportParams,
@@ -57,6 +61,12 @@ declare module 'vitest/browser' {
       ...params: ResetPointerParams
     ) => ResetPointerResult;
     __storycap_warn: (...params: WarnParams) => WarnResult;
+    __storycap_reportWarning: (
+      ...params: ReportWarningParams
+    ) => ReportWarningResult;
+    __storycap_readStrictEnvironment: (
+      ...params: ReadStrictEnvironmentParams
+    ) => ReadStrictEnvironmentResult;
   }
 }
 
@@ -188,6 +198,8 @@ const PLUGIN_COMMANDS = [
   '__storycap_restoreViewport',
   '__storycap_resetPointer',
   '__storycap_warn',
+  '__storycap_reportWarning',
+  '__storycap_readStrictEnvironment',
 ] as const;
 
 /**
@@ -416,6 +428,12 @@ export const createBrowserScreenshotAdapter = ({
   warn: async (message) => {
     await commands.__storycap_warn(message);
   },
+
+  reportWarning: async (warning) => {
+    await commands.__storycap_reportWarning(warning);
+  },
+
+  readStrictEnvironment: () => commands.__storycap_readStrictEnvironment(),
 });
 
 /**

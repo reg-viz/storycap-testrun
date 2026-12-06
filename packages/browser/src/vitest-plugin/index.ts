@@ -2,18 +2,24 @@ import { rmSync } from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import {
+  DEFAULT_DIAGNOSTICS_DIR,
   describeStory,
   isTemporaryScreenshotFilepath,
   resolveScreenshotFilepath,
+  STRICT_ENVIRONMENT_VARIABLE,
+  type ScreenshotDiagnosticsOptions,
   type ScreenshotImageType,
   type ScreenshotOutputOptions,
   type ScreenshotViewportConfig,
+  type ScreenshotWarning,
 } from '@storycap-testrun/internal';
 import type { Plugin } from 'vitest/config';
 import type {
   BrowserCommand,
   BrowserCommandContext,
+  Reporter,
   TestProject,
+  Vitest,
 } from 'vitest/node';
 import type { BrowserScreenshotContext } from '../context';
 
@@ -152,6 +158,14 @@ export type ResetPointerResult = Promise<void>;
 
 export type WarnParams = [message: string];
 export type WarnResult = Promise<void>;
+
+export type ReportWarningParams = [
+  warning: ScreenshotWarning<BrowserScreenshotContext>,
+];
+export type ReportWarningResult = Promise<void>;
+
+export type ReadStrictEnvironmentParams = [];
+export type ReadStrictEnvironmentResult = Promise<string | undefined>;
 
 type FrameStyles = {
   iframe: string | null;
@@ -346,6 +360,20 @@ const resetPointer: BrowserCommand<ResetPointerParams> = async (
 };
 
 /**
+ * File in the diagnostics directory that lists the warnings of the last run
+ */
+export const WARNINGS_FILENAME = 'warnings.json';
+
+type BrowserScreenshotWarning = ScreenshotWarning<BrowserScreenshotContext>;
+
+// Module scope, so the warnings of every project (one plugin instance each)
+// and every test file end up in one summary. Keyed by diagnostics directory,
+// then by message, so a story captured by several projects is listed once.
+const collected = new Map<string, Map<string, BrowserScreenshotWarning>>();
+const diagnosticsDirs = new Set<string>();
+const warningsReporters = new WeakSet<object>();
+
+/**
  * Prints a warning from the browser once per run. Vitest's default reporter
  * drops what a passing test writes to the console, so the browser cannot
  * print it there itself.
@@ -358,6 +386,99 @@ const warn: BrowserCommand<WarnParams> = async (
     warned.add(message);
     console.warn(message);
   }
+};
+
+/**
+ * Collects a warning of a check for the end-of-run summary, for the same
+ * reason as `warn`.
+ */
+const createReportWarning =
+  (diagnosticsDir: string): BrowserCommand<ReportWarningParams> =>
+  async (_context, warning): ReportWarningResult => {
+    let warnings = collected.get(diagnosticsDir);
+    if (warnings == null) {
+      warnings = new Map();
+      collected.set(diagnosticsDir, warnings);
+    }
+    if (!warnings.has(warning.message)) {
+      warnings.set(warning.message, warning);
+    }
+  };
+
+/**
+ * Reads strict mode from the Vitest process, since the browser has no access
+ * to its environment variables.
+ */
+const readStrictEnvironment: BrowserCommand<
+  ReadStrictEnvironmentParams
+> = async (): ReadStrictEnvironmentResult =>
+  process.env[STRICT_ENVIRONMENT_VARIABLE];
+
+/**
+ * Writes the warnings of the run to each diagnostics directory and prints
+ * them as one summary. A directory without warnings loses the list a previous
+ * run left there, so the file never describes an older run.
+ */
+const flushWarnings = async (vitest: Vitest): Promise<void> => {
+  const messages = new Set<string>();
+  const files: string[] = [];
+  // A file that cannot be written or removed is reported rather than thrown:
+  // a reporter error fails a run whose tests all passed.
+  const failures: string[] = [];
+  for (const dir of diagnosticsDirs) {
+    const file = path.join(dir, WARNINGS_FILENAME);
+    const warnings = [...(collected.get(dir)?.values() ?? [])];
+    for (const warning of warnings) {
+      messages.add(warning.message);
+    }
+    try {
+      if (warnings.length === 0) {
+        await fs.rm(file, { force: true });
+      } else {
+        await fs.mkdir(dir, { recursive: true });
+        await fs.writeFile(file, `${JSON.stringify(warnings, null, 2)}\n`);
+        files.push(file);
+      }
+    } catch (error) {
+      failures.push(
+        `[storycap-testrun] Could not ${warnings.length === 0 ? 'remove' : 'write'} ${file}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  if (messages.size > 0) {
+    const listed =
+      files.length > 0 ? `, also listed in ${files.join(', ')}` : '';
+    vitest.logger.warn(
+      [
+        '',
+        `[storycap-testrun] ${messages.size} ${messages.size === 1 ? 'warning' : 'warnings'}${listed}:`,
+        ...[...messages].map((message) => `- ${message}`),
+        `Set ${STRICT_ENVIRONMENT_VARIABLE}=1 to fail the stories that have them.`,
+        '',
+      ].join('\n'),
+    );
+  }
+  for (const failure of failures) {
+    vitest.logger.warn(failure);
+  }
+};
+
+/**
+ * Prints the summary after the tests of each run, watch-mode reruns included.
+ * Added to the resolved reporters rather than through the `reporters` option,
+ * which would replace the reporter Vitest picks by default.
+ */
+const createWarningsReporter = (vitest: Vitest): Reporter => {
+  const reporter: Reporter = {
+    onTestRunStart: () => {
+      collected.clear();
+    },
+    onTestRunEnd: async () => {
+      await flushWarnings(vitest);
+    },
+  };
+  warningsReporters.add(reporter);
+  return reporter;
 };
 
 /**
@@ -694,6 +815,7 @@ const removeScreenshot: BrowserCommand<RemoveScreenshotParams> = async (
  * Configuration options for Vitest screenshot plugin
  */
 export type VitestStorycapPluginOptions = {
+  diagnostics?: ScreenshotDiagnosticsOptions;
   output?: ScreenshotOutputOptions<BrowserScreenshotContext>;
   viewport?: { width: number; height: number };
   /**
@@ -722,6 +844,10 @@ export default function vitestStorycapPluginOptions(
       ...options.output,
     },
   };
+  const diagnosticsDir = path.resolve(
+    // An empty string would resolve to the current directory.
+    options.diagnostics?.dir || DEFAULT_DIAGNOSTICS_DIR,
+  );
 
   return {
     name: 'vitest:screenshot',
@@ -743,13 +869,15 @@ export default function vitestStorycapPluginOptions(
               __storycap_restoreViewport: restoreViewport,
               __storycap_resetPointer: resetPointer,
               __storycap_warn: warn,
+              __storycap_reportWarning: createReportWarning(diagnosticsDir),
+              __storycap_readStrictEnvironment: readStrictEnvironment,
             },
           },
         },
       };
     },
-    // Watch mode keeps this module loaded, and each rerun is a run of its own.
     configureVitest({ vitest }) {
+      // Watch mode keeps this module loaded, and each rerun is a run of its own.
       vitest.onTestsRerun(() => {
         warned.clear();
         owners.clear();
@@ -757,6 +885,19 @@ export default function vitestStorycapPluginOptions(
       // Not on rerun as well: Vitest may start a rerun before the previous
       // run ends, and a capture still running would lose its temporary file.
       vitest.onClose(removeLeftoverScreenshots);
+      diagnosticsDirs.add(diagnosticsDir);
+      // Called once per project, and every project shares one summary. A
+      // config change in watch mode resolves new reporters on the same
+      // Vitest, so the check looks at them rather than at the instance.
+      const { reporters } = vitest.config;
+      if (
+        !reporters.some(
+          (reporter) =>
+            typeof reporter === 'object' && warningsReporters.has(reporter),
+        )
+      ) {
+        reporters.push(createWarningsReporter(vitest));
+      }
     },
   };
 }

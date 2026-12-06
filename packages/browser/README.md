@@ -246,6 +246,7 @@ The plugin bridges Vitest's test execution with screenshot capture, providing th
 
 ```typescript
 type VitestStorycapPluginOptions = {
+  diagnostics?: { dir?: string };
   output?: ScreenshotOutputOptions<BrowserScreenshotContext>;
   viewport?: { width: number; height: number };
   storybookViewport?: boolean;
@@ -387,6 +388,13 @@ storycap({
 ```
 
 `output.file` has no placeholder for the project or the browser instance, so projects that capture the same stories need an `output.dir` each. The browser instances of one project share its storycap plugin and its `output.dir`: to capture the same stories in several instances, put each instance in a project of its own, with its own `output.dir`. Runs split across machines, as with `--shard`, are not compared with each other: a file that two machines write is not detected. Paths are compared as written, so two names that differ only in case, which are one file on a case-insensitive file system, are not detected either.
+
+##### `diagnostics.dir`
+
+**Type:** `string`  
+**Default:** `path.resolve('__storycap_diagnostics__')`
+
+The directory for what storycap writes besides screenshots, such as the [list of warnings](#for-coding-agents). A relative path is resolved against the current working directory. Keep it outside `output.dir`, since tools such as reg-suit compare every image in that directory.
 
 ## Options
 
@@ -615,6 +623,19 @@ await screenshot(page, context, {
 
 While the story is captured, `body` gets the `sb-show-main` and `sb-main-<layout>` classes that Storybook's preview sets, which turn on the layout CSS that `@storybook/addon-vitest` already puts on the page. The element the story renders into has no `#storybook-root` id, so storycap adds the rule that centers `#storybook-root` for it instead. Both are removed when the capture ends, whether it succeeded or not, so the test body and play functions still run without them. Turning it on changes the images of `centered` and `padded` stories, and of stories that set no `layout`.
 
+### `strict`
+
+**Type:** `boolean`  
+**Default:** `false`
+
+Fails a story on what is otherwise a [warning](#for-coding-agents): a `mask` or `remove` selector that matches no element, or a misspelled parameter name. The story's error carries the warning's text.
+
+The `STORYCAP_STRICT` environment variable wins over this option: `0`, `false` or an empty value turns strict mode off, and any other value, such as `1`, turns it on. It lets you make one run strict without editing the config:
+
+```bash
+STORYCAP_STRICT=1 npx vitest run
+```
+
 ## Parameters
 
 These are parameters that can be specified for each Story.
@@ -631,7 +652,14 @@ const meta: Meta<typeof Button> = {
 export default meta;
 ```
 
-storycap checks these parameters when it captures a story, after Storybook merged the meta's parameters with the story's. A value of the wrong type or an invalid value, such as `skip: 'false'` or `scale: 'retina'`, fails that story with a `TypeError` naming the story and the parameter. A `mask` or `remove` selector that matches no element does not fail, since some stories render an element only under some conditions; it prints a warning naming the story, once per run. Keys storycap does not know, such as a misspelled `skipp`, are not checked, because custom hooks may read their own keys from `parameters.screenshot`. A skipped story is checked only for `skip`.
+storycap checks these parameters when it captures a story, after Storybook merged the meta's parameters with the story's. A value of the wrong type or an invalid value, such as `skip: 'false'` or `scale: 'retina'`, fails that story with a `TypeError` naming the story and the parameter. A skipped story is checked only for `skip`.
+
+Two more cases produce a [warning](#for-coding-agents) instead, which fails the story only in [strict mode](#strict):
+
+- A `mask` or `remove` selector that matches no element, since some stories render an element only under some conditions.
+- A key close to the name of a parameter, such as `skipp` or `fullpage`. Other keys storycap does not know are not checked, because custom hooks may read their own keys from `parameters.screenshot`.
+
+Turn a warning off for one story with [`checks`](#checks).
 
 ### `skip`
 
@@ -742,6 +770,30 @@ export const LoopingVideo = {
   },
 };
 ```
+
+### `checks`
+
+**Type:** `{ unmatchedSelector?: boolean; misspelledKey?: boolean }`  
+**Default:** every check on
+
+Turns [warnings](#for-coding-agents) off for this story, in strict mode too. Set a check to `false` when what it reports is intended:
+
+```typescript
+export const LoggedOut = {
+  parameters: {
+    screenshot: {
+      // The avatar renders only for a signed-in user.
+      mask: '.avatar',
+      checks: { unmatchedSelector: false },
+    },
+  },
+};
+```
+
+| Check               | Warns when                                                    |
+| ------------------- | ------------------------------------------------------------- |
+| `unmatchedSelector` | A `mask` or `remove` selector matches no element              |
+| `misspelledKey`     | A key of `parameters.screenshot` is close to a parameter name |
 
 ## Waiting for content before a capture
 
@@ -909,6 +961,31 @@ const recordSize: BrowserScreenshotHook = {
 ```
 
 Both commands reach only files that Vite may serve, which by default are the files under the workspace root. With an `output.dir` outside it, the hook fails with `Access denied`. Add the directory to [`server.fs.allow`](https://vite.dev/config/server-options#server-fs-allow) in your Vitest config, together with `searchForWorkspaceRoot(process.cwd())` from `vite` to keep the default. `commands.writeFile` also needs the `allowWrite` setting that storycap already [requires](#requirements).
+
+## For coding agents
+
+This section is for coding agents (and people) who write or change stories and need to tell from the test output whether the screenshots are right.
+
+### Where storycap reports
+
+- **Errors** fail the story's test. The message names the story and the parameter or option at fault, so it can be acted on without opening the image.
+- **Warnings** are for captures that passed but may be wrong. They do not fail the test unless [strict mode](#strict) is on. Vitest hides the output of passing tests, so storycap collects the warnings of the run and prints them as one summary after Vitest's own summary, also under the `agent` and `minimal` reporters that Vitest picks when it detects a coding agent. A run without warnings prints no summary. The summary and the list cover the checks in the table below. Other warnings, such as an unsupported image extension, the default `output.dir` outside the project root, two stories writing the same file, or a capture taken with requests still in flight, are printed on their own while the run goes, are not listed, and do not fail in strict mode.
+- **The diagnostics directory** (`__storycap_diagnostics__` by default, see [`diagnostics.dir`](#diagnosticsdir)) holds `warnings.json`, the same warnings as a JSON array of `{ check, message, story: { id, name, displayName, testName, file } }`, where `story` is the context the [`output.file`](#outputfile) function receives (`displayName` with characters unsafe in a file name replaced by `_`). A run without warnings removes the file. In CI, upload this directory as an artifact to read the list after the run.
+
+```
+[storycap-testrun] 1 warning, also listed in /path/to/project/__storycap_diagnostics__/warnings.json:
+- The `screenshot.skipp` parameter in story "Primary" (example-button--primary) is not one storycap reads, so it was ignored. Did you mean `skip`? If this is intended, set `screenshot.checks.misspelledKey` to `false` in the story's parameters.
+Set STORYCAP_STRICT=1 to fail the stories that have them.
+```
+
+### Acting on a warning
+
+| Check               | Usual fix                                                                                                                                                   |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unmatchedSelector` | Update the `mask` or `remove` selector to the current markup. If the element is absent on purpose in this story, set `checks.unmatchedSelector` to `false`. |
+| `misspelledKey`     | Rename the key to the parameter the warning names. If a custom hook reads the key, set `checks.misspelledKey` to `false`.                                   |
+
+To confirm a fix, run the story again with `STORYCAP_STRICT=1`: any warning left fails its test with the warning's text as the error.
 
 ## CHANGELOG
 

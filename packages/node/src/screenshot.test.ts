@@ -293,6 +293,66 @@ describe('createNodeScreenshotAdapter', () => {
     expect(adapter.createMaskingHook).toBe(createMaskingHook);
   });
 
+  test('should count the elements matching a selector in the page', async () => {
+    const evaluate = vi
+      .fn<(fn: unknown, arg: unknown) => Promise<number>>()
+      .mockResolvedValue(2);
+    const page = { evaluate } as unknown as Page;
+    const adapter = createNodeScreenshotAdapter(mockOutput);
+
+    await expect(adapter.countElements?.(page, '.a')).resolves.toBe(2);
+    expect(evaluate).toHaveBeenCalledWith(expect.any(Function), '.a');
+
+    // The function runs in the page, so give it a document to query.
+    const querySelectorAll = vi
+      .fn<(selector: string) => unknown[]>()
+      .mockReturnValue([{}, {}, {}]);
+    vi.stubGlobal('document', { querySelectorAll });
+    try {
+      const count = evaluate.mock.calls[0]![0] as (selector: string) => number;
+      expect(count('.a')).toBe(3);
+      expect(querySelectorAll).toHaveBeenCalledWith('.a');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  test('should print each warning once', () => {
+    const consoleWarn = vi
+      .spyOn(process.stderr, 'write')
+      .mockImplementation(() => true);
+    const adapter = createNodeScreenshotAdapter(mockOutput);
+    const warning = (message: string) => ({
+      check: 'misspelledKey' as const,
+      message,
+      story: { id: 'a--b', title: 'A', name: 'B' },
+    });
+
+    try {
+      void adapter.reportWarning?.(warning('node-warn: a'));
+      void adapter.reportWarning?.(warning('node-warn: a'));
+      void adapter.reportWarning?.(warning('node-warn: b'));
+
+      expect(consoleWarn.mock.calls).toEqual([
+        ['[storycap-testrun] node-warn: a\n'],
+        ['[storycap-testrun] node-warn: b\n'],
+      ]);
+    } finally {
+      consoleWarn.mockRestore();
+    }
+  });
+
+  test('should read STORYCAP_STRICT from the process', () => {
+    vi.stubEnv('STORYCAP_STRICT', '1');
+    try {
+      expect(
+        createNodeScreenshotAdapter(mockOutput).readStrictEnvironment?.(),
+      ).toBe('1');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   test('should handle different output configurations', () => {
     const customOutput = {
       dir: '/custom/path',

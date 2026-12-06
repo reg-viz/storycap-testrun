@@ -1,5 +1,6 @@
 import { describe, test, expect, vi } from 'vitest';
 import {
+  findMisspelledParameterName,
   validateFlakinessRetries,
   validateNetworkOptions,
   validateScreenshotParameters,
@@ -140,6 +141,18 @@ describe('validateScreenshotParameters', () => {
       parameters: { flakiness: { timeout } },
       message: `${prefix('screenshot.flakiness.timeout')}expected a number of milliseconds, more than 0, got ${typeof timeout === 'string' ? `"${timeout}"` : timeout}.`,
     })),
+    {
+      parameters: { checks: false },
+      message: `${prefix('screenshot.checks')}expected an object whose keys are \`unmatchedSelector\`, \`misspelledKey\`, got false.`,
+    },
+    {
+      parameters: { checks: { emptyRender: false } },
+      message: `${prefix('screenshot.checks')}expected one of \`unmatchedSelector\`, \`misspelledKey\` as a key, got "emptyRender".`,
+    },
+    {
+      parameters: { checks: { misspelledKey: 'false' } },
+      message: `${prefix('screenshot.checks.misspelledKey')}expected \`true\` or \`false\`, got "false".`,
+    },
   ])('should reject $parameters', async ({ parameters, message }) => {
     const result = validateScreenshotParameters({ parameters, context });
 
@@ -195,6 +208,9 @@ describe('validateScreenshotParameters', () => {
     // The minimum counts depend on the option the value is merged with, so
     // they are checked after merging.
     { flakiness: { metrics: { retries: 3 }, retake: { retries: 0 } } },
+    { checks: { unmatchedSelector: false, misspelledKey: true } },
+    { checks: { unmatchedSelector: null } },
+    { checks: null },
     // Custom hooks may read their own keys, so unknown keys are left alone.
     { skipp: true, fullpage: false, myHook: { anything: 1 } },
     // A skipped story is checked only for `skip`.
@@ -433,5 +449,51 @@ describe('validateStabilityTimeout', () => {
     expect(() =>
       validateStabilityTimeout({ timeout, context, source: 'option' }),
     ).not.toThrow();
+  });
+});
+
+describe('findMisspelledParameterName', () => {
+  test.each([
+    ['skipp', 'skip'],
+    ['Skip', 'skip'],
+    ['fullpage', 'fullPage'],
+    ['fulPage', 'fullPage'],
+    ['fullPgae', 'fullPage'],
+    ['omitBackgroud', 'omitBackground'],
+    ['dealy', 'delay'],
+    ['masks', 'mask'],
+    ['remvoe', 'remove'],
+    ['viewPort', 'viewport'],
+    ['scal', 'scale'],
+    ['check', 'checks'],
+    ['flakyness', 'flakiness'],
+    ['SKIPP', 'skip'],
+    ['FULLPAGE', 'fullPage'],
+    // Two edits are allowed only for names of eight characters or more.
+    ['fulPge', 'fullPage'],
+    ['omitBackgrnd', 'omitBackground'],
+  ])('should take %s for %s', (key, name) => {
+    expect(findMisspelledParameterName(key)).toBe(name);
+  });
+
+  test.each([
+    'skip',
+    'fullPage',
+    'checks',
+    // Custom hooks may read their own keys.
+    'myHookOption',
+    'theme',
+    'max',
+    'id',
+    // One edit from `skip` and `mask`, but under four characters.
+    'ski',
+    'mas',
+    // Two edits from `skip`, `delay` and `checks`, which allow one.
+    'skiper',
+    'delya2',
+    'chek',
+    'background',
+  ])('should leave %s alone', (key) => {
+    expect(findMisspelledParameterName(key)).toBeNull();
   });
 });

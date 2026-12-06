@@ -32,16 +32,13 @@ Invalid `screenshot.skip` parameter in story "SkipFalseString" (c2--skip-false-s
 - `viewport`: an object whose `width` and `height` are integers from 1 to 10000000. `@storycap-testrun/node` checks it too, although it does not apply
   the parameter yet.
 
-`null` still turns any parameter off, a skipped story is checked only for
-`skip`, and keys storycap does not know (`skipp`, `fullpage`) are not checked,
-since custom hooks may read their own keys from `parameters.screenshot`.
+`null` still turns any parameter off, and a skipped story is checked only for
+`skip`.
 
 In `@storycap-testrun/browser`, a `mask` or `remove` selector that matches no
-element prints a warning that names the story and the selector. The story still
-passes, since some stories render an element only under some conditions. The
-warning is printed by the Vitest process, once per run for the same message, so
-Vitest's default reporter shows it and a story captured by several projects
-warns once.
+element produces a warning that names the story and the selector. The story
+still passes, since some stories render an element only under some conditions.
+See the strict mode changeset for how warnings are reported.
 
 A `mask` object with `color: undefined` or `color: null` now uses the default
 color, where the spread of the object used to carry that value over it.

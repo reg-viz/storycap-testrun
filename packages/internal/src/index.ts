@@ -1,4 +1,5 @@
 export * from './context';
+export * from './diagnostics';
 export * from './error';
 export * from './hook';
 export * from './parameters';

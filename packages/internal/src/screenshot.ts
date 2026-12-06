@@ -1,7 +1,13 @@
 import type { ScreenshotContext } from './context';
+import type { ScreenshotWarning } from './diagnostics';
+import {
+  parseStrictEnvironment,
+  STRICT_ENVIRONMENT_VARIABLE,
+} from './diagnostics';
 import {
   MetricsTimeoutError,
   RetakeExceededError,
+  ScreenshotCheckError,
   StabilityTimeoutError,
 } from './error';
 import type { ScreenshotHook } from './hook';
@@ -14,9 +20,11 @@ import type {
 } from './parameters';
 import { resolveScreenshotParameters } from './parameters';
 import { sleep, type RequiredDeep } from './utility';
+import type { ScreenshotCheckName } from './validate';
 import {
   describeSetting,
   describeStory,
+  findMisspelledParameterName,
   validateFlakinessRetries,
   validateNetworkOptions,
   validateScreenshotParameters,
@@ -99,6 +107,12 @@ export type ScreenshotOptions<Page, Context extends ScreenshotContext> = {
   flakiness?: ScreenshotFlakinessOptions;
   hooks?: ScreenshotHook<Page, Context>[];
   image?: ScreenshotImageOptions;
+  /**
+   * Fails the story on what is otherwise a warning: a `mask` or `remove`
+   * selector that matches nothing, or a misspelled parameter name. The
+   * `STORYCAP_STRICT` environment variable wins over this option.
+   */
+  strict?: boolean;
 };
 
 /**
@@ -134,6 +148,7 @@ const defaultPartialScreenshotOptions = {
     omitBackground: false,
     scale: 'device',
   },
+  strict: false,
 } satisfies ScreenshotOptions<any, any>;
 
 /**
@@ -572,8 +587,8 @@ export type ScreenshotAdapter<
   ) => Promise<boolean> | boolean;
 
   /**
-   * Counts the elements matching `selector`, to warn when a `mask` or
-   * `remove` selector matches nothing. Without it or `warn`, no warning is given.
+   * Counts the elements matching `selector`, to report a `mask` or `remove`
+   * selector that matches nothing. Without it, selectors are not checked.
    */
   countElements?: (page: Page, selector: string) => Promise<number> | number;
 
@@ -581,6 +596,24 @@ export type ScreenshotAdapter<
    * Prints a warning where the test run shows it, once per run for the same message.
    */
   warn?: (message: string) => Promise<void> | void;
+
+  /**
+   * Reports a warning of a check (see `ScreenshotCheckName`) where the test
+   * run shows it. How often a repeated message is shown is up to the adapter.
+   * Without it, these warnings are dropped unless strict mode is on.
+   */
+  reportWarning?: (
+    warning: ScreenshotWarning<SContext>,
+  ) => Promise<void> | void;
+
+  /**
+   * Returns the value of the `STORYCAP_STRICT` environment variable in the
+   * test runner's process, read only when a check finds something.
+   */
+  readStrictEnvironment?: () =>
+    | Promise<string | undefined>
+    | string
+    | undefined;
 
   /**
    * Waits up to `timeout` ms for images and web fonts in the page that are
@@ -644,6 +677,12 @@ const runUntilAborted = async <T>(
 };
 
 /**
+ * Tells how to turn a check off for one story, for a warning that is expected.
+ */
+const turnOffHint = (check: ScreenshotCheckName): string =>
+  ` If this is intended, set \`screenshot.checks.${check}\` to \`false\` in the story's parameters.`;
+
+/**
  * Describes a `mask` or `remove` selector that matched no element. It is a
  * warning rather than an error, since some stories render the element only
  * under some conditions.
@@ -657,7 +696,22 @@ const noMatchMessage = ({
   name: 'mask' | 'remove';
   selector: string;
 }): string =>
-  `The \`screenshot.${name}\` selector ${JSON.stringify(selector)} in ${describeStory(context)} matched no element, so nothing was ${name === 'mask' ? 'masked' : 'removed'}.`;
+  `The \`screenshot.${name}\` selector ${JSON.stringify(selector)} in ${describeStory(context)} matched no element, so nothing was ${name === 'mask' ? 'masked' : 'removed'}.${turnOffHint('unmatchedSelector')}`;
+
+/**
+ * Describes a `parameters.screenshot` key that storycap ignores but that is
+ * close to one it reads.
+ */
+const misspelledKeyMessage = ({
+  context,
+  key,
+  suggestion,
+}: {
+  context: ScreenshotContext;
+  key: string;
+  suggestion: string;
+}): string =>
+  `The \`screenshot.${key}\` parameter in ${describeStory(context)} is not one storycap reads, so it was ignored. Did you mean \`${suggestion}\`?${turnOffHint('misspelledKey')}`;
 
 /**
  * A `flakiness` group (`metrics` or `retake`) as used for one story. Each key
@@ -855,6 +909,38 @@ export const createScreenshotFunction = <
       return;
     }
 
+    let strict: Promise<boolean> | undefined;
+    const isStrict = (): Promise<boolean> => {
+      strict ??= Promise.resolve(adapter.readStrictEnvironment?.()).then(
+        (value) => parseStrictEnvironment(value) ?? opts.strict,
+      );
+      return strict;
+    };
+    const report = async (
+      check: ScreenshotCheckName,
+      message: string,
+    ): Promise<void> => {
+      if (params.checks?.[check] === false) {
+        return;
+      }
+      if (await isStrict()) {
+        throw new ScreenshotCheckError(
+          `${message} Strict mode (the \`strict\` option or ${STRICT_ENVIRONMENT_VARIABLE}) turns this warning into a failure.`,
+        );
+      }
+      await adapter.reportWarning?.({ check, message, story: ctx });
+    };
+
+    for (const key of Object.keys(rawParams ?? {})) {
+      const suggestion = findMisspelledParameterName(key);
+      if (suggestion != null) {
+        await report(
+          'misspelledKey',
+          misspelledKeyMessage({ context: ctx, key, suggestion }),
+        );
+      }
+    }
+
     const flakiness = mergeFlakinessParameters(
       opts.flakiness,
       params.flakiness,
@@ -916,7 +1002,7 @@ export const createScreenshotFunction = <
 
     const { remove } = params;
     if (remove != null) {
-      if (countElements != null && warn != null) {
+      if (countElements != null) {
         // The removal hook runs in setup and again in preCapture, so an
         // element that renders late is removed too; counting before both
         // keeps the first removal from hiding a match.
@@ -929,7 +1015,8 @@ export const createScreenshotFunction = <
           preCapture: async (p, c) => {
             await count(p);
             if (!matched) {
-              await warn(
+              await report(
+                'unmatchedSelector',
                 noMatchMessage({
                   context: c,
                   name: 'remove',
@@ -964,11 +1051,12 @@ export const createScreenshotFunction = <
     const signal = providedSignal?.aborted ? undefined : providedSignal;
 
     const { mask } = params;
-    if (mask != null && countElements != null && warn != null) {
+    if (mask != null && countElements != null) {
       hooks.push({
         preCapture: async (p, c) => {
           if ((await countElements(p, mask.selector)) === 0) {
-            await warn(
+            await report(
+              'unmatchedSelector',
               noMatchMessage({
                 context: c,
                 name: 'mask',

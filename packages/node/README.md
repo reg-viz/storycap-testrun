@@ -355,6 +355,19 @@ See [Page | Playwright][playwright-screenshot].
 
 See [Page | Playwright][playwright-screenshot].
 
+### `strict`
+
+**Type:** `boolean`  
+**Default:** `false`
+
+Fails a story on what is otherwise a [warning](#for-coding-agents): a `mask` or `remove` selector that matches no element, or a misspelled parameter name. The story's error carries the warning's text.
+
+The `STORYCAP_STRICT` environment variable wins over this option: `0`, `false` or an empty value turns strict mode off, and any other value, such as `1`, turns it on. It lets you make one run strict without editing the config:
+
+```bash
+STORYCAP_STRICT=1 npx test-storybook
+```
+
 ## Parameters
 
 These are parameters that can be specified for each Story.
@@ -371,7 +384,14 @@ const meta: Meta<typeof Button> = {
 export default meta;
 ```
 
-storycap checks these parameters when it captures a story, after Storybook merged the meta's parameters with the story's. A value of the wrong type or an invalid value, such as `skip: 'false'` or `scale: 'retina'`, fails that story with a `TypeError` naming the story and the parameter. Keys storycap does not know, such as a misspelled `skipp`, are not checked, because custom hooks may read their own keys from `parameters.screenshot`. A skipped story is checked only for `skip`.
+storycap checks these parameters when it captures a story, after Storybook merged the meta's parameters with the story's. A value of the wrong type or an invalid value, such as `skip: 'false'` or `scale: 'retina'`, fails that story with a `TypeError` naming the story and the parameter. A skipped story is checked only for `skip`.
+
+Two more cases produce a [warning](#for-coding-agents) instead, which fails the story only in [strict mode](#strict):
+
+- A `mask` or `remove` selector that matches no element, since some stories render an element only under some conditions.
+- A key close to the name of a parameter, such as `skipp` or `fullpage`. Other keys storycap does not know are not checked, because custom hooks may read their own keys from `parameters.screenshot`.
+
+Turn a warning off for one story with [`checks`](#checks).
 
 ### `skip`
 
@@ -445,6 +465,44 @@ export const LoopingVideo = {
   },
 };
 ```
+
+### `checks`
+
+**Type:** `{ unmatchedSelector?: boolean; misspelledKey?: boolean }`  
+**Default:** every check on
+
+Turns [warnings](#for-coding-agents) off for this story, in strict mode too. Set a check to `false` when what it reports is intended:
+
+```typescript
+export const LoggedOut = {
+  parameters: {
+    screenshot: {
+      // The avatar renders only for a signed-in user.
+      mask: '.avatar',
+      checks: { unmatchedSelector: false },
+    },
+  },
+};
+```
+
+| Check               | Warns when                                                    |
+| ------------------- | ------------------------------------------------------------- |
+| `unmatchedSelector` | A `mask` or `remove` selector matches no element              |
+| `misspelledKey`     | A key of `parameters.screenshot` is close to a parameter name |
+
+## For coding agents
+
+This section is for coding agents (and people) who write or change stories and need to tell from the test output whether the screenshots are right.
+
+- **Errors** fail the story's test. The message names the story and the parameter or option at fault.
+- **Warnings** are for captures that passed but may be wrong. They do not fail the test unless [strict mode](#strict) is on. Each warning is written to stderr while its story is captured, prefixed with `[storycap-testrun]`, once per story file. There is no end-of-run summary or list file for this package. Strict mode covers the checks in the table below; other warnings, such as an unsupported image extension or a capture taken with requests still in flight, do not fail in strict mode.
+
+| Check               | Usual fix                                                                                                                                                   |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unmatchedSelector` | Update the `mask` or `remove` selector to the current markup. If the element is absent on purpose in this story, set `checks.unmatchedSelector` to `false`. |
+| `misspelledKey`     | Rename the key to the parameter the warning names. If a custom hook reads the key, set `checks.misspelledKey` to `false`.                                   |
+
+To confirm a fix, run the story again with `STORYCAP_STRICT=1`: any warning left fails its test with the warning's text as the error.
 
 ## CHANGELOG
 
