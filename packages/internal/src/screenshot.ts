@@ -293,7 +293,7 @@ export type ScreenshotAdapter<
   ) => Promise<any>;
 
   /**
-   * Creates hook that disables animations during screenshot capture
+   * Creates hook that ends CSS animations at once and disables transitions during screenshot capture
    */
   createAnimationsHook: () => ScreenshotHook<Page, SContext>;
 
