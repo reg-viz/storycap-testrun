@@ -53,12 +53,12 @@ Both browser and node packages implement `ScreenshotAdapter` (defined in `packag
 
 Four phases defined in `packages/internal/src/hook.ts`:
 
-1. **setup** — Before metrics monitoring (e.g., disable CSS animations)
+1. **setup** — Before metrics monitoring (e.g., end CSS animations at once and disable transitions)
 2. **preCapture** — Immediately before screenshot (e.g., mask/remove elements)
 3. **postCapture** — After screenshot saved (e.g., custom file processing). Skipped when the capture fails
 4. **teardown** — After every capture, also when it failed or was aborted; runs user hooks in reverse order after the built-in ones, ignores the abort signal, and runs every hook even if one throws. Undo page changes here, not in postCapture (e.g., remove the animation style and mask boxes)
 
-Built-in hooks: animation disabling, element removal, element masking. Custom hooks via `ScreenshotHook<Page, Context>`.
+Built-in hooks: animation ending, element removal, element masking. Custom hooks via `ScreenshotHook<Page, Context>`.
 
 ### Stability Detection (packages/internal/src/wait-for-stable.ts)
 
