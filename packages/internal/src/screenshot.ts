@@ -14,6 +14,7 @@ import {
   describeSetting,
   describeStory,
   validateFlakinessRetries,
+  validateNetworkOptions,
   validateScreenshotParameters,
   type ScreenshotSettingSource,
 } from './validate';
@@ -53,10 +54,21 @@ export type ScreenshotRetakeOptions = {
 };
 
 /**
- * Combined configuration for handling screenshot flakiness through metrics and retakes
+ * Configuration for waiting on in-flight requests before screenshot capture (Chromium only)
+ */
+export type ScreenshotNetworkOptions = {
+  enabled?: boolean;
+  quietPeriod?: number;
+  timeout?: number;
+  minimumWait?: boolean;
+};
+
+/**
+ * Combined configuration for handling screenshot flakiness through metrics, network and retakes
  */
 export type ScreenshotFlakinessOptions = {
   metrics?: ScreenshotMetricsOptions;
+  network?: ScreenshotNetworkOptions;
   retake?: ScreenshotRetakeOptions;
 };
 
@@ -89,6 +101,12 @@ const defaultPartialScreenshotOptions = {
     metrics: {
       enabled: true,
       retries: 1000,
+    },
+    network: {
+      enabled: true,
+      quietPeriod: 500,
+      timeout: 10_000,
+      minimumWait: true,
     },
     retake: {
       enabled: true,
@@ -124,6 +142,10 @@ export const resolveScreenshotOptions = <
         ...defaultPartialScreenshotOptions.flakiness?.metrics,
         ...options.flakiness?.metrics,
       },
+      network: {
+        ...defaultPartialScreenshotOptions.flakiness?.network,
+        ...options.flakiness?.network,
+      },
       retake: {
         ...defaultPartialScreenshotOptions.flakiness?.retake,
         ...options.flakiness?.retake,
@@ -138,19 +160,26 @@ export const resolveScreenshotOptions = <
 
 /**
  * Applies a story's `flakiness` parameter over the resolved `flakiness`
- * option, key by key within `metrics` and `retake`. A key the story leaves
- * out or sets to `null` keeps the option's value.
+ * option, key by key within `metrics`, `network` and `retake`. A key the
+ * story leaves out or sets to `null` keeps the option's value.
  */
 const mergeFlakinessParameters = (
   options: RequiredDeep<ScreenshotFlakinessOptions>,
   parameters: ScreenshotFlakinessParameters | null,
 ): RequiredDeep<ScreenshotFlakinessOptions> => {
   const metrics = parameters?.metrics;
+  const network = parameters?.network;
   const retake = parameters?.retake;
   return {
     metrics: {
       enabled: metrics?.enabled ?? options.metrics.enabled,
       retries: metrics?.retries ?? options.metrics.retries,
+    },
+    network: {
+      enabled: network?.enabled ?? options.network.enabled,
+      quietPeriod: network?.quietPeriod ?? options.network.quietPeriod,
+      timeout: network?.timeout ?? options.network.timeout,
+      minimumWait: network?.minimumWait ?? options.network.minimumWait,
     },
     retake: {
       enabled: retake?.enabled ?? options.retake.enabled,
@@ -304,6 +333,14 @@ export const resolveScreenshotFilepath = <Context extends ScreenshotContext>(
   return filepath;
 };
 
+/**
+ * Options `ScreenshotAdapter.waitForStable` receives, with defaults applied
+ */
+export type WaitForStableOptions = Omit<
+  RequiredDeep<ScreenshotFlakinessOptions>,
+  'retake'
+> & { signal?: AbortSignal };
+
 export type RetakeScreenshotTakeFn<T> = () => Promise<T>;
 export type RetakeScreenshotHashFn<T> = (data: T) => Promise<string>;
 
@@ -315,7 +352,7 @@ export type RetakeScreenshotHashFn<T> = (data: T) => Promise<string>;
 export const retakeScreenshotIfNeeded = async <T>(
   take: RetakeScreenshotTakeFn<T>,
   hash: RetakeScreenshotHashFn<T>,
-  options: RequiredDeep<ScreenshotFlakinessOptions>,
+  options: Pick<RequiredDeep<ScreenshotFlakinessOptions>, 'retake'>,
   signal?: AbortSignal,
 ): Promise<T> => {
   if (!options.retake.enabled) {
@@ -388,14 +425,15 @@ export type ScreenshotAdapter<
   getSignal?: (context: TContext) => AbortSignal | undefined;
 
   /**
-   * Waits for page metrics to stabilize before screenshot capture. Rejecting
-   * with `MetricsTimeoutError`, or with a `RangeError` for a `retries` count
-   * below the minimum, lets the error name the story and the setting.
+   * Waits for the page to finish loading and rendering before screenshot
+   * capture. Rejecting with `MetricsTimeoutError`, or with a `RangeError` for
+   * a metrics `retries` count below the minimum, lets the error name the story
+   * and the setting.
    */
   waitForStable: (
     page: Page,
     context: SContext,
-    options: { enabled: boolean; retries: number; signal?: AbortSignal },
+    options: WaitForStableOptions,
   ) => Promise<void>;
 
   /**
@@ -453,6 +491,18 @@ export type ScreenshotAdapter<
    * Prints a warning where the test run shows it, once per run for the same message.
    */
   warn?: (message: string) => Promise<void> | void;
+
+  /**
+   * Waits up to `timeout` ms for images and web fonts in the page that are
+   * still loading, and resolves with the ones still loading after it. Called
+   * after `delay` and before the preCapture hooks while
+   * `flakiness.network.enabled`, because an element that mounts after
+   * `waitForStable` returns starts its requests too late for that wait.
+   */
+  waitForLoadingResources?: (
+    page: Page,
+    options: { timeout: number; signal?: AbortSignal },
+  ) => Promise<string[]>;
 
   /**
    * Prepares the capture environment before hooks run (e.g., adjust viewport/iframe).
@@ -643,6 +693,12 @@ export const createScreenshotFunction = <
     if (flakiness.retake.enabled) {
       validateFlakinessRetries({ group: 'retake', ...retakeFailure });
     }
+    validateNetworkOptions({
+      network: flakiness.network,
+      context: ctx,
+      sourceOf: (key) =>
+        params.flakiness?.network?.[key] != null ? 'parameter' : 'option',
+    });
 
     const builtInHooks: ScreenshotHook<Page, Context>[] = [
       adapter.createAnimationsHook(),
@@ -749,9 +805,14 @@ export const createScreenshotFunction = <
 
       await step(() => processor.setup(page, ctx));
 
+      // The wait for images and fonts before preCapture shares this deadline
+      // with `waitForStable`, so a resource that never loads holds the story
+      // for `flakiness.network.timeout` once, not twice.
+      const networkDeadline = performance.now() + flakiness.network.timeout;
       await step(() =>
         adapter.waitForStable(page, ctx, {
-          ...flakiness.metrics,
+          metrics: flakiness.metrics,
+          network: flakiness.network,
           ...(signal != null && { signal }),
         }),
       ).catch((error: unknown) => {
@@ -769,6 +830,30 @@ export const createScreenshotFunction = <
       const { delay } = params;
       if (delay != null) {
         await step(() => sleep(delay));
+      }
+
+      // After `delay`, which does not count against the timeout, and before
+      // preCapture, whose masks are placed for the layout as it is then.
+      const { waitForLoadingResources } = adapter;
+      if (flakiness.network.enabled && waitForLoadingResources != null) {
+        const timeout = Math.max(
+          0,
+          networkDeadline + (delay ?? 0) - performance.now(),
+        );
+        const loading = await step(() =>
+          waitForLoadingResources(page, {
+            timeout,
+            ...(signal != null && { signal }),
+          }),
+        );
+        if (loading.length > 0) {
+          const message = `[storycap-testrun] "${ctx.id}" was captured with ${loading.length} image(s) or font(s) still loading after \`flakiness.network.timeout\` (${flakiness.network.timeout} ms): ${loading.join(', ')}`;
+          if (warn != null) {
+            await warn(message);
+          } else {
+            console.warn(message);
+          }
+        }
       }
 
       await step(() => processor.preCapture(page, ctx));

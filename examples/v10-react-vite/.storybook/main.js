@@ -1,3 +1,5 @@
+import { slowImagePlugin } from './slow-image-plugin.js';
+
 /** @type { import('@storybook/react-vite').StorybookConfig } */
 const config = {
   stories: [
@@ -13,5 +15,9 @@ const config = {
     name: '@storybook/react-vite',
     options: {},
   },
+  viteFinal: (config) => ({
+    ...config,
+    plugins: [...(config.plugins ?? []), slowImagePlugin()],
+  }),
 };
 export default config;

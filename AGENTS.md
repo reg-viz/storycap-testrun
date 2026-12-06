@@ -31,7 +31,7 @@ pnpm build / pnpm test
 
 ## Architecture
 
-Monorepo with three packages providing stable screenshot capture for Storybook visual regression testing. Stability is achieved via CDP metrics monitoring + hash-based retake verification.
+Monorepo with three packages providing stable screenshot capture for Storybook visual regression testing. Stability is achieved via CDP metrics monitoring, waiting for in-flight requests (CDP Network) and hash-based retake verification.
 
 ### Package Dependency
 
@@ -41,7 +41,7 @@ Monorepo with three packages providing stable screenshot capture for Storybook v
 @storycap-testrun/node ─────┘
 ```
 
-- **internal** (`packages/internal`): Shared core logic — `ScreenshotAdapter` interface, hook processor, parameter resolution, CDP metrics-based `waitForStableMetrics()`. Zero external dependencies.
+- **internal** (`packages/internal`): Shared core logic — `ScreenshotAdapter` interface, hook processor, parameter resolution, CDP metrics-based `waitForStableMetrics()`, CDP Network request tracking (`trackRequests()`, `waitForStableRequestsAndMetrics()`). Zero external dependencies.
 - **browser** (`packages/browser`): For `@storybook/addon-vitest`. Implements browser-side adapter using Vitest browser commands. Exports a Vitest plugin (`@storycap-testrun/browser/vitest-plugin`) that registers the `resolveScreenshotFilepath` browser command.
 - **node** (`packages/node`): For `@storybook/test-runner`. Implements Node-side adapter using Playwright's CDP session and file I/O.
 
@@ -65,8 +65,9 @@ Built-in hooks: animation ending, element removal, element masking. Custom hooks
 Multi-layer approach:
 
 1. **CDP Metrics**: Monitors `Nodes`, `RecalcStyleCount`, `LayoutCount` — stable when all three are unchanged across 3 consecutive readings
-2. **Hash Retake**: Takes two consecutive screenshots, compares hashes. Retries up to 10 times if they differ
-3. **DOM Readiness** (browser-specific): DOMContentLoaded + load + network idle + font loading
+2. **CDP Network**: Waits for in-flight script/stylesheet/image/font requests (fetch/XHR only until a quiet period), repeated with the metrics check until both settle; bounded by a timeout. browser tracks per capture (Vitest crashes on CDP events after a test file ends) and also waits for loading `<img>` and web fonts; node tracks per page. After `delay` and before preCapture, `ScreenshotAdapter.waitForLoadingResources` waits again for loading `<img>` and web fonts (DOM check) within the rest of the timeout
+3. **Hash Retake**: Takes two consecutive screenshots, compares hashes. Retries up to 10 times if they differ
+4. **DOM Readiness** (browser-specific): DOMContentLoaded + load + network idle (the fixed 500 ms wait, skipped by `flakiness.network.minimumWait: false`) + font loading
 
 ## Code Conventions
 

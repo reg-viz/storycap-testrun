@@ -32,6 +32,12 @@ describe('resolveScreenshotOptions', () => {
         captureFailed: false,
         flakiness: {
           metrics: { enabled: true, retries: 1000 },
+          network: {
+            enabled: true,
+            quietPeriod: 500,
+            timeout: 10_000,
+            minimumWait: true,
+          },
           retake: { enabled: true, interval: 100, retries: 10 },
         },
         hooks: [],
@@ -44,6 +50,12 @@ describe('resolveScreenshotOptions', () => {
         captureFailed: false,
         flakiness: {
           metrics: { enabled: true, retries: 1000 },
+          network: {
+            enabled: true,
+            quietPeriod: 500,
+            timeout: 10_000,
+            minimumWait: true,
+          },
           retake: { enabled: true, interval: 100, retries: 10 },
         },
         hooks: [{ setup: expect.any(Function) }],
@@ -59,6 +71,12 @@ describe('resolveScreenshotOptions', () => {
         captureFailed: false,
         flakiness: {
           metrics: { enabled: false, retries: 1000 },
+          network: {
+            enabled: true,
+            quietPeriod: 500,
+            timeout: 10_000,
+            minimumWait: true,
+          },
           retake: { enabled: true, interval: 100, retries: 5 },
         },
         hooks: [],
@@ -500,6 +518,11 @@ describe('createScreenshotFunction', () => {
       message:
         'Invalid `flakiness.retake.retries` option in story "test-name" (test-id): expected 2 or more, got NaN.',
     },
+    {
+      flakiness: { network: { timeout: Number.NaN } },
+      message:
+        'Invalid `flakiness.network.timeout` option in story "test-name" (test-id): expected a number of milliseconds, 0 or more, got NaN.',
+    },
   ])(
     'should reject $flakiness before any capture step runs',
     async ({ flakiness, message }) => {
@@ -548,6 +571,7 @@ describe('createScreenshotFunction', () => {
     { retake: { enabled: false, retries: 0 } },
     { metrics: { retries: 5 } },
     { metrics: { enabled: false, retries: 0 } },
+    { network: { enabled: false, timeout: Number.NaN } },
   ])('should accept flakiness options %o', async (flakiness) => {
     const screenshotFn = createScreenshotFunction(mockAdapter);
 
@@ -578,7 +602,15 @@ describe('createScreenshotFunction', () => {
       expect(mockAdapter.waitForStable).toHaveBeenCalledWith(
         { id: 'page-1' },
         expect.anything(),
-        { enabled: false, retries: 50 },
+        {
+          metrics: { enabled: false, retries: 50 },
+          network: {
+            enabled: true,
+            quietPeriod: 500,
+            timeout: 10_000,
+            minimumWait: true,
+          },
+        },
       );
     });
 
@@ -608,8 +640,141 @@ describe('createScreenshotFunction', () => {
       expect(mockAdapter.waitForStable).toHaveBeenCalledWith(
         { id: 'page-1' },
         expect.anything(),
-        { enabled: false, retries: 50 },
+        {
+          metrics: { enabled: false, retries: 50 },
+          network: {
+            enabled: true,
+            quietPeriod: 500,
+            timeout: 10_000,
+            minimumWait: true,
+          },
+        },
       );
+    });
+
+    test('should merge network over the option key by key', async () => {
+      await run(
+        { network: { timeout: 2000, quietPeriod: null } },
+        { network: { quietPeriod: 100, minimumWait: false } },
+      );
+
+      expect(mockAdapter.waitForStable).toHaveBeenCalledWith(
+        { id: 'page-1' },
+        expect.anything(),
+        {
+          metrics: { enabled: true, retries: 1000 },
+          network: {
+            enabled: true,
+            quietPeriod: 100,
+            timeout: 2000,
+            minimumWait: false,
+          },
+        },
+      );
+    });
+
+    test('should reject a merged network timeout the option makes invalid', async () => {
+      await expect(
+        run(
+          { network: { enabled: true } },
+          { network: { enabled: false, timeout: Number.NaN } },
+        ),
+      ).rejects.toThrow(
+        'Invalid `flakiness.network.timeout` option in story "test-name" (test-id): expected a number of milliseconds, 0 or more, got NaN.',
+      );
+      expect(mockAdapter.waitForStable).not.toHaveBeenCalled();
+    });
+
+    test('should wait for loading images and fonts once, before preCapture', async () => {
+      const preCapture = vi.fn<NonNullable<Hook['preCapture']>>();
+      const waitForLoadingResources = vi
+        .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+        .mockResolvedValue([]);
+      mockAdapter.waitForLoadingResources = waitForLoadingResources;
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue({});
+
+      await createScreenshotFunction(mockAdapter)(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        { flakiness: { network: { timeout: 2000 } }, hooks: [{ preCapture }] },
+      );
+
+      expect(waitForLoadingResources).toHaveBeenCalledTimes(1);
+      const [wait] = waitForLoadingResources.mock.invocationCallOrder;
+      const [pre] = preCapture.mock.invocationCallOrder;
+      const [take] = vi.mocked(mockAdapter.takeScreenshot).mock
+        .invocationCallOrder;
+      expect(wait).toBeLessThan(pre ?? 0);
+      expect(wait).toBeLessThan(take ?? 0);
+      const timeout = waitForLoadingResources.mock.calls[0]?.[1].timeout;
+      expect(timeout).toBeGreaterThan(0);
+      expect(timeout).toBeLessThanOrEqual(2000);
+    });
+
+    test('should not wait for loading images and fonts when the story turns network off', async () => {
+      const waitForLoadingResources = vi
+        .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+        .mockResolvedValue([]);
+      mockAdapter.waitForLoadingResources = waitForLoadingResources;
+
+      await run({ network: { enabled: false } }, undefined);
+
+      expect(waitForLoadingResources).not.toHaveBeenCalled();
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
+    });
+
+    test('should warn when images or fonts are still loading at the timeout', async () => {
+      const warn = vi.fn<NonNullable<Adapter['warn']>>();
+      mockAdapter.warn = warn;
+      mockAdapter.waitForLoadingResources = vi
+        .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+        .mockResolvedValue(['http://127.0.0.1/a.png', 'font "Late"']);
+
+      await run(null, { network: { timeout: 2000 } });
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        '[storycap-testrun] "test-id" was captured with 2 image(s) or font(s) still loading after `flakiness.network.timeout` (2000 ms): http://127.0.0.1/a.png, font "Late"',
+      );
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
+    });
+
+    test('should share the timeout with waitForStable, so a resource that never loads holds the story once', async () => {
+      mockAdapter.waitForStable = vi
+        .fn<Adapter['waitForStable']>()
+        .mockImplementation(
+          () => new Promise((resolve) => setTimeout(resolve, 30)),
+        );
+      const waitForLoadingResources = vi
+        .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+        .mockResolvedValue([]);
+      mockAdapter.waitForLoadingResources = waitForLoadingResources;
+
+      await run(null, { network: { timeout: 10 } });
+
+      expect(waitForLoadingResources.mock.calls[0]?.[1].timeout).toBe(0);
+    });
+
+    test('should not count delay against the timeout', async () => {
+      const waitForLoadingResources = vi
+        .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+        .mockResolvedValue([]);
+      mockAdapter.waitForLoadingResources = waitForLoadingResources;
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue({ delay: 200 });
+
+      await createScreenshotFunction(mockAdapter)(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        { flakiness: { network: { timeout: 1000 } } },
+      );
+
+      expect(
+        waitForLoadingResources.mock.calls[0]?.[1].timeout,
+      ).toBeGreaterThan(900);
     });
 
     test('should capture once when the story turns retake off', async () => {
@@ -665,8 +830,8 @@ describe('createScreenshotFunction', () => {
       async ({ flakiness, options, message }) => {
         mockAdapter.waitForStable = vi
           .fn<Adapter['waitForStable']>()
-          .mockImplementation(async (_page, _context, { retries }) => {
-            if (retries < 10) {
+          .mockImplementation(async (_page, _context, { metrics }) => {
+            if (metrics.retries < 10) {
               throw new RangeError('too few readings');
             }
           });
@@ -1644,6 +1809,31 @@ describe('createScreenshotFunction', () => {
       mockAdapter.cleanupCapture = cleanupCapture;
     });
 
+    test('should stop while waiting for loading images and fonts and write nothing', async () => {
+      const preCapture = vi.fn<NonNullable<Hook['preCapture']>>();
+      mockAdapter.waitForLoadingResources = vi
+        .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+        .mockImplementation(() => {
+          controller.abort(timeoutError);
+          return new Promise<string[]>(() => {});
+        });
+
+      await expect(
+        createScreenshotFunction(mockAdapter)(
+          { id: 'page-1' },
+          { testId: 'test-1' },
+          { hooks: [{ preCapture }] },
+        ),
+      ).rejects.toBe(timeoutError);
+
+      expect(mockAdapter.waitForLoadingResources).toHaveBeenCalledWith(
+        { id: 'page-1' },
+        expect.objectContaining({ signal: controller.signal }),
+      );
+      expect(preCapture).not.toHaveBeenCalled();
+      expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+    });
+
     test('should stop while waiting for stability and write nothing', async () => {
       const preCapture = vi.fn<NonNullable<Hook['preCapture']>>();
       const postCapture = vi.fn<NonNullable<Hook['postCapture']>>();
@@ -1889,7 +2079,15 @@ describe('createScreenshotFunction', () => {
       expect(mockAdapter.waitForStable).toHaveBeenCalledWith(
         { id: 'page-1' },
         expect.anything(),
-        { enabled: true, retries: 1000 },
+        {
+          metrics: { enabled: true, retries: 1000 },
+          network: {
+            enabled: true,
+            quietPeriod: 500,
+            timeout: 10_000,
+            minimumWait: true,
+          },
+        },
       );
       expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
       expect(cleanupCapture).toHaveBeenCalledTimes(1);

@@ -1,15 +1,12 @@
-import type { ScreenshotContext } from '@storycap-testrun/internal';
-import { waitForStableMetrics as waitForStableMetricsBase } from '@storycap-testrun/internal';
-import { cdp, server } from 'vitest/browser';
-
-const waitForStableMetrics = async (
-  context: ScreenshotContext,
-  retries: number,
-  signal: AbortSignal | undefined,
-) => {
-  const client = cdp();
-  await waitForStableMetricsBase(client, retries, context.id, signal);
-};
+import type {
+  ScreenshotContext,
+  WaitForStableOptions,
+} from '@storycap-testrun/internal';
+import {
+  trackRequests,
+  waitForStableRequestsAndMetrics,
+} from '@storycap-testrun/internal';
+import { cdp, commands, server } from 'vitest/browser';
 
 const waitForDOMContentLoaded = () => {
   if (document.readyState !== 'loading') {
@@ -72,39 +69,129 @@ const waitForNetworkIdle = (timeout = 500) => {
 /**
  * @see https://github.com/storybookjs/test-runner/blob/7649ac8f6f574453ce4d4bf2db5d8c90cf317524/src/playwright/hooks.ts#L91-L96
  */
-const waitForPageReady = async () => {
+const waitForPageReady = async (minimumWait: boolean) => {
   await waitForDOMContentLoaded();
   await waitForLoad();
-  await waitForNetworkIdle();
+  if (minimumWait) {
+    await waitForNetworkIdle();
+  }
   await document.fonts.ready;
 };
 
 /**
- * Waits for page to be stable with metrics monitoring (Chromium only) or basic page ready state
+ * Returns the images in the document that are still loading. Requests are
+ * tracked from the start of the capture, after the story rendered, so the
+ * requests of the images in its first render are not seen, but the images
+ * are. A lazy image outside the viewport loads only when scrolled to, so lazy
+ * images are left out.
+ */
+const getLoadingImages = (): string[] =>
+  Array.from(document.images)
+    .filter((image) => !image.complete && image.loading !== 'lazy')
+    .map((image) => image.currentSrc || image.src);
+
+/**
+ * Returns the web fonts in the document that are still loading. A font starts
+ * loading when text using it is laid out, and its request reaches the tracker
+ * only through a CDP event that can arrive after the final check, so the
+ * text would be captured in the fallback font.
+ */
+const getLoadingFonts = (): string[] =>
+  Array.from(document.fonts)
+    .filter((font) => font.status === 'loading')
+    .map((font) => `font "${font.family.replace(/^["']|["']$/g, '')}"`);
+
+/**
+ * Waits up to `timeout` ms for the images and web fonts in the page that are
+ * still loading, and returns the ones still loading after it. Chromium only,
+ * like the wait for in-flight requests.
+ */
+export const waitForLoadingResources = async ({
+  timeout,
+  signal,
+}: {
+  timeout: number;
+  signal?: AbortSignal | undefined;
+}): Promise<string[]> => {
+  if (server.browser !== 'chromium') {
+    return [];
+  }
+  const deadline = performance.now() + timeout;
+  for (;;) {
+    signal?.throwIfAborted();
+    // Text that has just mounted starts loading its font only once it is
+    // laid out, which reading its layout does at once.
+    document.documentElement.getBoundingClientRect();
+    const loading = [...getLoadingImages(), ...getLoadingFonts()];
+    if (loading.length === 0 || performance.now() >= deadline) {
+      return loading;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+};
+
+/**
+ * Waits for the page to be ready, then for in-flight requests and metrics
+ * monitoring (Chromium only)
  */
 export const waitForStable = async (
   context: ScreenshotContext,
-  {
-    enabled,
-    retries,
-    signal,
-  }: {
-    enabled: boolean;
-    retries: number;
-    signal?: AbortSignal;
-  },
+  { metrics, network, signal }: WaitForStableOptions,
 ): Promise<void> => {
-  const name = server.browser;
+  const chromium = server.browser === 'chromium';
 
-  if (enabled && name === 'chromium') {
-    await waitForPageReady();
-    await waitForStableMetrics(context, retries, signal);
-  } else {
-    if (enabled) {
-      console.warn(
-        'Prevention of flakiness through metrics is supported only in Chromium',
-      );
+  if (metrics.enabled && !chromium) {
+    console.warn(
+      'Prevention of flakiness through metrics is supported only in Chromium',
+    );
+  }
+
+  const session = cdp();
+  const warn = (message: string) => commands.__storycap_warn(message);
+  const waitsForRequests = chromium && network.enabled;
+  // Started first so that the requests made during the page-ready wait count.
+  // It is not kept between captures: Vitest forwards CDP events through a
+  // channel that closes with the test file, and an event arriving after that
+  // crashes the run.
+  const tracker = waitsForRequests ? await trackRequests(session, warn) : null;
+  // An abort (the hook timed out) moves on without waiting for this step, and
+  // after the last story of a file the channel closes soon after, so tracking
+  // stops at once rather than when the loop next checks the signal.
+  const stopTracking = () => {
+    void tracker?.dispose().catch(() => {});
+  };
+  signal?.addEventListener('abort', stopTracking, { once: true });
+
+  try {
+    // An abort during `Network.enable` fires no listener added after it, so
+    // this stops tracking through `finally` now: the later the
+    // `Network.disable`, the likelier it turns the domain off for the next
+    // capture, which shares the session. It can still do so when the next
+    // capture enabled the domain while this `Network.enable` was pending.
+    signal?.throwIfAborted();
+    // Without the wait for in-flight requests, the fixed wait is the only
+    // wait for the network, so `minimumWait: false` does not drop it then.
+    await waitForPageReady(tracker == null || network.minimumWait);
+
+    if (chromium && (metrics.enabled || network.enabled)) {
+      await waitForStableRequestsAndMetrics(session, {
+        metrics,
+        getBlockingRequests: waitsForRequests
+          ? () => [
+              ...getLoadingImages(),
+              ...getLoadingFonts(),
+              ...(tracker?.getBlockingRequests(network.quietPeriod) ?? []),
+            ]
+          : null,
+        timeout: network.timeout,
+        errorContextId: context.id,
+        signal,
+        warn,
+      });
     }
-    await waitForPageReady();
+  } finally {
+    signal?.removeEventListener('abort', stopTracking);
+    // A failure to stop tracking must not hide why the wait failed.
+    await tracker?.dispose().catch(() => {});
   }
 };

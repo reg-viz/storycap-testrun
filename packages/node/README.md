@@ -17,6 +17,7 @@ Standard `waitForPageReady` in [`@storybook/test-runner`][storybook-test-runner]
 `@storycap-testrun/node` solves this by implementing [storycap][storycap]'s proven stability detection:
 
 - **Metrics monitoring** via [CDP][cdp] (Chrome DevTools Protocol) for rendering completion
+- **Waiting for in-flight requests** via CDP, so that images and web fonts still loading are not captured missing
 - **Hash verification** across multiple screenshot captures for content consistency
 - **Flaky test prevention** with masking and element removal capabilities
 
@@ -198,6 +199,44 @@ The number of retries during metrics monitoring. It continues monitoring for the
 
 Must be `10` or more, because even a page that never changes needs 10 readings to be confirmed stable. When metrics monitoring runs (Chromium only), a smaller value is rejected with an error. To skip metrics monitoring, set `flakiness.metrics.enabled` to `false`.
 
+### `flakiness.network.enabled`
+
+**Type:** `boolean`  
+**Default:** `true`
+
+When set to `true`, the capture waits for requests that are still in flight, seen through the [CDP][cdp] `Network` domain, so that an image or a web font that is still loading is not captured missing. The wait runs together with metrics monitoring, and the two repeat until both settle at the same time, since a response often renders something that starts another request.
+
+- Scripts, stylesheets, images and fonts hold the capture until they finish, or until [`flakiness.network.timeout`](#flakinessnetworktimeout).
+- Fetch and XHR requests hold it until no request has started or finished for [`flakiness.network.quietPeriod`](#flakinessnetworkquietperiod), because a story showing a loading state may leave one pending on purpose.
+- EventSource, WebSocket and media requests stay open, so they are not waited for.
+
+Requests are tracked on each page from the first capture that waits for them, so the requests a later story starts while it renders are seen too. The requests of the story rendered before that are covered only by the test-runner's page-ready wait, whose `networkidle` step waits once after the page loads. A request still in flight when the wait of a capture ends is forgotten, so that it does not hold the next story. A request a story starts after that (during `delay`, hooks or retakes), or that a skipped story or one whose play function fails leaves pending, can hold the next story on the page until it finishes or the timeout passes. Before the screenshot (after [`delay`](#delay), before the preCapture hooks), images and web fonts still loading are waited for again, within what is left of the timeout, so that an element that mounts after the wait has ended is not captured with its image missing or its text in the fallback font. Content that appears only after the screenshot is taken is not waited for; use the [`delay`](#delay) parameter for it.
+
+Works only in Chromium. In other browsers it is skipped without a warning.
+
+### `flakiness.network.quietPeriod`
+
+**Type:** `number`  
+**Default:** `500`
+
+Milliseconds without a request starting or finishing after which pending fetch and XHR requests no longer hold the capture.
+
+### `flakiness.network.timeout`
+
+**Type:** `number`  
+**Default:** `10000`
+
+The longest the capture waits for requests, in milliseconds. When it passes, the screenshot is taken anyway, and a warning lists the requests still in flight. Requests that never finish, like an image whose server never answers, make every capture of that story wait this long; turn the wait off for that story with the [`flakiness`](#flakiness) parameter.
+
+Keep it well below the test framework's timeout, since the capture also spends time on metrics monitoring, retakes and hooks: the test-runner's test timeout defaults to 15 s, so a story that waits the full 10 s and takes several seconds more to render can fail with a timeout before the warning.
+
+### `flakiness.network.minimumWait`
+
+**Type:** `boolean`  
+**Default:** `true`
+
+Has no effect in `@storycap-testrun/node`; it is shared with `@storycap-testrun/browser`, where every capture waits at least 500 ms. Here the only fixed wait is the `networkidle` step of the test-runner's page-ready wait, which waits for 500 ms without requests after a page load, so only the first story on a page pays it. That story renders before requests are tracked on the page, so the step is kept as the only wait for its requests.
+
 ### `flakiness.retake.enabled`
 
 **Type:** `boolean`  
@@ -375,12 +414,12 @@ The page is resized with Playwright's `page.setViewportSize()` before the `setup
 
 ### `flakiness`
 
-**Type:** `{ metrics?: { enabled?: boolean; retries?: number }; retake?: { enabled?: boolean; interval?: number; retries?: number } }`  
+**Type:** `{ metrics?: { enabled?: boolean; retries?: number }; network?: { enabled?: boolean; quietPeriod?: number; timeout?: number; minimumWait?: boolean }; retake?: { enabled?: boolean; interval?: number; retries?: number } }`  
 **Default:** None
 
 Overrides the [`flakiness`](#flakinessmetricsenabled) option passed to `screenshot()`, for this story only. Each key you set replaces the same key of the option, and the others keep the option's value. Set a key to `null` to use the option's value again, for example to undo a value from the meta.
 
-The same rules as for the option apply to the merged value: `retake.retries` must be `2` or more while retake is enabled, and `metrics.retries` must be `10` or more while metrics monitoring runs.
+The same rules as for the option apply to the merged value: `retake.retries` must be `2` or more while retake is enabled, `metrics.retries` must be `10` or more while metrics monitoring runs, and `network.quietPeriod` and `network.timeout` must be `0` or more while `network.enabled` is `true`.
 
 ```typescript
 export const LoopingVideo = {

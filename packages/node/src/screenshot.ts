@@ -14,7 +14,7 @@ import { createAnimationsHook } from './hooks/animation';
 import { createMaskingHook } from './hooks/masking';
 import { createRemovalHook } from './hooks/removal';
 import type { NodeScreenshotOptions } from './options';
-import { waitForStable } from './wait-for-stable';
+import { waitForLoadingResources, waitForStable } from './wait-for-stable';
 
 /**
  * Creates screenshot adapter for Node.js environment with Storybook test-runner integration
@@ -53,6 +53,8 @@ export const createNodeScreenshotAdapter = (
     waitForStable: async (page, context, options) => {
       await waitForStable(page, context, options);
     },
+
+    waitForLoadingResources,
 
     takeScreenshot: async (page, filepath, options) => {
       const data = await page.screenshot({

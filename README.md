@@ -144,7 +144,8 @@ const meta: Meta<typeof Button> = {
 
 **Automatic Stability Checks:**
 
-- **Metrics Monitoring**: Uses Chrome DevTools Protocol to monitor rendering completion signals (layout shifts, network activity, paint events)
+- **Metrics Monitoring**: Uses Chrome DevTools Protocol to monitor rendering completion signals (DOM nodes, style recalculations, layouts)
+- **Network Monitoring**: Waits for requests still in flight (images, fonts, scripts, stylesheets, fetch), so that content still loading is not captured missing
 - **Hash Verification**: Captures multiple screenshots and compares their hash values to ensure content stability
 - **Retry Logic**: Automatically retries captures when instability is detected, with configurable limits
 
