@@ -4,7 +4,7 @@
 '@storycap-testrun/node': patch
 ---
 
-Require `selector` in a `mask` object, and name the story's `mask` when it has none
+Require `selector` in a `mask` object, and name the story when its `mask` has none
 
 A `mask` without a selector, such as `''` or `{ color: '#00ff00' }`, failed the
 capture with `SyntaxError: ... The provided selector is empty.` from the masking
@@ -14,9 +14,10 @@ with the object instead of merging them.
 
 The `ScreenshotParameters` type now requires `selector` in a `mask` object
 (`color` stays optional), and a `mask` that still has no selector after Storybook
-merged the parameters fails with a `TypeError` that says the story's `mask` needs
-its own `selector` and that `mask: null` turns an inherited mask off. Skipped
-stories are not affected. The README documents `color` as optional.
+merged the parameters fails with a `TypeError` that names the story and its id,
+says the `mask` needs its own `selector`, and that `mask: null` turns an
+inherited mask off. Skipped stories are not affected. The README documents
+`color` as optional.
 
 Stories that split an object `mask` between meta and story, such as a meta with
 `{ selector: '.a' }` and a story with `{ color: '#00ff00' }`, still capture as

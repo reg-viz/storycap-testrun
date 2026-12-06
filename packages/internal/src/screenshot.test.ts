@@ -392,28 +392,30 @@ describe('createScreenshotFunction', () => {
         ScreenshotParameters['mask']
       >,
       message:
-        '`mask` needs a non-empty selector, got {"color":"#00ff00"}. Storybook merges a story\'s `mask` object with an object `mask` from the meta, but replaces a string one, so give the object its own `selector`. To turn off an inherited mask, set `mask: null`.',
+        'Invalid `screenshot.mask` parameter in story "test-name" (test-id): expected a non-empty selector, got {"color":"#00ff00"}. Storybook merges a story\'s `mask` object with an object `mask` from the meta, but replaces a string one, so give the object its own `selector`. To turn off an inherited mask, set `mask: null`.',
     },
     {
       mask: '',
       message:
-        '`mask` needs a non-empty selector, got "". To turn off an inherited mask, set `mask: null`.',
+        'Invalid `screenshot.mask` parameter in story "test-name" (test-id): expected a non-empty selector, got "". To turn off an inherited mask, set `mask: null`.',
     },
     {
       mask: '  ',
-      message: '`mask` needs a non-empty selector, got "  ".',
+      message:
+        'Invalid `screenshot.mask` parameter in story "test-name" (test-id): expected a non-empty selector, got "  ".',
     },
     {
       mask: { selector: '', color: '#00ff00' },
       message:
-        '`mask` needs a non-empty selector, got {"selector":"","color":"#00ff00"}.',
+        'Invalid `screenshot.mask` parameter in story "test-name" (test-id): expected a non-empty selector, got {"selector":"","color":"#00ff00"}.',
     },
     {
       mask: {
         selector: undefined,
         color: '#00ff00',
       } as unknown as NonNullable<ScreenshotParameters['mask']>,
-      message: '`mask` needs a non-empty selector, got {"color":"#00ff00"}.',
+      message:
+        'Invalid `screenshot.mask` parameter in story "test-name" (test-id): expected a non-empty selector, got {"color":"#00ff00"}.',
     },
   ])(
     'should reject mask $mask before any capture step runs',
