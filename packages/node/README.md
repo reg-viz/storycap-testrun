@@ -230,7 +230,7 @@ The longest the capture waits for requests, in milliseconds. When it passes, the
 
 ### `flakiness.network.minimumWait`
 
-**Type:** `boolean`
+**Type:** `boolean`  
 **Default:** `true`
 
 Has no effect in `@storycap-testrun/node`; it is shared with `@storycap-testrun/browser`, where every capture waits at least 500 ms. Here the only fixed wait is the `networkidle` step of the test-runner's page-ready wait, which waits for 500 ms without requests after a page load, so only the first story on a page pays it. That story renders before requests are tracked on the page, so the step is kept as the only wait for its requests.
