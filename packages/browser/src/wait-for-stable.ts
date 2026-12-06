@@ -114,6 +114,13 @@ export const waitForStable = async (
   // channel that closes with the test file, and an event arriving after that
   // crashes the run.
   const tracker = waitsForRequests ? await trackRequests(session, warn) : null;
+  // An abort (the hook timed out) moves on without waiting for this step, and
+  // after the last story of a file the channel closes soon after, so tracking
+  // stops at once rather than when the loop next checks the signal.
+  const stopTracking = () => {
+    void tracker?.dispose().catch(() => {});
+  };
+  signal?.addEventListener('abort', stopTracking, { once: true });
 
   try {
     // Without the wait for in-flight requests, the fixed wait is the only
@@ -136,6 +143,7 @@ export const waitForStable = async (
       });
     }
   } finally {
+    signal?.removeEventListener('abort', stopTracking);
     // A failure to stop tracking must not hide why the wait failed.
     await tracker?.dispose().catch(() => {});
   }

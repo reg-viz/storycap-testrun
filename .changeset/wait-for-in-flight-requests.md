@@ -35,10 +35,11 @@ shorter `parameters.screenshot.flakiness.network.timeout`; the same keys of the
 New option `flakiness.network.minimumWait: false` skips the fixed wait before
 the checks: in `@storycap-testrun/browser`, the 500 ms every capture waited for
 no request to finish; in `@storycap-testrun/node`, the test-runner's
-`networkidle` step, which affects the first story on a page. It makes captures
-faster, but can change images of stories whose content appears on a timer
-within that time, so it is off by default. It applies only while the wait for
-in-flight requests runs.
+`networkidle` step after a page load, which is kept for the first capture on
+a page since its story rendered before requests were tracked. It makes
+captures faster, but can change images of stories whose content appears on a
+timer within that time, so it is off by default. It applies only while the
+wait for in-flight requests runs.
 
 `parameters.screenshot.flakiness` accepts `network` with the same keys, to
 change the wait for one story.

@@ -650,7 +650,7 @@ The Playwright context is resized to the resolved viewport for the duration of t
 
 Overrides the [`flakiness`](#flakinessmetricsenabled) option passed to `screenshot()`, for this story only. Each key you set replaces the same key of the option, and the others keep the option's value. Set a key to `null` to use the option's value again, for example to undo a value from the meta.
 
-The same rules as for the option apply to the merged value: `retake.retries` must be `2` or more while retake is enabled, `metrics.retries` must be `10` or more while metrics monitoring runs, and `network.quietPeriod` and `network.timeout` must be `0` or more while the wait for requests runs.
+The same rules as for the option apply to the merged value: `retake.retries` must be `2` or more while retake is enabled, `metrics.retries` must be `10` or more while metrics monitoring runs, and `network.quietPeriod` and `network.timeout` must be `0` or more while `network.enabled` is `true`.
 
 ```typescript
 export const LoopingVideo = {

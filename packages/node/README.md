@@ -210,7 +210,7 @@ When set to `true`, the capture waits for requests that are still in flight, see
 - Fetch and XHR requests hold it until no request has started or finished for [`flakiness.network.quietPeriod`](#flakinessnetworkquietperiod), because a story showing a loading state may leave one pending on purpose.
 - EventSource, WebSocket and media requests stay open, so they are not waited for.
 
-Requests are tracked on each page from its first capture on, so the requests a later story starts while it renders are seen too. The first story on a page is covered by the test-runner's own wait for the page to load. A request still in flight when a capture ends is forgotten, so that it does not hold the next story.
+Requests are tracked on each page from its first capture on, so the requests a later story starts while it renders are seen too. The first story on a page is covered by the test-runner's own wait for the page to load. A request still in flight when a capture ends is forgotten, so that it does not hold the next story. A story that is skipped, or whose play function fails, has no capture, so a request it leaves pending can hold the next story on the page until it finishes or the timeout passes.
 
 Works only in Chromium. In other browsers it is skipped without a warning.
 
@@ -233,7 +233,7 @@ The longest the capture waits for requests, in milliseconds. When it passes, the
 **Type:** `boolean`  
 **Default:** `true`
 
-Keeps the `networkidle` step of the test-runner's page-ready wait, which waits until there has been no request for 500 ms after the page loads. It affects only the first story on a page, since later stories render without a page load. Set this to `false` to skip that step when the wait for in-flight requests runs (Chromium with `flakiness.network.enabled`); elsewhere it is kept, because it is then the only wait for the network.
+Keeps the `networkidle` step of the test-runner's page-ready wait, which waits until there has been no request for 500 ms after the page loads. It affects only the first story on a page, since later stories render without a page load. Set this to `false` to skip that step when the wait for in-flight requests runs (Chromium with `flakiness.network.enabled`). It is kept for the first capture on a page, whose story rendered before requests were tracked, and wherever requests are not tracked, because the step is then the only wait for the network.
 
 > [!WARNING]
 > Skipping it can change images that are correct today: a story whose content appears on a timer shortly after the page loads, without a request, can be captured before it appears.
@@ -420,7 +420,7 @@ The page is resized with Playwright's `page.setViewportSize()` before the `setup
 
 Overrides the [`flakiness`](#flakinessmetricsenabled) option passed to `screenshot()`, for this story only. Each key you set replaces the same key of the option, and the others keep the option's value. Set a key to `null` to use the option's value again, for example to undo a value from the meta.
 
-The same rules as for the option apply to the merged value: `retake.retries` must be `2` or more while retake is enabled, `metrics.retries` must be `10` or more while metrics monitoring runs, and `network.quietPeriod` and `network.timeout` must be `0` or more while the wait for requests runs.
+The same rules as for the option apply to the merged value: `retake.retries` must be `2` or more while retake is enabled, `metrics.retries` must be `10` or more while metrics monitoring runs, and `network.quietPeriod` and `network.timeout` must be `0` or more while `network.enabled` is `true`.
 
 ```typescript
 export const LoopingVideo = {

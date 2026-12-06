@@ -235,7 +235,7 @@ describe('trackRequests', () => {
   });
 
   test('should restart the quiet period only on events of tracked requests', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.useFakeTimers({ toFake: ['performance'] });
     try {
       const network = createNetworkSession();
       const tracker = await track(network.session);
@@ -299,6 +299,19 @@ describe('trackRequests', () => {
 
     expect(network.listenerCount()).toBe(0);
     expect(network.send).toHaveBeenLastCalledWith('Network.disable');
+  });
+
+  test('should dispose only once', async () => {
+    const network = createNetworkSession();
+    const tracker = await track(network.session);
+
+    await Promise.all([tracker.dispose(), tracker.dispose()]);
+
+    expect(
+      network.send.mock.calls.filter(
+        ([method]) => method === 'Network.disable',
+      ),
+    ).toHaveLength(1);
   });
 
   test('should forget pending requests on clear', async () => {
@@ -414,6 +427,44 @@ describe('waitForStableRequestsAndMetrics', () => {
     expect(warn).toHaveBeenCalledExactlyOnceWith(
       '[storycap-testrun] "story--id" was captured with 2 request(s) still in flight after `flakiness.network.timeout` (50 ms): https://example.test/a.png, https://example.test/b.woff2',
     );
+  });
+
+  test('should end at the timeout while the story freezes Date', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { session } = createStaticSession();
+      const warn = vi.fn<Warn>();
+
+      await waitForStableRequestsAndMetrics(session, {
+        metrics: { enabled: false, retries: 0 },
+        getBlockingRequests: () => ['https://example.test/a.png'],
+        timeout: 50,
+        errorContextId: 'story',
+        warn,
+      });
+
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('should reject a small metrics count before waiting for requests', async () => {
+    const { session } = createStaticSession();
+    const getBlockingRequests = vi.fn<() => string[]>(() => [
+      'https://example.test/a.png',
+    ]);
+
+    await expect(
+      waitForStableRequestsAndMetrics(session, {
+        metrics: { enabled: true, retries: 5 },
+        getBlockingRequests,
+        timeout: 10_000,
+        errorContextId: 'story',
+        warn: vi.fn<Warn>(),
+      }),
+    ).rejects.toThrow(RangeError);
+    expect(getBlockingRequests).not.toHaveBeenCalled();
   });
 
   test('should stop waiting for requests once the signal aborts', async () => {

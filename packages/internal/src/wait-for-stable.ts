@@ -52,6 +52,20 @@ export const MIN_STABLE_METRICS_RETRIES: number =
   STABLE_METRIC_NAMES.length * SAME_FRAME_THRESHOLD + 1;
 
 /**
+ * Rejects a metrics retry count that can never confirm stability. Checked when
+ * metrics monitoring starts rather than with the other options: adapters skip
+ * it outside Chromium, where the value is never used. The loop runs
+ * `Math.ceil(retries)` times, so 9.5 still works.
+ */
+const assertMetricsRetries = (retries: number): void => {
+  if (!(Math.ceil(retries) >= MIN_STABLE_METRICS_RETRIES)) {
+    throw new RangeError(
+      `\`flakiness.metrics.retries\` must be ${MIN_STABLE_METRICS_RETRIES} or more, got ${retries}. Metrics monitoring needs ${MIN_STABLE_METRICS_RETRIES} readings to confirm that even a static page is stable. To skip metrics monitoring, set \`flakiness.metrics.enabled\` to \`false\`.`,
+    );
+  }
+};
+
+/**
  * Waits for page metrics to stabilize by monitoring DOM nodes, style recalculations, and layout counts.
  * Once `signal` aborts, it stops polling and rejects with the signal's reason.
  */
@@ -61,14 +75,7 @@ export const waitForStableMetrics = async (
   errorContextId: string,
   signal?: AbortSignal,
 ): Promise<void> => {
-  // Checked here rather than with the other options: adapters skip metrics
-  // monitoring outside Chromium, where the value is never used. The loop below
-  // runs `Math.ceil(retries)` times, so 9.5 still works.
-  if (!(Math.ceil(retries) >= MIN_STABLE_METRICS_RETRIES)) {
-    throw new RangeError(
-      `\`flakiness.metrics.retries\` must be ${MIN_STABLE_METRICS_RETRIES} or more, got ${retries}. Metrics monitoring needs ${MIN_STABLE_METRICS_RETRIES} readings to confirm that even a static page is stable. To skip metrics monitoring, set \`flakiness.metrics.enabled\` to \`false\`.`,
-    );
-  }
+  assertMetricsRetries(retries);
 
   await session.send('Performance.enable');
 
@@ -100,6 +107,10 @@ export const waitForStableMetrics = async (
     `Metric monitoring was performed ${retries} times, but stability could not be confirmed in "${errorContextId}".`,
   );
 };
+
+// Durations are read from `performance.now()`: in the browser package this
+// runs in the story's window, where a story may freeze `Date` (mockdate),
+// which would keep the quiet period and the timeout from ever passing.
 
 // A request of these types changes what the page shows when it finishes, so
 // it holds the capture until it finishes or the timeout passes.
@@ -133,7 +144,8 @@ export type RequestTracker = {
    */
   clear: () => void;
   /**
-   * Removes the listeners and disables the Network domain
+   * Removes the listeners and disables the Network domain. Calls after the
+   * first do nothing.
    */
   dispose: () => Promise<void>;
 };
@@ -159,17 +171,18 @@ export const trackRequests = async (
     return null;
   }
   const pending = new Map<string, { url: string; data: boolean }>();
-  let lastEventAt = Date.now();
+  let lastEventAt = performance.now();
+  let disposed = false;
   const start: RequestWillBeSentListener = ({ requestId, type, request }) => {
     const data = type != null && DATA_REQUEST_TYPES.has(type);
     if (data || (type != null && RESOURCE_REQUEST_TYPES.has(type))) {
       pending.set(requestId, { url: request.url, data });
-      lastEventAt = Date.now();
+      lastEventAt = performance.now();
     }
   };
   const settle: LoadingSettledListener = ({ requestId }) => {
     if (pending.delete(requestId)) {
-      lastEventAt = Date.now();
+      lastEventAt = performance.now();
     }
   };
   session.on('Network.requestWillBeSent', start);
@@ -178,7 +191,7 @@ export const trackRequests = async (
 
   return {
     getBlockingRequests: (quietPeriod) => {
-      const quiet = Date.now() - lastEventAt >= quietPeriod;
+      const quiet = performance.now() - lastEventAt >= quietPeriod;
       return [...pending.values()]
         .filter(({ data }) => !data || !quiet)
         .map(({ url }) => url);
@@ -187,6 +200,10 @@ export const trackRequests = async (
       pending.clear();
     },
     dispose: async () => {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
       session.off('Network.requestWillBeSent', start);
       session.off('Network.loadingFinished', settle);
       session.off('Network.loadingFailed', settle);
@@ -235,10 +252,14 @@ export const waitForStableRequestsAndMetrics = async (
     await waitForMetrics();
     return;
   }
+  // Rejected before the wait for requests, which can take up to `timeout`.
+  if (metrics.enabled) {
+    assertMetricsRetries(metrics.retries);
+  }
 
-  const deadline = Date.now() + timeout;
+  const deadline = performance.now() + timeout;
   const isIdle = () =>
-    Date.now() >= deadline || getBlockingRequests().length === 0;
+    performance.now() >= deadline || getBlockingRequests().length === 0;
   do {
     while (!isIdle()) {
       signal?.throwIfAborted();

@@ -62,8 +62,16 @@ export const waitForStable = async (
     );
   }
 
+  // Clears what the tracker of this page saw, whether or not this capture
+  // waits for requests: a request this story left pending must not hold the
+  // next story on the page.
+  const clearTracker = async () => {
+    (await trackers.get(page)?.catch(() => null))?.clear();
+  };
+
   if (!chromium || !(metrics.enabled || network.enabled)) {
     await waitForPageReady(page);
+    await clearTracker();
     return;
   }
 
@@ -73,13 +81,15 @@ export const waitForStable = async (
   const session = await memoize(sessions, page, () =>
     page.context().newCDPSession(page),
   );
+  const tracking = trackers.has(page);
   const tracker = network.enabled
     ? await memoize(trackers, page, () => trackRequests(session, warn))
     : null;
 
-  // Without the wait for in-flight requests, the `networkidle` step is the
-  // only wait for the network, so `minimumWait: false` does not drop it then.
-  if (tracker != null && !network.minimumWait) {
+  // The `networkidle` step is the only wait for the network when requests are
+  // not tracked, and for the requests of the story rendered before tracking
+  // started on this page, so `minimumWait: false` does not drop it then.
+  if (tracker != null && tracking && !network.minimumWait) {
     await waitForPageReadyWithoutIdleTime(page);
   } else {
     await waitForPageReady(page);
@@ -97,6 +107,6 @@ export const waitForStable = async (
       warn,
     });
   } finally {
-    tracker?.clear();
+    await clearTracker();
   }
 };
