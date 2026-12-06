@@ -168,6 +168,8 @@ When set to `true`, it monitors several metrics related to the rendering of the 
 
 The number of retries during metrics monitoring. It continues monitoring for the specified number of frames (1 frame = 16ms) and ensures that the metrics stabilize.
 
+Must be `10` or more, because even a page that never changes needs 10 readings to be confirmed stable. A smaller value is rejected with an error. To skip metrics monitoring, set `flakiness.metrics.enabled` to `false`.
+
 ### `flakiness.retake.enabled`
 
 **Type:** `boolean`  
@@ -191,6 +193,8 @@ The interval in milliseconds before attempting to capture the screenshot again. 
 **Default:** `10`
 
 The number of times to repeat capturing the screenshot until the hash values of the images are identical. A value of 3 or more is recommended to achieve the effect of retries.
+
+Must be `2` or more, because each capture is compared with the one before it. A smaller value is rejected with an error. To capture only once without comparing, set `flakiness.retake.enabled` to `false`.
 
 ### `hooks`
 

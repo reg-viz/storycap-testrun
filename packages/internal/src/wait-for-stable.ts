@@ -13,6 +13,17 @@ export type CDPSession = {
 
 const SAME_FRAME_THRESHOLD = 3;
 
+const STABLE_METRIC_NAMES = ['Nodes', 'RecalcStyleCount', 'LayoutCount'];
+
+/**
+ * The fewest readings `waitForStableMetrics` needs to confirm stability, which
+ * a page whose metrics never change reaches exactly: each metric is read only
+ * once the ones before it are stable, and needs `SAME_FRAME_THRESHOLD` readings
+ * plus one to compare against them.
+ */
+export const MIN_STABLE_METRICS_RETRIES: number =
+  STABLE_METRIC_NAMES.length * SAME_FRAME_THRESHOLD + 1;
+
 /**
  * Waits for page metrics to stabilize by monitoring DOM nodes, style recalculations, and layout counts
  */
@@ -40,11 +51,7 @@ export const waitForStableMetrics = async (
 
   for (let i = 0; i < retries; i++) {
     const { metrics } = await session.send('Performance.getMetrics');
-    if (
-      check(metrics, 'Nodes') &&
-      check(metrics, 'RecalcStyleCount') &&
-      check(metrics, 'LayoutCount')
-    ) {
+    if (STABLE_METRIC_NAMES.every((name) => check(metrics, name))) {
       return; // Stable
     }
     await sleep(16);

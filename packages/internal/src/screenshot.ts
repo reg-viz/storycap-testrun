@@ -9,6 +9,7 @@ import type {
 } from './parameters';
 import { resolveScreenshotParameters } from './parameters';
 import { sleep, type RequiredDeep } from './utility';
+import { MIN_STABLE_METRICS_RETRIES } from './wait-for-stable';
 
 /**
  * Configuration for screenshot output directory and filename
@@ -119,6 +120,30 @@ export const resolveScreenshotOptions = <
       ...options.image,
     },
   };
+};
+
+// Retake returns once two consecutive captures hash the same.
+const MIN_RETAKE_RETRIES = 2;
+
+/**
+ * Rejects retry counts that can never confirm stability, so the error names the
+ * minimum and how to turn the check off instead of every capture failing with
+ * `MetricsTimeoutError` or `RetakeExceededError`.
+ */
+const assertValidFlakinessOptions = (
+  flakiness: RequiredDeep<ScreenshotFlakinessOptions>,
+): void => {
+  const { metrics, retake } = flakiness;
+  if (metrics.enabled && !(metrics.retries >= MIN_STABLE_METRICS_RETRIES)) {
+    throw new RangeError(
+      `\`flakiness.metrics.retries\` must be ${MIN_STABLE_METRICS_RETRIES} or more, got ${metrics.retries}. Metrics monitoring needs ${MIN_STABLE_METRICS_RETRIES} readings to confirm that even a static page is stable. To skip metrics monitoring, set \`flakiness.metrics.enabled\` to \`false\`.`,
+    );
+  }
+  if (retake.enabled && !(retake.retries >= MIN_RETAKE_RETRIES)) {
+    throw new RangeError(
+      `\`flakiness.retake.retries\` must be ${MIN_RETAKE_RETRIES} or more, got ${retake.retries}. Retake compares two consecutive captures, so it needs at least ${MIN_RETAKE_RETRIES}. To capture once without comparing, set \`flakiness.retake.enabled\` to \`false\`.`,
+    );
+  }
 };
 
 /**
@@ -287,6 +312,7 @@ export const createScreenshotFunction = <
   ): Promise<void> => {
     const ctx = adapter.createContext(context);
     const opts = resolveScreenshotOptions(options);
+    assertValidFlakinessOptions(opts.flakiness);
     const rawParams = await adapter.getParameters(page, context);
     const params = resolveScreenshotParameters(rawParams);
 

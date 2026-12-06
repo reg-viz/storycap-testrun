@@ -248,6 +248,62 @@ describe('createScreenshotFunction', () => {
     expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
   });
 
+  test.each([
+    {
+      flakiness: { retake: { retries: 0 } },
+      message:
+        '`flakiness.retake.retries` must be 2 or more, got 0. Retake compares two consecutive captures, so it needs at least 2. To capture once without comparing, set `flakiness.retake.enabled` to `false`.',
+    },
+    {
+      flakiness: { retake: { retries: 1 } },
+      message: '`flakiness.retake.retries` must be 2 or more, got 1.',
+    },
+    {
+      flakiness: { metrics: { retries: 9 } },
+      message:
+        '`flakiness.metrics.retries` must be 10 or more, got 9. Metrics monitoring needs 10 readings to confirm that even a static page is stable. To skip metrics monitoring, set `flakiness.metrics.enabled` to `false`.',
+    },
+    {
+      flakiness: { metrics: { retries: Number.NaN } },
+      message: '`flakiness.metrics.retries` must be 10 or more, got NaN.',
+    },
+  ])(
+    'should reject $flakiness before any capture step runs',
+    async ({ flakiness, message }) => {
+      const prepareCapture = vi
+        .fn<NonNullable<Adapter['prepareCapture']>>()
+        .mockResolvedValue(undefined);
+      mockAdapter.prepareCapture = prepareCapture;
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      const result = screenshotFn(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        { flakiness },
+      );
+      await expect(result).rejects.toThrow(RangeError);
+      await expect(result).rejects.toThrow(message);
+
+      expect(mockAdapter.getParameters).not.toHaveBeenCalled();
+      expect(prepareCapture).not.toHaveBeenCalled();
+      expect(mockAdapter.waitForStable).not.toHaveBeenCalled();
+      expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+    },
+  );
+
+  test.each([
+    { retake: { retries: 2 }, metrics: { retries: 10 } },
+    { retake: { enabled: false, retries: 0 } },
+    { metrics: { enabled: false, retries: 0 } },
+  ])('should accept flakiness options %o', async (flakiness) => {
+    const screenshotFn = createScreenshotFunction(mockAdapter);
+
+    await screenshotFn({ id: 'page-1' }, { testId: 'test-1' }, { flakiness });
+
+    expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
+  });
+
   test('should skip screenshot when parameters.skip is true', async () => {
     mockAdapter.getParameters = vi
       .fn<NonNullable<Adapter['getParameters']>>()
