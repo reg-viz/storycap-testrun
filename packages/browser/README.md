@@ -433,7 +433,7 @@ When set to `true`, the capture waits for requests that are still in flight, see
 - Fetch and XHR requests hold it until no request has started or finished for [`flakiness.network.quietPeriod`](#flakinessnetworkquietperiod), because a story showing a loading state may leave one pending on purpose.
 - EventSource, WebSocket and media requests stay open, so they are not waited for.
 
-Requests are tracked from the start of each capture, after the story has rendered, so a request the story started before that is not seen. Images in the page that are still loading are waited for anyway, except `loading="lazy"` ones, and so are web fonts still loading; a CSS background image or a fetch that started before the capture is not. Before the screenshot (after [`delay`](#delay), before the preCapture hooks), images and web fonts still loading are waited for again, within what is left of the timeout, so that an element that mounts after the wait has ended, like one shown by a timer, is not captured with its image missing or its text in the fallback font. Content that appears only after the screenshot is taken is not waited for; use the [`delay`](#delay) parameter for it.
+Requests are tracked from the start of each capture, after the story has rendered, so a request the story started before that is not seen. Images in the page that are still loading are waited for anyway, except `loading="lazy"` ones, and so are web fonts still loading; a CSS background image or a fetch that started before the capture is not. Before the screenshot (after [`delay`](#delay), before the preCapture hooks), images and web fonts still loading are waited for again, within what is left of the timeout and of [`flakiness.timeout`](#flakinesstimeout), so that an element that mounts after the wait has ended, like one shown by a timer, is not captured with its image missing or its text in the fallback font. Content that appears only after the screenshot is taken is not waited for; use the [`delay`](#delay) parameter for it.
 
 Works only in Chromium. In other browsers it is skipped without a warning.
 
@@ -451,7 +451,7 @@ Milliseconds without a request starting or finishing after which pending fetch a
 
 The longest the capture waits for requests, in milliseconds. When it passes, the screenshot is taken anyway, and a warning lists the requests still in flight. Requests that never finish, like an image whose server never answers, make every capture of that story wait this long; turn the wait off for that story with the [`flakiness`](#flakiness) parameter.
 
-Keep it well below the test framework's timeout, since the capture also spends time on metrics monitoring, retakes and hooks: Vitest's browser-mode hook timeout defaults to 30 s.
+Keep it well below the test framework's timeout, since the capture also spends time on metrics monitoring, retakes and hooks: Vitest's browser-mode hook timeout defaults to 30 s. The whole wait, this one included, is also bounded by [`flakiness.timeout`](#flakinesstimeout): when it passes first, the story fails instead of being captured with a warning.
 
 ### `flakiness.network.minimumWait`
 

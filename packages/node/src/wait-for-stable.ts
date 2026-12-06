@@ -112,7 +112,8 @@ export const waitForStable = async (
     const tracker = network.enabled
       ? await memoize(trackers, page, () => trackRequests(session, warn))
       : null;
-    // An abort while the tracker was being created found nothing to clear.
+    // An abort before the tracker was cached found nothing to clear. After
+    // it was cached, the abort clears it too; clearing twice is harmless.
     if (signal?.aborted) {
       tracker?.clear();
       signal.throwIfAborted();
