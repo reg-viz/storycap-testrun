@@ -548,7 +548,7 @@ storycap writes the reports of failed captures, and the capture records when the
 - uses: actions/upload-artifact@v7
   if: ${{ !cancelled() }}
   with:
-    # The attempt number keeps a re-run's artifact apart from the first run's.
+    # The attempt number lets each attempt's artifact be downloaded by its own name.
     name: storycap-diagnostics-${{ github.run_attempt }}
     path: __storycap_diagnostics__/
     if-no-files-found: ignore
@@ -648,10 +648,12 @@ A record holds, in this order:
 
 Everything outside `run` stays the same between two runs that rendered the story the same way. URLs of the page's own origin are written without it, so a different port does not show as a difference, and every URL keeps the names of its query parameters but not their values (`/api/items?page=…&token=…`), which may be keys or cache busters, nor a user name and password in it; a query part without a value becomes `…`, and the error message under `run` gets the same treatment for the URLs it quotes. A record still holds the visible text of the story, so give the artifact no wider access than the screenshots. `screenshot()` removes the story's record from an earlier run when it starts for the story. A story that `screenshot()` is not called for, such as one that no longer runs, keeps its old record. Compare the directories of two runs rather than one directory over time.
 
-Compare two runs of the same commit, such as the flaky run and a re-run of the same job: the code is the same, so every difference in the records is non-determinism. Comparing with the run that produced reg-suit's expected image also works, as long as that run's artifact still exists. With the diagnostics directory of each run downloaded into `flaky/` and `rerun/`, here the artifacts that the [workflow above](#from-a-failed-ci-run) kept for the first attempt of a run and for its re-run:
+Compare two runs of the same commit, such as the flaky run and a re-run of the same job: the code is the same, so every difference in the records is non-determinism. Comparing with the run that produced reg-suit's expected image also works, as long as that run's artifact still exists. With the diagnostics directory of each run downloaded into `flaky/` and `rerun/`, here the artifacts that the [workflow above](#from-a-failed-ci-run) kept for the first attempt of a run and for its re-run. Download the flaky attempt's artifact before re-running the job, since a re-run can delete the artifacts of the earlier attempt.
 
 ```bash
+# Before re-running the failed job
 gh run download <run-id> --name storycap-diagnostics-1 --dir flaky
+# After the re-run
 gh run download <run-id> --name storycap-diagnostics-2 --dir rerun
 
 # The stories that rendered differently
