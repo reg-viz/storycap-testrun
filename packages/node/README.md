@@ -154,6 +154,8 @@ When specifying a `string`, the following templates can be used:
 - `[title]`: Story's title
 - `[name]`: Story's name
 
+Any other name in square brackets, such as `[file]`, makes the story fail with an error that lists the placeholders above. Only the string you pass is checked: brackets inside a value, such as the title `Forms/[Beta]`, do not raise this error. To write brackets literally, pass a function.
+
 When specifying a function, you can access the context object:
 
 ```typescript

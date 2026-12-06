@@ -310,6 +310,8 @@ When specifying a `string`, the following templates can be used:
 - `[displayName]`: Story's display name, as Storybook names the test: the `name` the story sets as a string literal, otherwise the name Storybook derives from the export name (`My Story` for `export const MyStory`). `/`, `\`, `<`, `>`, `:`, `"`, `|`, `?`, `*` and control characters are replaced by `_`, so `name: 'Forms/Login'` becomes `Forms_Login`, and a name of `.` or `..` becomes `_` or `__`. A story with `.test()` children has the story's display name in every test, so its tests share one file
 - `[file]`: Test file path
 
+Any other name in square brackets, such as `[title]`, makes the story fail with an error that lists the placeholders above. Only the string you pass is checked: brackets inside a value, such as a story file under `app/[slug]/`, do not raise this error. To write brackets literally, pass a function.
+
 When specifying a function, you can access the context object, which has the same fields (`id`, `name`, `displayName` and `file`):
 
 ```typescript

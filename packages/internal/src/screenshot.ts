@@ -150,15 +150,43 @@ const mergeFlakinessParameters = (
   };
 };
 
+// Path separators are excluded so that `[` and `]` in different path segments
+// are not read as one placeholder.
+const PLACEHOLDER_PATTERN = /\[[^[\]/\\]+\]/g;
+
 /**
- * Resolves screenshot filename by substituting context placeholders or calling function
- * TODO: unit test
+ * Throws when `template` holds a `[xxx]` placeholder that is not a key of
+ * `context`. Only the template is checked, not the substituted result, so
+ * brackets inside a value (a story file under `app/[slug]/`) do not raise it.
+ */
+const assertKnownPlaceholders = (
+  template: string,
+  context: ScreenshotContext,
+): void => {
+  const keys = Object.keys(context);
+  const unknown = [
+    ...new Set(Array.from(template.matchAll(PLACEHOLDER_PATTERN), (m) => m[0])),
+  ].filter((placeholder) => !keys.includes(placeholder.slice(1, -1)));
+  if (unknown.length === 0) {
+    return;
+  }
+  const supported = keys.map((key) => `[${key}]`).join(', ');
+  throw new Error(
+    `Unknown placeholder${unknown.length > 1 ? 's' : ''} ${unknown.join(', ')} in \`output.file\` ${JSON.stringify(template)}. Supported placeholders: ${supported}. To write brackets literally, pass a function as \`output.file\`.`,
+  );
+};
+
+/**
+ * Resolves screenshot filename by substituting context placeholders or calling
+ * function. A string template holding a placeholder that is not a key of
+ * `context` throws, since it would otherwise be written literally.
  */
 export const resolveScreenshotFilename = <Context extends ScreenshotContext>(
   output: Required<ScreenshotOutputOptions<Context>>,
   context: Context,
 ): string => {
   if (typeof output.file === 'string') {
+    assertKnownPlaceholders(output.file, context);
     // A replacer function keeps a `$` in a value from being read as a
     // replacement pattern. Keys are still substituted one after another, not
     // in one pass, because an earlier value holding `[name]` (a `[name]`
