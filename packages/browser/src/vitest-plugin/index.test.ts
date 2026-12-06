@@ -281,6 +281,29 @@ describe('__storycap_prepareViewport', () => {
   });
 });
 
+describe('resolveScreenshotFilepath', () => {
+  test('warns once for a file name that selects no image format', async () => {
+    const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const resolve = (file: string) =>
+      getCommands({
+        output: { dir: '/out', file },
+      }).resolveScreenshotFilepath({}, { id: 'a', name: 'A', file: 'a' });
+
+    try {
+      await expect(resolve('[name].JPG')).resolves.toBe('/out/A.JPG');
+      await resolve('[name].webp');
+      expect(consoleWarn).not.toHaveBeenCalled();
+
+      await expect(resolve('[name].gif')).resolves.toBe('/out/A.gif');
+      await resolve('[name]');
+      expect(consoleWarn).toHaveBeenCalledTimes(1);
+      expect(consoleWarn.mock.calls[0]![0]).toContain('"/out/A.gif"');
+    } finally {
+      consoleWarn.mockRestore();
+    }
+  });
+});
+
 describe('__storycap_resetPointer', () => {
   test('moves the mouse outside the page', async () => {
     const commands = getCommands();
