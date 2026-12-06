@@ -550,7 +550,8 @@ export type ScreenshotAdapter<
   /**
    * Removes the file at `filepath`, if any. Called with the output path when
    * a capture starts, so that an image from an earlier run does not stay
-   * there when this capture fails, and with the path a take wrote to (the
+   * there when this capture fails, and when a story is not captured because
+   * it already failed (see `hasFailed`), and with the path a take wrote to (the
    * temporary path with `moveScreenshot`, the output path without it) when
    * the capture fails before its image is verified. Without it, a failed
    * capture leaves the output path as it was.
@@ -891,11 +892,15 @@ export const createScreenshotFunction = <
     options: ScreenshotOptions<Page, Context> = {},
   ): Promise<void> => {
     const opts = resolveScreenshotOptions(options);
+    const ctx = adapter.createContext(context);
     if (!opts.captureFailed && adapter.hasFailed?.(context) === true) {
+      // The story fails, so an image from an earlier run must not pass for
+      // this run's result.
+      const filepath = await adapter.resolveFilepath(ctx);
+      await adapter.removeScreenshot?.(page, filepath);
       return;
     }
 
-    const ctx = adapter.createContext(context);
     const rawParams = await adapter.getParameters(page, context);
     const {
       isValidMaskColor,
