@@ -397,7 +397,15 @@ describe('createBrowserScreenshotAdapter', () => {
       testName: '',
       file: 'test.ts',
     };
-    const options = { enabled: true, retries: 100 };
+    const options = {
+      metrics: { enabled: true, retries: 100 },
+      network: {
+        enabled: true,
+        quietPeriod: 500,
+        timeout: 10_000,
+        minimumWait: true,
+      },
+    };
 
     await adapter.waitForStable(mockPage, context, options);
 

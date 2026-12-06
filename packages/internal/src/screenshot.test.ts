@@ -32,6 +32,12 @@ describe('resolveScreenshotOptions', () => {
         captureFailed: false,
         flakiness: {
           metrics: { enabled: true, retries: 1000 },
+          network: {
+            enabled: true,
+            quietPeriod: 500,
+            timeout: 10_000,
+            minimumWait: true,
+          },
           retake: { enabled: true, interval: 100, retries: 10 },
         },
         hooks: [],
@@ -44,6 +50,12 @@ describe('resolveScreenshotOptions', () => {
         captureFailed: false,
         flakiness: {
           metrics: { enabled: true, retries: 1000 },
+          network: {
+            enabled: true,
+            quietPeriod: 500,
+            timeout: 10_000,
+            minimumWait: true,
+          },
           retake: { enabled: true, interval: 100, retries: 10 },
         },
         hooks: [{ setup: expect.any(Function) }],
@@ -59,6 +71,12 @@ describe('resolveScreenshotOptions', () => {
         captureFailed: false,
         flakiness: {
           metrics: { enabled: false, retries: 1000 },
+          network: {
+            enabled: true,
+            quietPeriod: 500,
+            timeout: 10_000,
+            minimumWait: true,
+          },
           retake: { enabled: true, interval: 100, retries: 5 },
         },
         hooks: [],
@@ -500,6 +518,11 @@ describe('createScreenshotFunction', () => {
       message:
         'Invalid `flakiness.retake.retries` option in story "test-name" (test-id): expected 2 or more, got NaN.',
     },
+    {
+      flakiness: { network: { timeout: Number.NaN } },
+      message:
+        '`flakiness.network.timeout` must be a number of milliseconds, 0 or more, got NaN.',
+    },
   ])(
     'should reject $flakiness before any capture step runs',
     async ({ flakiness, message }) => {
@@ -548,6 +571,7 @@ describe('createScreenshotFunction', () => {
     { retake: { enabled: false, retries: 0 } },
     { metrics: { retries: 5 } },
     { metrics: { enabled: false, retries: 0 } },
+    { network: { enabled: false, timeout: Number.NaN } },
   ])('should accept flakiness options %o', async (flakiness) => {
     const screenshotFn = createScreenshotFunction(mockAdapter);
 
@@ -578,7 +602,15 @@ describe('createScreenshotFunction', () => {
       expect(mockAdapter.waitForStable).toHaveBeenCalledWith(
         { id: 'page-1' },
         expect.anything(),
-        { enabled: false, retries: 50 },
+        {
+          metrics: { enabled: false, retries: 50 },
+          network: {
+            enabled: true,
+            quietPeriod: 500,
+            timeout: 10_000,
+            minimumWait: true,
+          },
+        },
       );
     });
 
@@ -608,8 +640,49 @@ describe('createScreenshotFunction', () => {
       expect(mockAdapter.waitForStable).toHaveBeenCalledWith(
         { id: 'page-1' },
         expect.anything(),
-        { enabled: false, retries: 50 },
+        {
+          metrics: { enabled: false, retries: 50 },
+          network: {
+            enabled: true,
+            quietPeriod: 500,
+            timeout: 10_000,
+            minimumWait: true,
+          },
+        },
       );
+    });
+
+    test('should merge network over the option key by key', async () => {
+      await run(
+        { network: { timeout: 2000, quietPeriod: null } },
+        { network: { quietPeriod: 100, minimumWait: false } },
+      );
+
+      expect(mockAdapter.waitForStable).toHaveBeenCalledWith(
+        { id: 'page-1' },
+        expect.anything(),
+        {
+          metrics: { enabled: true, retries: 1000 },
+          network: {
+            enabled: true,
+            quietPeriod: 100,
+            timeout: 2000,
+            minimumWait: false,
+          },
+        },
+      );
+    });
+
+    test('should reject a merged network timeout the option makes invalid', async () => {
+      await expect(
+        run(
+          { network: { enabled: true } },
+          { network: { enabled: false, timeout: Number.NaN } },
+        ),
+      ).rejects.toThrow(
+        '`flakiness.network.timeout` must be a number of milliseconds, 0 or more, got NaN.',
+      );
+      expect(mockAdapter.waitForStable).not.toHaveBeenCalled();
     });
 
     test('should capture once when the story turns retake off', async () => {
@@ -1889,7 +1962,15 @@ describe('createScreenshotFunction', () => {
       expect(mockAdapter.waitForStable).toHaveBeenCalledWith(
         { id: 'page-1' },
         expect.anything(),
-        { enabled: true, retries: 1000 },
+        {
+          metrics: { enabled: true, retries: 1000 },
+          network: {
+            enabled: true,
+            quietPeriod: 500,
+            timeout: 10_000,
+            minimumWait: true,
+          },
+        },
       );
       expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
       expect(cleanupCapture).toHaveBeenCalledTimes(1);

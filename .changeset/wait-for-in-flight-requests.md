@@ -1,0 +1,44 @@
+---
+'@storycap-testrun/internal': minor
+'@storycap-testrun/browser': minor
+'@storycap-testrun/node': minor
+---
+
+Wait for images, fonts and other requests still in flight before a capture (Chromium)
+
+A story whose image or web font took longer than about 500 ms to load was
+captured with it missing, and the test passed. The capture now waits for
+requests still in flight, seen through the CDP `Network` domain, together with
+the metrics check, and repeats both until they settle at the same time.
+
+- Scripts, stylesheets, images and fonts hold the capture until they finish.
+- Fetch and XHR requests hold it until no request has started or finished for
+  `flakiness.network.quietPeriod` (500 ms), so a story that leaves a request
+  pending on purpose, like a loading state, is not held until the timeout.
+- `flakiness.network.timeout` (10000 ms) bounds the wait. When it passes, the
+  screenshot is taken anyway and a warning lists the requests still in flight.
+- In `@storycap-testrun/browser`, `<img>` elements still loading are waited
+  for too, since requests are tracked from the start of each capture and the
+  requests of a story's first render are not seen.
+
+This only makes the wait longer, so only images captured while something was
+still loading change. In other browsers than Chromium nothing changes.
+
+Only fetch and XHR requests end the wait after the quiet period. A slow image
+cannot be told apart from one that never loads, so an image, font, script or
+stylesheet whose request never finishes now adds up to the timeout (10 s) to
+its story on every run, and the warning names its URL. To avoid that for one
+story, set `parameters.screenshot.flakiness.network.enabled: false`, or a
+shorter `parameters.screenshot.flakiness.network.timeout`; the same keys of the
+`flakiness.network` option change it for every story.
+
+New option `flakiness.network.minimumWait: false` skips the fixed wait before
+the checks: in `@storycap-testrun/browser`, the 500 ms every capture waited for
+no request to finish; in `@storycap-testrun/node`, the test-runner's
+`networkidle` step, which affects the first story on a page. It makes captures
+faster, but can change images of stories whose content appears on a timer
+within that time, so it is off by default. It applies only while the wait for
+in-flight requests runs.
+
+`parameters.screenshot.flakiness` accepts `network` with the same keys, to
+change the wait for one story.

@@ -271,11 +271,20 @@ export const validateScreenshotParameters = async ({
       throw invalidParameter({
         context,
         name: 'flakiness',
-        expected: 'an object with `metrics` and/or `retake`',
+        expected: 'an object with `metrics`, `network` and/or `retake`',
         value: flakiness,
       });
     }
-    for (const group of ['metrics', 'retake'] as const) {
+    const groups = {
+      metrics: { booleans: ['enabled'], retries: true, durations: [] },
+      network: {
+        booleans: ['enabled', 'minimumWait'],
+        retries: false,
+        durations: ['quietPeriod', 'timeout'],
+      },
+      retake: { booleans: ['enabled'], retries: true, durations: ['interval'] },
+    };
+    for (const [group, keys] of Object.entries(groups)) {
       const options = flakiness[group];
       if (options == null) {
         continue;
@@ -289,9 +298,12 @@ export const validateScreenshotParameters = async ({
           value: options,
         });
       }
-      const { enabled, retries, interval } = options;
-      assertBoolean(`${name}.enabled`, enabled);
+      for (const key of keys.booleans) {
+        assertBoolean(`${name}.${key}`, options[key]);
+      }
+      const { retries } = options;
       if (
+        keys.retries &&
         retries != null &&
         !(typeof retries === 'number' && !Number.isNaN(retries))
       ) {
@@ -302,21 +314,19 @@ export const validateScreenshotParameters = async ({
           value: retries,
         });
       }
-      if (
-        group === 'retake' &&
-        interval != null &&
-        !(
-          typeof interval === 'number' &&
-          Number.isFinite(interval) &&
-          interval >= 0
-        )
-      ) {
-        throw invalidParameter({
-          context,
-          name: `${name}.interval`,
-          expected: 'a number of milliseconds, 0 or more',
-          value: interval,
-        });
+      for (const key of keys.durations) {
+        const value = options[key];
+        if (
+          value != null &&
+          !(typeof value === 'number' && Number.isFinite(value) && value >= 0)
+        ) {
+          throw invalidParameter({
+            context,
+            name: `${name}.${key}`,
+            expected: 'a number of milliseconds, 0 or more',
+            value,
+          });
+        }
       }
     }
   }
@@ -370,4 +380,38 @@ export const validateFlakinessRetries = ({
       hint: ` ${reason} To ${off}, set the ${describeSetting(`flakiness.${group}.enabled`, sourceOf('enabled'))} to \`false\`.`,
     }),
   );
+};
+
+/**
+ * Rejects a `flakiness.network` duration that is not a finite number of
+ * milliseconds, 0 or more, naming the story and where the value is set. A
+ * `NaN` timeout would never end the wait. Each key may come from the story or
+ * the option independently.
+ */
+export const validateNetworkOptions = ({
+  network,
+  context,
+  sourceOf,
+}: {
+  network: { enabled: boolean; quietPeriod: number; timeout: number };
+  context: ScreenshotContext;
+  sourceOf: (key: 'quietPeriod' | 'timeout') => ScreenshotSettingSource;
+}): void => {
+  if (!network.enabled) {
+    return;
+  }
+  for (const key of ['quietPeriod', 'timeout'] as const) {
+    const value = network[key];
+    if (!(typeof value === 'number' && Number.isFinite(value) && value >= 0)) {
+      throw new RangeError(
+        invalidSettingMessage({
+          context,
+          name: `flakiness.network.${key}`,
+          source: sourceOf(key),
+          expected: 'a number of milliseconds, 0 or more',
+          value,
+        }),
+      );
+    }
+  }
 };

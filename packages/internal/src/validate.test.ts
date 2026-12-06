@@ -1,6 +1,7 @@
 import { describe, test, expect, vi } from 'vitest';
 import {
   validateFlakinessRetries,
+  validateNetworkOptions,
   validateScreenshotParameters,
 } from './validate';
 
@@ -84,7 +85,7 @@ describe('validateScreenshotParameters', () => {
     })),
     {
       parameters: { flakiness: 'off' },
-      message: `${prefix('screenshot.flakiness')}expected an object with \`metrics\` and/or \`retake\`, got "off".`,
+      message: `${prefix('screenshot.flakiness')}expected an object with \`metrics\`, \`network\` and/or \`retake\`, got "off".`,
     },
     {
       parameters: { flakiness: { metrics: false } },
@@ -117,6 +118,22 @@ describe('validateScreenshotParameters', () => {
     {
       parameters: { flakiness: { retake: { interval: -1 } } },
       message: `${prefix('screenshot.flakiness.retake.interval')}expected a number of milliseconds, 0 or more, got -1.`,
+    },
+    {
+      parameters: { flakiness: { network: true } },
+      message: `${prefix('screenshot.flakiness.network')}expected an object, got true.`,
+    },
+    {
+      parameters: { flakiness: { network: { minimumWait: 'no' } } },
+      message: `${prefix('screenshot.flakiness.network.minimumWait')}expected \`true\` or \`false\`, got "no".`,
+    },
+    {
+      parameters: { flakiness: { network: { timeout: '5000' } } },
+      message: `${prefix('screenshot.flakiness.network.timeout')}expected a number of milliseconds, 0 or more, got "5000".`,
+    },
+    {
+      parameters: { flakiness: { network: { quietPeriod: -1 } } },
+      message: `${prefix('screenshot.flakiness.network.quietPeriod')}expected a number of milliseconds, 0 or more, got -1.`,
     },
   ])('should reject $parameters', async ({ parameters, message }) => {
     const result = validateScreenshotParameters({ parameters, context });
@@ -155,9 +172,16 @@ describe('validateScreenshotParameters', () => {
     {
       flakiness: {
         metrics: { enabled: false, retries: 50 },
+        network: {
+          enabled: true,
+          quietPeriod: 0,
+          timeout: 2000,
+          minimumWait: false,
+        },
         retake: { enabled: true, interval: 0, retries: 3 },
       },
     },
+    { flakiness: { network: { enabled: null, timeout: null } } },
     { flakiness: null },
     { flakiness: { metrics: null, retake: { retries: null, enabled: null } } },
     // The minimum counts depend on the option the value is merged with, so
@@ -300,6 +324,63 @@ describe('validateFlakinessRetries', () => {
         context,
         sourceOf: () => 'option',
       }),
+    ).not.toThrow();
+  });
+});
+
+describe('validateNetworkOptions', () => {
+  test.each([
+    {
+      key: 'quietPeriod',
+      value: -1,
+      source: 'option' as const,
+      message:
+        'Invalid `flakiness.network.quietPeriod` option in story "Repro" (c2--repro): expected a number of milliseconds, 0 or more, got -1.',
+    },
+    {
+      key: 'quietPeriod',
+      value: Number.NaN,
+      source: 'parameter' as const,
+      message:
+        'Invalid `screenshot.flakiness.network.quietPeriod` parameter in story "Repro" (c2--repro): expected a number of milliseconds, 0 or more, got NaN.',
+    },
+    {
+      key: 'timeout',
+      value: Number.POSITIVE_INFINITY,
+      source: 'option' as const,
+      message:
+        'Invalid `flakiness.network.timeout` option in story "Repro" (c2--repro): expected a number of milliseconds, 0 or more, got Infinity.',
+    },
+    {
+      key: 'timeout',
+      value: '1000',
+      source: 'option' as const,
+      message:
+        'Invalid `flakiness.network.timeout` option in story "Repro" (c2--repro): expected a number of milliseconds, 0 or more, got "1000".',
+    },
+  ])(
+    'should reject $key $value from the $source',
+    ({ key, value, source, message }) => {
+      const network = { enabled: true, quietPeriod: 500, timeout: 10_000 };
+      const run = () =>
+        validateNetworkOptions({
+          network: { ...network, [key]: value },
+          context,
+          sourceOf: () => source,
+        });
+
+      expect(run).toThrow(RangeError);
+      expect(run).toThrow(message);
+    },
+  );
+
+  test.each([
+    { enabled: true, quietPeriod: 0, timeout: 0 },
+    { enabled: true, quietPeriod: 500, timeout: 10_000 },
+    { enabled: false, quietPeriod: Number.NaN, timeout: -1 },
+  ])('should accept %o', (network) => {
+    expect(() =>
+      validateNetworkOptions({ network, context, sourceOf: () => 'option' }),
     ).not.toThrow();
   });
 });

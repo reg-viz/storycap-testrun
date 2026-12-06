@@ -204,7 +204,15 @@ describe('createNodeScreenshotAdapter', () => {
     const { waitForStable } = await import('./wait-for-stable.js');
     const adapter = createNodeScreenshotAdapter(mockOutput);
     const context = { id: 'test-id', title: 'Test/Title', name: 'test-name' };
-    const options = { enabled: true, retries: 100 };
+    const options = {
+      metrics: { enabled: true, retries: 100 },
+      network: {
+        enabled: true,
+        quietPeriod: 500,
+        timeout: 10_000,
+        minimumWait: true,
+      },
+    };
 
     await adapter.waitForStable(mockPage, context, options);
 

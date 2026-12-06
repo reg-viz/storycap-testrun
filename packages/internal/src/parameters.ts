@@ -28,6 +28,12 @@ export type ScreenshotFlakinessParameters = {
     enabled?: boolean | null;
     retries?: number | null;
   } | null;
+  network?: {
+    enabled?: boolean | null;
+    quietPeriod?: number | null;
+    timeout?: number | null;
+    minimumWait?: boolean | null;
+  } | null;
   retake?: {
     enabled?: boolean | null;
     interval?: number | null;
