@@ -5,7 +5,7 @@ import type { createAnimationsHook } from './hooks/animation';
 import type { createMaskingHook } from './hooks/masking';
 import type { createRemovalHook } from './hooks/removal';
 import type { BrowserScreenshotHook } from './hooks/types';
-import { createBrowserScreenshotAdapter } from './screenshot';
+import { createBrowserScreenshotAdapter, screenshot } from './screenshot';
 import type { waitForStable } from './wait-for-stable';
 
 type Commands = typeof commands;
@@ -25,6 +25,9 @@ vi.mock('vitest/browser', () => ({
       .mockResolvedValue(undefined),
     __storycap_restoreViewport: vi
       .fn<Commands['__storycap_restoreViewport']>()
+      .mockResolvedValue(undefined),
+    __storycap_resetPointer: vi
+      .fn<Commands['__storycap_resetPointer']>()
       .mockResolvedValue(undefined),
   },
 }));
@@ -334,5 +337,75 @@ describe('createBrowserScreenshotAdapter', () => {
     expect(adapter.createAnimationsHook).toBe(createAnimationsHook);
     expect(adapter.createRemovalHook).toBe(createRemovalHook);
     expect(adapter.createMaskingHook).toBe(createMaskingHook);
+  });
+});
+
+describe('screenshot', () => {
+  const createStoryContext = (parameters: Record<string, any> = {}) =>
+    Object.assign(() => {}, {
+      story: {
+        id: 'hover--b-no-hover',
+        storyName: 'B No Hover',
+        parameters,
+      },
+      task: { file: { name: 'HoverLeak.stories.jsx' } },
+    }) as unknown as TestContext;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  test('moves the pointer away after the capture, not before it', async () => {
+    const { commands } = await import('vitest/browser');
+
+    await screenshot({} as BrowserPage, createStoryContext());
+
+    expect(commands.__storycap_resetPointer).toHaveBeenCalledTimes(1);
+    const [takeOrder] = vi.mocked(commands.__storycap_takeScreenshot).mock
+      .invocationCallOrder;
+    const [restoreOrder] = vi.mocked(commands.__storycap_restoreViewport).mock
+      .invocationCallOrder;
+    const [resetOrder] = vi.mocked(commands.__storycap_resetPointer).mock
+      .invocationCallOrder;
+    expect(resetOrder).toBeGreaterThan(takeOrder!);
+    expect(resetOrder).toBeGreaterThan(restoreOrder!);
+  });
+
+  test('moves the pointer away for a skipped story too', async () => {
+    const { commands } = await import('vitest/browser');
+
+    await screenshot(
+      {} as BrowserPage,
+      createStoryContext({ screenshot: { skip: true } }),
+    );
+
+    expect(commands.__storycap_takeScreenshot).not.toHaveBeenCalled();
+    expect(commands.__storycap_resetPointer).toHaveBeenCalledTimes(1);
+  });
+
+  test('moves the pointer away when the capture fails', async () => {
+    const { commands } = await import('vitest/browser');
+    vi.mocked(commands.__storycap_takeScreenshot).mockRejectedValueOnce(
+      new Error('capture failed'),
+    );
+
+    await expect(
+      screenshot({} as BrowserPage, createStoryContext()),
+    ).rejects.toThrow('capture failed');
+    expect(commands.__storycap_resetPointer).toHaveBeenCalledTimes(1);
+  });
+
+  test('a failed reset keeps the capture error', async () => {
+    const { commands } = await import('vitest/browser');
+    vi.mocked(commands.__storycap_takeScreenshot).mockRejectedValueOnce(
+      new Error('capture failed'),
+    );
+    vi.mocked(commands.__storycap_resetPointer).mockRejectedValueOnce(
+      new Error('reset failed'),
+    );
+
+    await expect(
+      screenshot({} as BrowserPage, createStoryContext()),
+    ).rejects.toThrow('capture failed');
   });
 });

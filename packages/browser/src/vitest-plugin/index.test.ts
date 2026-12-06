@@ -280,3 +280,15 @@ describe('__storycap_prepareViewport', () => {
     expect(untouched.parentElement.style.cssText).toBe('wrapper-style');
   });
 });
+
+describe('__storycap_resetPointer', () => {
+  test('moves the mouse outside the page', async () => {
+    const commands = getCommands();
+    const move = vi.fn<(x: number, y: number) => Promise<void>>(async () => {});
+
+    await commands.__storycap_resetPointer({ page: { mouse: { move } } });
+
+    expect(move).toHaveBeenCalledTimes(1);
+    expect(move).toHaveBeenCalledWith(-1, -1);
+  });
+});
