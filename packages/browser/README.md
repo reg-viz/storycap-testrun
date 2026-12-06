@@ -183,6 +183,10 @@ Set it when a play function depends on the viewport. Otherwise the captured imag
 - **Test isolation**: Each story gets its own screenshot without interference from previous tests
 - **Automatic execution**: No need to manually call screenshot in every story file
 
+Await `screenshot()`, or return its promise from the hook. Without either, the test ends before the capture does, the next story renders while it captures, and the image is missing or shows another story. `screenshot()` fails such a test with an error that says so.
+
+`screenshot()` also needs the `storycap()` plugin from [step 1](#1-configure-vitest) in the same Vitest project, since the plugin provides the browser commands it calls. Without it, `screenshot()` fails with an error that says to add the plugin.
+
 ### 3. Run Tests
 
 ```bash

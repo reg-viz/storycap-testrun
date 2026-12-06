@@ -162,6 +162,59 @@ const runsConcurrently = (task: TestContext['task']): boolean => {
   return false;
 };
 
+// The commands `screenshot()` calls, all registered by the storycap plugin.
+// Vitest generates `commands` with one entry per registered command, so a
+// missing plugin leaves these keys out, and calling one fails with only a
+// minified "is not a function" error.
+const PLUGIN_COMMANDS = [
+  'resolveScreenshotFilepath',
+  '__storycap_takeScreenshot',
+  '__storycap_prepareViewport',
+  '__storycap_restoreViewport',
+  '__storycap_resetPointer',
+  '__storycap_warn',
+] as const;
+
+/**
+ * Throws when the storycap Vitest plugin is not registered in the project
+ */
+const assertPluginCommandsRegistered = (story: string): void => {
+  const missing = PLUGIN_COMMANDS.filter((name) => !(name in commands));
+  if (missing.length === 0) {
+    return;
+  }
+  throw new Error(
+    `Cannot capture ${story}: the storycap Vitest plugin is not registered in this Vitest project, so its browser commands (${missing.map((name) => `\`${name}\``).join(', ')}) do not exist. Add \`storycap()\` from '@storycap-testrun/browser/vitest-plugin' to the \`plugins\` of the Vitest project that runs the Storybook tests.`,
+  );
+};
+
+/**
+ * Fails the test when it finishes while `screenshot()` is still running,
+ * which happens when the hook calling it neither awaits nor returns it. Vitest
+ * then renders the next story while this capture runs.
+ */
+const failIfUnawaited = (
+  context: TestContextWithStory,
+  story: string,
+  isRunning: () => boolean,
+): void => {
+  const check = () => {
+    // A hook that timed out aborts the signal, and Vitest reports the timeout.
+    if (isRunning() && !context.signal.aborted) {
+      throw new Error(
+        `Cannot capture ${story}: \`screenshot()\` was still running when the test finished, because the hook that calls it does not wait for it. The next story renders while it captures, so its image is missing or shows another story. Await it, or return its promise from the hook: \`afterEach(async (context) => { await screenshot(page, context); })\`.`,
+      );
+    }
+  };
+  try {
+    context.onTestFinished(check);
+  } catch {
+    // Vitest refuses to register inside an `onTestFinished` or
+    // `onTestFailed` handler. Failing there would break a correct setup, so a
+    // capture called from one goes unchecked.
+  }
+};
+
 /**
  * Creates screenshot adapter for Vitest browser environment with Storybook integration
  * TODO: unit test
@@ -281,26 +334,38 @@ export const screenshot = async (
   assertTestContextWithStory(context);
 
   const adapter = createBrowserScreenshotAdapter();
+  const story = describeStory(adapter.createContext(context));
+
+  assertPluginCommandsRegistered(story);
 
   // Stories in one file render into one shared document, so concurrent tests
   // would each capture whichever story rendered last and still pass.
   if (runsConcurrently(context.task)) {
     throw new Error(
-      `Cannot capture ${describeStory(adapter.createContext(context))}: its test runs concurrently with other tests in the same file, and those stories render into one shared page, so every screenshot would show whichever story rendered last. Run the Storybook tests in sequence: do not pass \`--sequence.concurrent\`, and set \`sequence.concurrent\` to \`false\` in the Vitest project that runs them (Vitest 4 reads it only from the root config).`,
+      `Cannot capture ${story}: its test runs concurrently with other tests in the same file, and those stories render into one shared page, so every screenshot would show whichever story rendered last. Run the Storybook tests in sequence: do not pass \`--sequence.concurrent\`, and set \`sequence.concurrent\` to \`false\` in the Vitest project that runs them (Vitest 4 reads it only from the root config).`,
     );
   }
 
   const fn = createScreenshotFunction(adapter);
 
-  // Vitest keeps the real mouse where the last story left it, and the next
-  // story on the page renders under it. Resetting after the capture rather
-  // than before keeps a hover that this story's own play function set up.
+  // Registered before the first `await`, which is as far as an un-awaited
+  // call gets before its hook returns.
+  let running = true;
+  failIfUnawaited(context, story, () => running);
+
   try {
-    await fn(page, context, options);
-  } catch (error) {
-    // A failed reset must not hide why the capture itself failed.
-    await commands.__storycap_resetPointer().catch(() => {});
-    throw error;
+    // Vitest keeps the real mouse where the last story left it, and the next
+    // story on the page renders under it. Resetting after the capture rather
+    // than before keeps a hover that this story's own play function set up.
+    try {
+      await fn(page, context, options);
+    } catch (error) {
+      // A failed reset must not hide why the capture itself failed.
+      await commands.__storycap_resetPointer().catch(() => {});
+      throw error;
+    }
+    await commands.__storycap_resetPointer();
+  } finally {
+    running = false;
   }
-  await commands.__storycap_resetPointer();
 };
