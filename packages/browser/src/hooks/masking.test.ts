@@ -9,6 +9,7 @@ const ctx: BrowserScreenshotContext = {
   file: 'Story.stories.tsx',
   name: 'Story',
   displayName: 'Story',
+  testName: '',
 };
 
 const rects = new Map<Element, Rect>();

@@ -134,26 +134,141 @@ describe('createBrowserScreenshotAdapter', () => {
       name: 'Primary Button',
       file: 'Button.stories.tsx',
       displayName: 'The Primary',
+      testName: '',
     });
   });
 
   // `resolveScreenshotFilename` substitutes keys in order, so a placeholder
-  // inside an earlier value is substituted again; the display name is free
-  // text and must come last to be written as it is.
-  test('puts the display name last, so placeholders in it are kept', () => {
+  // inside an earlier value is substituted again; the display name and the
+  // test name are free text and must come after the other keys.
+  test('puts the display name and the test name last', () => {
+    const adapter = createBrowserScreenshotAdapter();
+    const context = adapter.createContext(mockContext);
+
+    expect(Object.keys(context)).toEqual([
+      'id',
+      'file',
+      'name',
+      'displayName',
+      'testName',
+    ]);
+  });
+
+  test('keeps placeholders written in the display name', () => {
     const adapter = createBrowserScreenshotAdapter();
     const context = adapter.createContext({
       ...mockContext,
       task: { ...mockContext.task, name: 'Shows [id] [name] [file] $&' },
     } as any);
 
-    expect(Object.keys(context).at(-1)).toBe('displayName');
     expect(
       resolveScreenshotFilename(
         { dir: '/out', file: '[name]/[displayName].png' },
         context,
       ),
     ).toBe('Primary Button/Shows [id] [name] [file] $&.png');
+  });
+
+  test('keeps placeholders written in a test name', () => {
+    const file = { name: 'Button.stories.tsx' };
+    const adapter = createBrowserScreenshotAdapter();
+    const context = adapter.createContext({
+      ...mockContext,
+      task: {
+        name: 'Shows [id] [name] [file] $&',
+        file,
+        suite: { name: 'The Primary  ', file, suite: file },
+        meta: { storyId: 'button--primary:shows-id-name-file' },
+      },
+    } as any);
+
+    expect(
+      resolveScreenshotFilename(
+        { dir: '/out', file: '[name]/[displayName]/[testName].png' },
+        context,
+      ),
+    ).toBe(
+      'Primary Button/Shows [id] [name] [file] $&/The Primary/Shows [id] [name] [file] $&.png',
+    );
+  });
+
+  describe('a CSF Next story with `.test()` children', () => {
+    const file = { name: 'Button.stories.tsx' };
+    const createStoryTestContext = (name: string, storyId: string) =>
+      ({
+        ...mockContext,
+        task: {
+          name,
+          file,
+          suite: { name: 'The Primary  ', file, suite: file },
+          meta: { storyId },
+        },
+      }) as any;
+
+    test('names a child test after the export name and the test name', () => {
+      const adapter = createBrowserScreenshotAdapter();
+      const context = adapter.createContext(
+        createStoryTestContext(
+          'reaches state A',
+          'button--primary:reaches-state-a',
+        ),
+      );
+
+      expect(context).toEqual({
+        id: 'button--primary',
+        name: 'Primary Button/reaches state A',
+        file: 'Button.stories.tsx',
+        displayName: 'The Primary',
+        testName: 'reaches state A',
+      });
+    });
+
+    test('keeps the story name in the base test', () => {
+      const adapter = createBrowserScreenshotAdapter();
+      const context = adapter.createContext(
+        createStoryTestContext('base story', 'button--primary'),
+      );
+
+      expect(context.name).toBe('Primary Button');
+      expect(context.testName).toBe('');
+    });
+
+    test.each([
+      ['reaches/state B', 'reaches_state B'],
+      ['../escaped', '.._escaped'],
+      ['..', '__'],
+    ])(
+      'makes the test name %j safe for a file name as %j',
+      (name, expected) => {
+        const adapter = createBrowserScreenshotAdapter();
+        const context = adapter.createContext(
+          createStoryTestContext(name, 'button--primary:slug'),
+        );
+
+        expect(context.testName).toBe(expected);
+        expect(context.name).toBe(`Primary Button/${expected}`);
+      },
+    );
+
+    test('does not read a story id that only starts with this one as a child', () => {
+      const adapter = createBrowserScreenshotAdapter();
+      const context = adapter.createContext(
+        createStoryTestContext('Primary Large', 'button--primary-large'),
+      );
+
+      expect(context.testName).toBe('');
+    });
+  });
+
+  test('has no test name when the task has no story id', () => {
+    const adapter = createBrowserScreenshotAdapter();
+    const context = adapter.createContext({
+      ...mockContext,
+      task: { ...mockContext.task, meta: {} },
+    } as any);
+
+    expect(context.name).toBe('Primary Button');
+    expect(context.testName).toBe('');
   });
 
   test('takes the display name from a top-level test whose suite is the file', () => {
@@ -246,6 +361,7 @@ describe('createBrowserScreenshotAdapter', () => {
       id: 'test-id',
       name: 'test-name',
       displayName: 'Test Name',
+      testName: '',
       file: 'test.ts',
     };
 
@@ -278,6 +394,7 @@ describe('createBrowserScreenshotAdapter', () => {
       id: 'test-id',
       name: 'test-name',
       displayName: 'Test Name',
+      testName: '',
       file: 'test.ts',
     };
     const options = { enabled: true, retries: 100 };
@@ -353,6 +470,7 @@ describe('createBrowserScreenshotAdapter', () => {
       id: 'test-id',
       name: 'test-name',
       displayName: 'Test Name',
+      testName: '',
       file: 'test.ts',
     };
     const viewport = { height: 800 };
@@ -427,6 +545,7 @@ describe('createBrowserScreenshotAdapter', () => {
       id: 'test-id',
       name: 'test-name',
       displayName: 'Test Name',
+      testName: '',
       file: 'test.ts',
     };
     const viewport = { width: 1, height: 10_000_000 };
@@ -443,6 +562,7 @@ describe('createBrowserScreenshotAdapter', () => {
       id: 'test-id',
       name: 'test-name',
       displayName: 'Test Name',
+      testName: '',
       file: 'test.ts',
     };
 
@@ -498,6 +618,25 @@ describe('screenshot', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
+
+  // Vitest's own test context is a function object.
+  test('accepts a test context that is a plain object', async () => {
+    const { commands } = await import('vitest/browser');
+    const context = { ...createStoryContext() } as TestContext;
+
+    await screenshot({} as BrowserPage, context);
+
+    expect(commands.__storycap_takeScreenshot).toHaveBeenCalled();
+  });
+
+  test.each([null, undefined, 'context'])(
+    'rejects %j as the test context',
+    async (context) => {
+      await expect(
+        screenshot({} as BrowserPage, context as unknown as TestContext),
+      ).rejects.toThrow('The test context is not an object.');
+    },
+  );
 
   test('moves the pointer away after the capture, not before it', async () => {
     const { commands } = await import('vitest/browser');
