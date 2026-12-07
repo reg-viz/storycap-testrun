@@ -69,6 +69,7 @@ This approach significantly reduces visual test flakiness while maintaining fast
 - Skipping of unstable elements
 - Support for both `@storybook/test-runner` and `@storybook/addon-vitest`
 - CDP-based metrics monitoring in Chromium browsers
+- Errors, warnings and failure reports that a coding agent can act on, starting from a failed CI run (see "For coding agents" in the [browser](./packages/browser#for-coding-agents) and [node](./packages/node#for-coding-agents) READMEs)
 
 ## Which Package Should I Use?
 
