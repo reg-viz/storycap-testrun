@@ -4,9 +4,12 @@ import * as path from 'node:path';
 import {
   DEFAULT_DIAGNOSTICS_DIR,
   describeStory,
+  isFailureDiagnosticsFilename,
   isTemporaryScreenshotFilepath,
+  resolveFailureDiagnosticsDir,
   resolveScreenshotFilepath,
   STRICT_ENVIRONMENT_VARIABLE,
+  type FailureDiagnosticsFile,
   type ScreenshotDiagnosticsOptions,
   type ScreenshotImageType,
   type ScreenshotOutputOptions,
@@ -173,6 +176,15 @@ export type ReportWarningResult = Promise<void>;
 
 export type ReadStrictEnvironmentParams = [];
 export type ReadStrictEnvironmentResult = Promise<string | undefined>;
+
+export type PrepareDiagnosticsParams = [context: BrowserScreenshotContext];
+export type PrepareDiagnosticsResult = Promise<boolean>;
+
+export type WriteDiagnosticsParams = [
+  context: BrowserScreenshotContext,
+  files: FailureDiagnosticsFile[],
+];
+export type WriteDiagnosticsResult = Promise<string[]>;
 
 type FrameStyles = {
   iframe: string | null;
@@ -420,6 +432,84 @@ const readStrictEnvironment: BrowserCommand<
   ReadStrictEnvironmentParams
 > = async (): ReadStrictEnvironmentResult =>
   process.env[STRICT_ENVIRONMENT_VARIABLE];
+
+/**
+ * Returns the directory of the failure diagnostics of one story, with the
+ * project in its path, since the projects of one config often capture the
+ * same stories and share the diagnostics directory.
+ */
+const resolveStoryDiagnosticsDir = (
+  diagnosticsDir: string,
+  project: TestProject,
+  context: BrowserScreenshotContext,
+): string =>
+  resolveFailureDiagnosticsDir(
+    diagnosticsDir,
+    [
+      ...(project.name === '' ? [] : [project.name]),
+      context.testName === ''
+        ? context.id
+        : `${context.id}--${context.testName}`,
+    ],
+    path,
+  );
+
+/**
+ * Removes the failure diagnostics an earlier run wrote for the story, and
+ * resolves whether failures are diagnosed. Any code on the page can call a
+ * command, so it only ever removes a story directory under
+ * `<diagnostics.dir>/failures/`.
+ */
+const createPrepareDiagnostics =
+  (
+    diagnosticsDir: string,
+    failures: boolean,
+  ): BrowserCommand<PrepareDiagnosticsParams> =>
+  async ({ project }, context): PrepareDiagnosticsResult => {
+    if (!failures) {
+      return false;
+    }
+    await fs.rm(resolveStoryDiagnosticsDir(diagnosticsDir, project, context), {
+      recursive: true,
+      force: true,
+    });
+    return true;
+  };
+
+/**
+ * Writes the failure diagnostics of the story and resolves with the path of
+ * each file. Only the file names storycap uses are accepted, for the same
+ * reason as in `createPrepareDiagnostics`.
+ */
+const createWriteDiagnostics =
+  (
+    diagnosticsDir: string,
+    failures: boolean,
+  ): BrowserCommand<WriteDiagnosticsParams> =>
+  async ({ project }, context, files): WriteDiagnosticsResult => {
+    if (!failures) {
+      throw new Error('Failure diagnostics are turned off.');
+    }
+    for (const { name, encoding } of files) {
+      if (
+        !isFailureDiagnosticsFilename(name) ||
+        (encoding !== 'utf8' && encoding !== 'base64')
+      ) {
+        throw new Error(
+          `Cannot write ${JSON.stringify(name)}: it is not a failure diagnostics file.`,
+        );
+      }
+    }
+    const dir = resolveStoryDiagnosticsDir(diagnosticsDir, project, context);
+    await fs.mkdir(dir, { recursive: true });
+    return Promise.all(
+      files.map(async ({ name, content, encoding }) => {
+        const file = path.join(dir, name);
+        await fs.writeFile(file, Buffer.from(content, encoding));
+        return file;
+      }),
+    );
+  };
 
 /**
  * Writes the warnings of the run to each diagnostics directory and prints
@@ -862,6 +952,7 @@ export default function vitestStorycapPluginOptions(
     // An empty string would resolve to the current directory.
     options.diagnostics?.dir || DEFAULT_DIAGNOSTICS_DIR,
   );
+  const diagnosticsFailures = options.diagnostics?.failures ?? true;
 
   return {
     name: 'vitest:screenshot',
@@ -885,6 +976,14 @@ export default function vitestStorycapPluginOptions(
               __storycap_warn: warn,
               __storycap_reportWarning: createReportWarning(diagnosticsDir),
               __storycap_readStrictEnvironment: readStrictEnvironment,
+              __storycap_prepareDiagnostics: createPrepareDiagnostics(
+                diagnosticsDir,
+                diagnosticsFailures,
+              ),
+              __storycap_writeDiagnostics: createWriteDiagnostics(
+                diagnosticsDir,
+                diagnosticsFailures,
+              ),
             },
           },
         },

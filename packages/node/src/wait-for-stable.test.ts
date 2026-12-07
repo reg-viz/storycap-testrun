@@ -50,6 +50,7 @@ describe('waitForStable', () => {
     clear = vi.fn<RequestTracker['clear']>();
     vi.mocked(trackRequests).mockResolvedValue({
       getBlockingRequests: () => [],
+      getPendingRequests: () => [],
       clear,
       dispose: async () => {},
     });
@@ -72,6 +73,26 @@ describe('waitForStable', () => {
       waitForStable(createPage(), context, options()),
     ).rejects.toThrow(MetricsTimeoutError);
     expect(clear).toHaveBeenCalledTimes(1);
+  });
+
+  test('should pass on the requests still in flight when the wait ends', async () => {
+    vi.mocked(trackRequests).mockResolvedValue({
+      getBlockingRequests: () => [],
+      getPendingRequests: () => ['https://example.test/api'],
+      clear,
+      dispose: async () => {},
+    });
+    vi.mocked(waitForStableRequestsAndMetrics).mockRejectedValue(
+      new MetricsTimeoutError('timed out'),
+    );
+    const recordPendingRequests = vi.fn<(requests: string[]) => void>();
+
+    await expect(
+      waitForStable(createPage(), context, options(), recordPendingRequests),
+    ).rejects.toThrow(MetricsTimeoutError);
+    expect(recordPendingRequests).toHaveBeenCalledWith([
+      'https://example.test/api',
+    ]);
   });
 
   test('should clear at the abort, not again when the wait ends later', async () => {
@@ -111,7 +132,12 @@ describe('waitForStable', () => {
     const controller = new AbortController();
     vi.mocked(trackRequests).mockImplementation(async () => {
       controller.abort(new Error('time limit'));
-      return { getBlockingRequests: () => [], clear, dispose: async () => {} };
+      return {
+        getBlockingRequests: () => [],
+        getPendingRequests: () => [],
+        clear,
+        dispose: async () => {},
+      };
     });
 
     await expect(
