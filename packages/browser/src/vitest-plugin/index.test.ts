@@ -1031,6 +1031,62 @@ describe('__storycap_moveScreenshot and __storycap_removeScreenshot', () => {
     await expect(fs.access(output)).rejects.toThrow('ENOENT');
   });
 
+  test('removes the image at an output path the plugin resolved, and no other file there', async () => {
+    const commands = getCommands({
+      output: { dir, file: '[name].png' },
+    });
+    const project = { name: '', config: { root: dir } };
+    const story = {
+      id: 'r--a',
+      name: 'A',
+      file: 'r.stories.tsx',
+      testName: '',
+    };
+    const output = await commands.resolveScreenshotFilepath({ project }, story);
+    const neighbor = path.join(dir, 'B.png');
+    await fs.writeFile(output, 'earlier run');
+    await fs.writeFile(neighbor, 'keep');
+
+    await commands.__storycap_removeScreenshot({}, output);
+    await commands.__storycap_removeScreenshot({}, neighbor);
+    // Nothing left to remove is not an error.
+    await commands.__storycap_removeScreenshot({}, output);
+
+    await expect(fs.access(output)).rejects.toThrow('ENOENT');
+    expect(await fs.readFile(neighbor, 'utf8')).toBe('keep');
+  });
+
+  test('removes the resolved path itself when given one through a symbolic link and `..`', async () => {
+    const outputDir = path.join(dir, 'out');
+    const elsewhere = path.join(dir, 'elsewhere', 'inner');
+    await fs.mkdir(outputDir, { recursive: true });
+    await fs.mkdir(elsewhere, { recursive: true });
+    await fs.symlink(elsewhere, path.join(outputDir, 'link'));
+    const commands = getCommands({
+      output: { dir: outputDir, file: '[name].png' },
+    });
+    const project = { name: '', config: { root: dir } };
+    const story = {
+      id: 'r--a',
+      name: 'A',
+      file: 'r.stories.tsx',
+      testName: '',
+    };
+    const output = await commands.resolveScreenshotFilepath({ project }, story);
+    // `link/..` names the output path as a string, but `elsewhere` to the OS.
+    const outside = path.join(dir, 'elsewhere', 'A.png');
+    await fs.writeFile(output, 'earlier run');
+    await fs.writeFile(outside, 'keep');
+
+    await commands.__storycap_removeScreenshot(
+      {},
+      `${outputDir}/link/../A.png`,
+    );
+
+    await expect(fs.access(output)).rejects.toThrow('ENOENT');
+    expect(await fs.readFile(outside, 'utf8')).toBe('keep');
+  });
+
   test('removes the temporary files left when the run closes, after the takes in flight', async () => {
     const onClose = vi.fn<(cb: () => Promise<void>) => void>();
     const plugin = storycap({ diagnostics: unusedDiagnostics }) as any;

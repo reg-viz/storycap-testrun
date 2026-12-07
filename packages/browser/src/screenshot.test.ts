@@ -1151,7 +1151,18 @@ describe('screenshot', () => {
       temporary,
       '/test/screenshot.png',
     );
-    expect(commands.__storycap_removeScreenshot).not.toHaveBeenCalled();
+    // Only the image an earlier run left at the output path, before the takes.
+    expect(commands.__storycap_removeScreenshot).toHaveBeenCalledTimes(1);
+    expect(commands.__storycap_removeScreenshot).toHaveBeenCalledWith(
+      '/test/screenshot.png',
+    );
+    expect(
+      vi.mocked(commands.__storycap_removeScreenshot).mock
+        .invocationCallOrder[0],
+    ).toBeLessThan(
+      vi.mocked(commands.__storycap_takeScreenshot).mock
+        .invocationCallOrder[0]!,
+    );
   });
 
   test('removes the image instead when the capture fails', async () => {

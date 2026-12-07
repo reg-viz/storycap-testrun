@@ -543,14 +543,19 @@ export type ScreenshotAdapter<
    * Moves the image a take wrote at `from` to `to`, replacing any file there.
    * With it, every take writes to a temporary path next to the output path,
    * and only an image that passed the retake check is moved to the output
-   * path, so a failed capture leaves the file there as it was. Without it,
-   * every take writes to the output path itself.
+   * path. Without it, every take writes to the output path itself.
    */
   moveScreenshot?: (page: Page, from: string, to: string) => Promise<void>;
 
   /**
-   * Removes the image a take wrote at `filepath`, if any. Called with the
-   * temporary path when a capture using `moveScreenshot` fails.
+   * Removes the file at `filepath`, if any. Called with the output path when
+   * a capture starts, so that an image from an earlier run does not stay
+   * there when this capture fails, when its parameters are rejected, and
+   * when a story is not captured because it already failed (see
+   * `hasFailed`), and with the path a take wrote to (the
+   * temporary path with `moveScreenshot`, the output path without it) when
+   * the capture fails before its image is verified. Without it, a failed
+   * capture leaves the output path as it was.
    */
   removeScreenshot?: (page: Page, filepath: string) => Promise<void>;
 
@@ -888,13 +893,45 @@ export const createScreenshotFunction = <
     options: ScreenshotOptions<Page, Context> = {},
   ): Promise<void> => {
     const opts = resolveScreenshotOptions(options);
+    // A signal that is already aborted belongs to an earlier failure of this
+    // test (its own timeout, a cancelled run), not to this call. Honoring it
+    // would stop the capture `captureFailed` asks for of a story that timed
+    // out. Read before the first wait, so that this call's own timeout during
+    // that wait is not taken for an earlier one.
+    const providedSignal = adapter.getSignal?.(context);
+    const signal = providedSignal?.aborted ? undefined : providedSignal;
+
+    const ctx = adapter.createContext(context);
     if (!opts.captureFailed && adapter.hasFailed?.(context) === true) {
+      // The story fails, so an image from an earlier run must not pass for
+      // this run's result, unless the story is not captured at all. Nothing
+      // here throws: test-runner would report it in place of the story's error.
+      const failedParams = await Promise.resolve(
+        adapter.getParameters(page, context),
+      ).catch(() => null);
+      if (failedParams?.skip === true) {
+        return;
+      }
+      await adapter
+        .resolveFilepath(ctx)
+        .then((filepath) => adapter.removeScreenshot?.(page, filepath))
+        .catch((removeError: unknown) => {
+          console.error(
+            `Failed to remove the screenshot of ${describeStory(ctx)} after its test failed:`,
+            removeError,
+          );
+        });
       return;
     }
 
-    const ctx = adapter.createContext(context);
     const rawParams = await adapter.getParameters(page, context);
-    const { isValidMaskColor, isValidSelector, countElements, warn } = adapter;
+    const {
+      isValidMaskColor,
+      isValidSelector,
+      countElements,
+      warn,
+      removeScreenshot,
+    } = adapter;
     await validateScreenshotParameters({
       parameters: rawParams,
       context: ctx,
@@ -902,12 +939,33 @@ export const createScreenshotFunction = <
         isValidMaskColor && ((color) => isValidMaskColor(page, color)),
       isValidSelector:
         isValidSelector && ((selector) => isValidSelector(page, selector)),
+    }).catch(async (error: unknown) => {
+      // The story fails, so its image goes as with any other failure. A valid
+      // `skip: true` is checked alone and never gets here.
+      await adapter
+        .resolveFilepath(ctx)
+        .then((filepath) => removeScreenshot?.(page, filepath))
+        .catch((removeError: unknown) => {
+          console.error(
+            `Failed to remove the screenshot of ${describeStory(ctx)} after its parameters were rejected:`,
+            removeError,
+          );
+        });
+      throw error;
     });
     const params = resolveScreenshotParameters(rawParams);
 
     if (params.skip) {
       return;
     }
+
+    // Removed before anything else can fail, rather than when the capture
+    // fails: a hook timeout gives no chance to remove it afterwards, as when
+    // the page of the last story in a test file is already gone. Only a
+    // verified image of this capture is put back at this path.
+    const filepath = await adapter.resolveFilepath(ctx);
+    await removeScreenshot?.(page, filepath);
+    signal?.throwIfAborted();
 
     let strict: Promise<boolean> | undefined;
     const isStrict = (): Promise<boolean> => {
@@ -1047,12 +1105,6 @@ export const createScreenshotFunction = <
       nameHookErrors(hook, index),
     );
     const hooks = [...builtInHooks, ...userHooks];
-
-    // A signal that is already aborted belongs to an earlier failure of this
-    // test (its own timeout, a cancelled run), not to this call. Honoring it
-    // would stop the capture `captureFailed` asks for of a story that timed out.
-    const providedSignal = adapter.getSignal?.(context);
-    const signal = providedSignal?.aborted ? undefined : providedSignal;
 
     const { mask } = params;
     if (mask != null && countElements != null) {
@@ -1215,7 +1267,6 @@ export const createScreenshotFunction = <
 
       await step(() => processor.preCapture(page, ctx));
 
-      const filepath = await step(() => adapter.resolveFilepath(ctx));
       // Read from the output path: the temporary path a take may write to
       // ends in `.tmp`.
       const type = getScreenshotImageType(filepath) ?? 'png';
@@ -1248,31 +1299,32 @@ export const createScreenshotFunction = <
           throw error;
         });
 
-      const { moveScreenshot, removeScreenshot } = adapter;
-      if (moveScreenshot == null) {
-        await step(() => retake(filepath));
-      } else {
-        const temporaryFilepath = createTemporaryFilepath(filepath);
-        // One step, so that after an abort the temporary file is removed only
-        // once the take in flight has written it.
-        await step(async () => {
-          try {
-            await retake(temporaryFilepath);
+      const { moveScreenshot } = adapter;
+      // Without a move, every take writes to the output path itself, and a
+      // failed capture removes what it wrote there.
+      const takeFilepath =
+        moveScreenshot == null ? filepath : createTemporaryFilepath(filepath);
+      // One step, so that after an abort the image is removed only once the
+      // take in flight has written it.
+      await step(async () => {
+        try {
+          await retake(takeFilepath);
+          if (moveScreenshot != null) {
             signal?.throwIfAborted();
-            await moveScreenshot(page, temporaryFilepath, filepath);
-          } catch (error) {
-            await removeScreenshot?.(page, temporaryFilepath).catch(
-              (removeError: unknown) => {
-                console.error(
-                  `Failed to remove the temporary screenshot "${temporaryFilepath}" for ${describeStory(ctx)}:`,
-                  removeError,
-                );
-              },
-            );
-            throw error;
+            await moveScreenshot(page, takeFilepath, filepath);
           }
-        });
-      }
+        } catch (error) {
+          await removeScreenshot?.(page, takeFilepath).catch(
+            (removeError: unknown) => {
+              console.error(
+                `Failed to remove the unverified screenshot "${takeFilepath}" for ${describeStory(ctx)}:`,
+                removeError,
+              );
+            },
+          );
+          throw error;
+        }
+      });
 
       await step(() => processor.postCapture(page, ctx, filepath));
     } catch (error) {

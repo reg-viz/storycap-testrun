@@ -89,6 +89,36 @@ describe('createNodeScreenshotAdapter', () => {
     };
   });
 
+  test('should check selector syntax in the page', async () => {
+    // Stands in for the page's DOM, which rejects `[[[` as Chromium does.
+    const document = {
+      createDocumentFragment: () => ({
+        querySelector: (selector: string) => {
+          if (selector === '[[[') {
+            throw new SyntaxError(`'${selector}' is not a valid selector.`);
+          }
+          return null;
+        },
+      }),
+    };
+    const page = {
+      evaluate: vi
+        .fn<(fn: (value: string) => boolean, arg: string) => Promise<boolean>>()
+        .mockImplementation(async (fn, arg) => {
+          vi.stubGlobal('document', document);
+          try {
+            return fn(arg);
+          } finally {
+            vi.unstubAllGlobals();
+          }
+        }),
+    } as unknown as Page;
+    const adapter = createNodeScreenshotAdapter(mockOutput);
+
+    expect(await adapter.isValidSelector!(page, '.mask')).toBe(true);
+    expect(await adapter.isValidSelector!(page, '[[[')).toBe(false);
+  });
+
   test('should create context correctly', () => {
     const adapter = createNodeScreenshotAdapter(mockOutput);
     const context = adapter.createContext(mockContext);

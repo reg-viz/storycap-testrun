@@ -85,6 +85,8 @@ Then, run [`@storybook/test-runner`][storybook-test-runner].
 
 By default, the screenshot images are saved in the `__screenshots__` directory.
 
+When a capture starts, the image an earlier run left at its output path is removed, and when the capture fails, the image its takes wrote there is removed too. A story whose capture fails leaves no image at its output path: when its parameters are invalid or a [strict mode](#strict) check fails, its page does not settle within [`flakiness.timeout`](#flakinesstimeout) (`StabilityTimeoutError`), no two consecutive captures match (`RetakeExceededError`), or a capture or a hook before it fails. A visual regression tool such as reg-suit then reports the story as deleted rather than comparing an unverified or outdated image. A story that is not captured because its play function threw (see [`captureFailed`](#capturefailed)) leaves no image either, while a story skipped with [`skip`](#skip) keeps the image from an earlier run. A `postCapture` or `teardown` hook that throws fails the story after its verified image has been saved, and that image stays.
+
 The stability checks wait for the page to settle, not for content that a story shows later, such as the result of a slow fetch or an update that a timer delays. The play function runs to completion before `postVisit`, so a story can wait for such content in its play function, for example with `await waitFor(() => expect(...))`, and the capture shows it.
 
 ### TypeScript Setup
@@ -133,7 +135,7 @@ By default, a story whose play function threw is not captured: `@storybook/test-
 
 `hasFailure` is passed by `@storybook/test-runner` 0.21.0 and later. With an earlier version, every story is captured as before.
 
-A story that is not captured writes no file, and `screenshot()` does not remove an image an earlier run left at its path. Start from an empty output directory when you compare or update baselines from it.
+A story that is not captured writes no file, and `screenshot()` removes the image an earlier run left at its path, so a visual regression tool reports it as deleted rather than comparing that image as this run's result. A story with `skip: true` keeps that image.
 
 ### `output.dir`
 
@@ -503,6 +505,14 @@ This section is for coding agents (and people) who write or change stories and n
 | `misspelledKey`     | Rename the key to the parameter the warning names. If a custom hook reads the key, set `checks.misspelledKey` to `false`.                                   |
 
 To confirm a fix, run the story again with `STORYCAP_STRICT=1`: any warning left fails its test with the warning's text as the error.
+
+### Acting on a failed capture
+
+A story whose capture fails leaves no image at its output path, and the image an earlier run left there is removed (a story with `skip: true` keeps it). Read the error, not the image.
+
+| Error                   | Usual fix                                                                                                                                                                                                                                                                                                              |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `StabilityTimeoutError` | Fix the image or font the error lists as still loading. If the story takes a while to settle, raise [`flakiness.timeout`](#flakinesstimeout), keeping it below the test runner's timeout. If it never settles (an endless animation or timer), set [`flakiness.metrics.enabled`](#flakinessmetricsenabled) to `false`. |
 
 ## CHANGELOG
 

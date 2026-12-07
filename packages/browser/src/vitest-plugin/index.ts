@@ -99,6 +99,12 @@ const warnIfPathTaken = (filepath: string, owner: PathOwner): void => {
   }
 };
 
+// The output paths the remove command may delete. Unlike `owners`, it is not
+// cleared on a rerun, which may start while a capture of the previous run is
+// still going. Any code on the page can ask for a path, but only one inside
+// `output.dir` that the `output.file` template or function returns.
+const resolvedScreenshots = new Set<string>();
+
 export type ResolveScreenshotFilepathParams = [
   context: BrowserScreenshotContext,
 ];
@@ -114,6 +120,7 @@ const createResolveScreenshotFilepath =
     }
     const filepath = resolveScreenshotFilepath(output, context, path);
     warnIfPathTaken(filepath, { context, project: project.name });
+    resolvedScreenshots.add(path.resolve(filepath));
     return filepath;
   };
 
@@ -623,9 +630,9 @@ async function captureFullPage(
   return Buffer.from(stitchedB64, 'base64');
 }
 
-// Any code on the page can call a browser command, so moving and removing
-// are limited to the temporary files the take command wrote rather than any
-// path given.
+// Any code on the page can call a browser command, so moving is limited to
+// the temporary files the take command wrote rather than any path given, and
+// removing to those and the output paths in `resolvedScreenshots`.
 const writtenScreenshots = new Set<string>();
 
 const takesInFlight = new Set<Promise<unknown>>();
@@ -798,17 +805,24 @@ const moveScreenshot: BrowserCommand<MoveScreenshotParams> = async (
 };
 
 /**
- * Removes a temporary screenshot the take command wrote. Any other path is left alone.
+ * Removes a temporary screenshot the take command wrote, or the image at an
+ * output path `resolveScreenshotFilepath` returned. Any other path is left alone.
  */
 const removeScreenshot: BrowserCommand<RemoveScreenshotParams> = async (
   _context,
   filepath,
 ): RemoveScreenshotResult => {
-  if (!writtenScreenshots.has(filepath)) {
+  if (writtenScreenshots.has(filepath)) {
+    await fs.rm(filepath, { force: true });
+    writtenScreenshots.delete(filepath);
     return;
   }
-  await fs.rm(filepath, { force: true });
-  writtenScreenshots.delete(filepath);
+  // The checked string is the one removed: given `L/../X.png`, the file
+  // system would follow a symbolic link `L` instead of dropping it.
+  const resolved = path.resolve(filepath);
+  if (resolvedScreenshots.has(resolved)) {
+    await fs.rm(resolved, { force: true });
+  }
 };
 
 /**
