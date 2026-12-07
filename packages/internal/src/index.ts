@@ -4,6 +4,7 @@ export * from './diagnostics';
 export * from './error';
 export * from './failure-diagnostics';
 export * from './hook';
+export * from './inspect-capture';
 export * from './inspect-page';
 export * from './parameters';
 export * from './repeat-capture';

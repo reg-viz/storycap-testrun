@@ -143,11 +143,11 @@ describe('validateScreenshotParameters', () => {
     })),
     {
       parameters: { checks: false },
-      message: `${prefix('screenshot.checks')}expected an object whose keys are \`unmatchedSelector\`, \`misspelledKey\`, got false.`,
+      message: `${prefix('screenshot.checks')}expected an object whose keys are \`unmatchedSelector\`, \`misspelledKey\`, \`emptyRender\`, \`unloadedResource\`, \`flakyCapture\`, got false.`,
     },
     {
-      parameters: { checks: { emptyRender: false } },
-      message: `${prefix('screenshot.checks')}expected one of \`unmatchedSelector\`, \`misspelledKey\` as a key, got "emptyRender".`,
+      parameters: { checks: { emptyPage: false } },
+      message: `${prefix('screenshot.checks')}expected one of \`unmatchedSelector\`, \`misspelledKey\`, \`emptyRender\`, \`unloadedResource\`, \`flakyCapture\` as a key, got "emptyPage".`,
     },
     {
       parameters: { checks: { misspelledKey: 'false' } },

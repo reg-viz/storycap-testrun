@@ -18,6 +18,7 @@ import {
   resolveFailureDiagnosticsDir,
   resolveScreenshotFilepath,
   STRICT_ENVIRONMENT_VARIABLE,
+  STRICT_SCREENSHOT_CHECK_NAMES,
   type FailureDiagnosticsFile,
   type ScreenshotDiagnosticsOptions,
   type ScreenshotImageType,
@@ -726,6 +727,8 @@ const createWriteRecord =
  */
 const flushWarnings = async (vitest: Vitest): Promise<void> => {
   const messages = new Set<string>();
+  // Messages of the checks strict mode turns into failures
+  const strictMessages = new Set<string>();
   const files: string[] = [];
   // A file that cannot be written or removed is reported rather than thrown:
   // a reporter error fails a run whose tests all passed.
@@ -735,6 +738,9 @@ const flushWarnings = async (vitest: Vitest): Promise<void> => {
     const warnings = [...(collected.get(dir)?.values() ?? [])];
     for (const warning of warnings) {
       messages.add(warning.message);
+      if (STRICT_SCREENSHOT_CHECK_NAMES.includes(warning.check)) {
+        strictMessages.add(warning.message);
+      }
     }
     try {
       if (warnings.length === 0) {
@@ -753,12 +759,22 @@ const flushWarnings = async (vitest: Vitest): Promise<void> => {
   if (messages.size > 0) {
     const listed =
       files.length > 0 ? `, also listed in ${files.join(', ')}` : '';
+    let strictHint: string[] = [];
+    if (strictMessages.size === messages.size) {
+      strictHint = [
+        `Set ${STRICT_ENVIRONMENT_VARIABLE}=1 to fail the stories that have them.`,
+      ];
+    } else if (strictMessages.size > 0) {
+      strictHint = [
+        `Set ${STRICT_ENVIRONMENT_VARIABLE}=1 to fail the stories that have a warning of the ${STRICT_SCREENSHOT_CHECK_NAMES.map((check) => `\`${check}\``).join(' or ')} check. The other warnings depend on timing or on what the story means to show, and never fail a story.`,
+      ];
+    }
     vitest.logger.warn(
       [
         '',
         `[storycap-testrun] ${messages.size} ${messages.size === 1 ? 'warning' : 'warnings'}${listed}:`,
         ...[...messages].map((message) => `- ${message}`),
-        `Set ${STRICT_ENVIRONMENT_VARIABLE}=1 to fail the stories that have them.`,
+        ...strictHint,
         '',
       ].join('\n'),
     );

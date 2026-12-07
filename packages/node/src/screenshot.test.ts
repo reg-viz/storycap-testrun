@@ -179,6 +179,23 @@ describe('createNodeScreenshotAdapter', () => {
     expect(parameters).toEqual({ delay: 200 });
   });
 
+  test('should read the story context once for the parameters and their keys', async () => {
+    const { getStoryContext } = await import('@storybook/test-runner');
+    vi.mocked(getStoryContext).mockClear();
+    vi.mocked(getStoryContext).mockResolvedValueOnce({
+      parameters: { screenShot: { skip: true }, docs: {} },
+    } as any);
+    const adapter = createNodeScreenshotAdapter(mockOutput);
+
+    await expect(adapter.getParameters(mockPage, mockContext)).resolves.toEqual(
+      {},
+    );
+    await expect(
+      adapter.getParameterKeys?.(mockPage, mockContext),
+    ).resolves.toEqual(['screenShot', 'docs']);
+    expect(getStoryContext).toHaveBeenCalledTimes(1);
+  });
+
   test('should return empty object when no screenshot parameters', async () => {
     const { getStoryContext } = await import('@storybook/test-runner');
     (getStoryContext as any).mockResolvedValueOnce({
@@ -538,15 +555,29 @@ describe('createNodeScreenshotAdapter failure diagnostics', () => {
     });
   });
 
-  test('should not diagnose without the diagnostics option, or with failures off', () => {
+  test('should not diagnose without the diagnostics option, or with failures off', async () => {
     expect(createNodeScreenshotAdapter(output).diagnostics).toBeUndefined();
-    expect(
-      createNodeScreenshotAdapter(output, {
-        dir,
-        failures: false,
-        records: false,
-      }).diagnostics,
-    ).toBeUndefined();
+
+    // Kept to compare the frames of a capture that matched after a retake,
+    // without touching the diagnostics directory.
+    const diagnostics = createNodeScreenshotAdapter(output, {
+      dir,
+      failures: false,
+      records: false,
+    }).diagnostics!;
+    const storyDir = path.join(dir, 'failures', 'button--primary');
+    await fs.mkdir(storyDir, { recursive: true });
+    await fs.writeFile(path.join(storyDir, 'report.md'), '# earlier');
+
+    await expect(diagnostics.prepare(story)).resolves.toBe(false);
+    await expect(
+      diagnostics.write({} as Page, story, [
+        { name: 'report.md', content: '# report', encoding: 'utf8' },
+      ]),
+    ).rejects.toThrow('Failure diagnostics are turned off.');
+    await expect(
+      fs.readFile(path.join(storyDir, 'report.md'), 'utf8'),
+    ).resolves.toBe('# earlier');
   });
 
   test('should write the files of a story under failures, and remove them when the story is captured again', async () => {

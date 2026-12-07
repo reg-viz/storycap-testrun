@@ -2,6 +2,7 @@ import {
   createScreenshotFunction,
   describeStory,
   extendResourceTimingBuffer,
+  inspectCapture,
   inspectCapturePage,
   inspectPage,
   type DefaultStabilityTimeout,
@@ -405,6 +406,9 @@ export const createBrowserScreenshotAdapter = ({
     getParameters: (_, context) =>
       context.story.parameters?.['screenshot'] ?? {},
 
+    getParameterKeys: (_, context) =>
+      Object.keys(context.story.parameters ?? {}),
+
     // In `afterEach` this is the state of the current attempt: Vitest resets it
     // before each retry, so a story that passes on retry is still captured.
     hasFailed: (context) => context.task.result?.state === 'fail',
@@ -441,6 +445,8 @@ export const createBrowserScreenshotAdapter = ({
 
     waitForLoadingResources: (_page, options) =>
       waitForLoadingResources(options),
+
+    inspectCapture: () => inspectCapture(),
 
     takeScreenshot: async (_page, filepath, options) => {
       return commands.__storycap_takeScreenshot(filepath, {

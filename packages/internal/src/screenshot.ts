@@ -1,5 +1,9 @@
 import type { CaptureRecorder, CaptureRecordsAdapter } from './capture-record';
-import { createCaptureRecorder } from './capture-record';
+import {
+  createCaptureRecorder,
+  imageState,
+  normalizeUrl,
+} from './capture-record';
 import type { ScreenshotContext } from './context';
 import type { ScreenshotWarning } from './diagnostics';
 import {
@@ -23,8 +27,10 @@ import {
   renderFailureDiagnosticsMarkdown,
   summarizeFailureDiagnostics,
 } from './failure-diagnostics';
+import { describeRegion } from './format';
 import type { ScreenshotHook } from './hook';
 import { createHookProcessor } from './hook';
+import type { CaptureContent } from './inspect-capture';
 import type {
   FrameComparison,
   InspectPageRequest,
@@ -44,6 +50,9 @@ import {
   describeSetting,
   describeStory,
   findMisspelledParameterName,
+  isMisspelledParametersKey,
+  SCREENSHOT_PARAMETERS_KEY,
+  STRICT_SCREENSHOT_CHECK_NAMES,
   validateFlakinessRetries,
   validateNetworkOptions,
   validateScreenshotParameters,
@@ -506,6 +515,15 @@ export type ScreenshotAdapter<
   ) => Promise<ScreenshotParameters> | ScreenshotParameters;
 
   /**
+   * Returns the keys of the story's whole `parameters` object, to report a
+   * key that misspells `screenshot`. Without it, they are not checked.
+   */
+  getParameterKeys?: (
+    page: Page,
+    context: TContext,
+  ) => Promise<string[]> | string[];
+
+  /**
    * Resolves absolute filepath for screenshot output
    */
   resolveFilepath: (context: SContext) => Promise<string>;
@@ -652,6 +670,9 @@ export type ScreenshotAdapter<
    * after `delay` and before the preCapture hooks while
    * `flakiness.network.enabled`, because an element that mounts after
    * `waitForStable` returns starts its requests too late for that wait.
+   * Also called with a `timeout` of 0 only to list them: after the
+   * preCapture hooks while `flakiness.network.enabled` is `false`, for the
+   * `unloadedResource` check, and when a capture fails, for its diagnostics.
    */
   waitForLoadingResources?: (
     page: Page,
@@ -659,8 +680,17 @@ export type ScreenshotAdapter<
   ) => Promise<string[]>;
 
   /**
+   * Runs `inspectCapture` in the page. Without it, a capture is not checked
+   * for an empty render or for images and fonts that failed to load.
+   */
+  inspectCapture?: (page: Page) => Promise<CaptureContent>;
+
+  /**
    * Diagnoses a capture that fails because its page does not settle or its
    * retakes never match. Without it, such a failure is reported as before.
+   * Its `inspectPage` and `encodeFrame` also locate what differed in a
+   * capture that matched only after a retake, whether or not `prepare`
+   * turns diagnosing failures on.
    */
   diagnostics?: FailureDiagnosticsAdapter<Page, SContext>;
 
@@ -755,6 +785,96 @@ const misspelledKeyMessage = ({
   suggestion: string;
 }): string =>
   `The \`screenshot.${key}\` parameter in ${describeStory(context)} is not one storycap reads, so it was ignored. Did you mean \`${suggestion}\`?${turnOffHint('misspelledKey')}`;
+
+/**
+ * Describes a key of the story's `parameters` that misspells `screenshot`,
+ * whose settings storycap never sees.
+ */
+const misspelledParametersKeyMessage = ({
+  context,
+  key,
+}: {
+  context: ScreenshotContext;
+  key: string;
+}): string =>
+  `The \`parameters.${key}\` key in ${describeStory(context)} is not one storycap reads, so the settings under it were ignored. Did you mean \`parameters.${SCREENSHOT_PARAMETERS_KEY}\`?${turnOffHint('misspelledKey')}`;
+
+const MAX_LISTED_IN_WARNING = 5;
+
+/**
+ * Joins the first items, and counts the rest of `total`, which may be more
+ * than `items` holds when the list was already cut
+ */
+const listForWarning = (items: string[], total = items.length): string => {
+  const listed = items.slice(0, MAX_LISTED_IN_WARNING);
+  return total > listed.length
+    ? `${listed.join(', ')} and ${total - listed.length} more`
+    : listed.join(', ');
+};
+
+const countOf = (count: number, singular: string, plural: string): string =>
+  `${count} ${count === 1 ? singular : plural}`;
+
+/**
+ * Describes a capture of a page in which nothing was visible
+ */
+const emptyRenderMessage = ({
+  context,
+  root,
+  elements,
+}: {
+  context: ScreenshotContext;
+  root: string;
+  elements: number;
+}): string =>
+  `The page of ${describeStory(context)} showed nothing visible when it was captured: \`${root}\` ${elements === 0 ? 'holds no element' : `holds ${countOf(elements, 'element', 'elements')}, but none shows anything (each has no size, is hidden, or has nothing but transparent paint)`}, so the image shows only the background. If the story should show something, look for data it is still waiting for or an error it caught.${turnOffHint('emptyRender')}`;
+
+/**
+ * Describes a capture taken with images or web fonts still loading or failed
+ */
+const unloadedResourceMessage = ({
+  context,
+  loading,
+  failed,
+  network,
+}: {
+  context: ScreenshotContext;
+  loading: string[];
+  failed: string[];
+  network: { enabled: boolean; timeout: number };
+}): string => {
+  const parts = [
+    ...(loading.length > 0
+      ? [
+          `${countOf(loading.length, 'image or font', 'images or fonts')} still loading ${network.enabled ? `after \`flakiness.network.timeout\` (${network.timeout} ms)` : 'and not waited for, since `flakiness.network.enabled` is `false`'}: ${listForWarning(loading)}`,
+        ]
+      : []),
+    ...(failed.length > 0
+      ? [
+          `${countOf(failed.length, 'image or font', 'images or fonts')} that failed to load: ${listForWarning(failed)}`,
+        ]
+      : []),
+  ];
+  return `The capture of ${describeStory(context)} was taken with ${parts.join(', and ')}, so the image may show them missing or text in a fallback font. Serve a response for each URL, fix it, or mock it in the story.${turnOffHint('unloadedResource')}`;
+};
+
+/**
+ * Describes a capture in which two consecutive takes differed before two
+ * matched, with where they differed when the frames were compared
+ */
+const flakyCaptureMessage = ({
+  context,
+  comparison,
+}: {
+  context: ScreenshotContext;
+  comparison: FrameComparison | null;
+}): string => {
+  const where =
+    comparison == null || comparison.regions.length === 0
+      ? ''
+      : ` in ${countOf(comparison.regionCount, 'region', 'regions')}: ${listForWarning(comparison.regions.map(describeRegion), comparison.regionCount)}`;
+  return `The capture of ${describeStory(context)} passed only after a retake: two consecutive captures differed${where} before two matched, so another run may capture a different state. Make what is shown there the same in every capture (fixed data, a fixed date, no random values, no animation), wait for its final state in the play function, or hide it with the \`screenshot.mask\` parameter.${turnOffHint('flakyCapture')}`;
+};
 
 /**
  * A `flakiness` group (`metrics` or `retake`) as used for one story. Each key
@@ -858,6 +978,13 @@ const DIAGNOSTICS_MINIMUM_TIME = 500;
 const DIAGNOSTICS_WORK_TIME = 400;
 // Kept from the comparison's budget for writing the files.
 const DIAGNOSTICS_WRITE_TIME = 200;
+
+// How long the page may take to answer the check of a passed capture.
+const CAPTURE_CHECK_TIMEOUT = 1000;
+// How long locating the elements where two takes of a passed capture differed
+// may take, and how long past that the comparison may take to answer.
+const RETAKE_COMPARE_BUDGET = 1000;
+const RETAKE_COMPARE_GRACE = 500;
 
 /**
  * Runs one capture step like `runUntilAborted`, with a signal that also
@@ -965,7 +1092,6 @@ export const createScreenshotFunction = <
       isValidMaskColor,
       isValidSelector,
       countElements,
-      warn,
       removeScreenshot,
     } = adapter;
     await validateScreenshotParameters({
@@ -1017,7 +1143,7 @@ export const createScreenshotFunction = <
       if (params.checks?.[check] === false) {
         return;
       }
-      if (await isStrict()) {
+      if (STRICT_SCREENSHOT_CHECK_NAMES.includes(check) && (await isStrict())) {
         throw new ScreenshotCheckError(
           `${message} Strict mode (the \`strict\` option or ${STRICT_ENVIRONMENT_VARIABLE}) turns this warning into a failure.`,
         );
@@ -1037,6 +1163,14 @@ export const createScreenshotFunction = <
           misspelledKeyMessage({ context: ctx, key, suggestion }),
         );
       }
+    }
+    const parameterKeys =
+      (await adapter.getParameterKeys?.(page, context)) ?? [];
+    for (const key of parameterKeys.filter(isMisspelledParametersKey)) {
+      await report(
+        'misspelledKey',
+        misspelledParametersKeyMessage({ context: ctx, key }),
+      );
     }
 
     const flakiness = mergeFlakinessParameters(
@@ -1191,6 +1325,131 @@ export const createScreenshotFunction = <
     };
 
     const { diagnostics } = adapter;
+    const checks = (check: ScreenshotCheckName): boolean =>
+      params.checks?.[check] !== false;
+
+    // Reads what the checks of a passed capture report: whether the page
+    // shows anything, and the images and fonts still loading (`loading`, or
+    // listed now when `null`) or failed. Resolves `null` when no check needs
+    // it or the page cannot be read, since a check never fails a capture.
+    const inspectContent = async (
+      loading: string[] | null,
+    ): Promise<{
+      empty: CaptureContent['empty'];
+      failed: string[];
+      loading: string[];
+    } | null> => {
+      if (!checks('emptyRender') && !checks('unloadedResource')) {
+        return null;
+      }
+      const { inspectCapture } = adapter;
+      try {
+        const [content, listed] = await Promise.all([
+          inspectCapture == null
+            ? null
+            : runWithinTimeLimit({
+                run: () => inspectCapture(page),
+                timeout: CAPTURE_CHECK_TIMEOUT,
+                signal,
+                onTimeout: () =>
+                  new Error(
+                    `The page did not answer within ${CAPTURE_CHECK_TIMEOUT} ms`,
+                  ),
+              }),
+          loading ?? (checks('unloadedResource') ? listLoadingResources() : []),
+        ]);
+        // Shortened as capture records shorten them: without the page's
+        // origin, whose port differs between the projects of one run, the
+        // same warning of each project is listed once.
+        const url = (value: string) =>
+          normalizeUrl(value, content?.origin ?? '');
+        const failed = [
+          ...(content?.images ?? [])
+            .filter((image) => imageState(image) === 'broken')
+            .map((image) => url(image.url)),
+          ...(content?.fonts ?? [])
+            .filter((font) => font.status === 'error')
+            .map((font) => `font "${font.family}"`),
+        ];
+        return {
+          empty: content?.empty ?? null,
+          failed: [...new Set(failed)],
+          loading: (listed ?? []).map(url),
+        };
+      } catch (error) {
+        if (signal?.aborted) {
+          throw error;
+        }
+        console.error(
+          `Could not check the capture of ${describeStory(ctx)} for an empty page or images and fonts not loaded:`,
+          error,
+        );
+        // What the wait before preCapture found still loading is reported
+        // anyway, as it was before this check read the page.
+        return loading == null || loading.length === 0
+          ? null
+          : {
+              empty: null,
+              failed: [],
+              loading: loading.map((value) => normalizeUrl(value, '')),
+            };
+      }
+    };
+
+    // Locates where two takes of a capture that matched only after a retake
+    // differed, or resolves `null` when they cannot be compared in the time
+    // left before the test runner's timeout.
+    const compareRetakenFrames = async ({
+      frames: pair,
+      type,
+      scale,
+      fullPage,
+    }: {
+      frames: unknown[];
+      type: ScreenshotImageType;
+      scale: 'css' | 'device';
+      fullPage: boolean;
+    }): Promise<FrameComparison | null> => {
+      if (diagnostics == null || pair.length < 2) {
+        return null;
+      }
+      const { runnerTimeout } = adapter.getDefaultStabilityTimeout();
+      const left =
+        runnerTimeout == null
+          ? Number.POSITIVE_INFINITY
+          : calledAt +
+            runnerTimeout -
+            DIAGNOSTICS_RUNNER_MARGIN -
+            performance.now();
+      const budget = Math.floor(
+        Math.min(RETAKE_COMPARE_BUDGET, left - RETAKE_COMPARE_GRACE),
+      );
+      if (budget < DIAGNOSTICS_WRITE_TIME) {
+        return null;
+      }
+      try {
+        const comparison = await runWithinTimeLimit({
+          run: () =>
+            diagnostics.inspectPage(page, {
+              type: 'compare',
+              frames: pair.map((frame) => diagnostics.encodeFrame(frame)),
+              mime: `image/${type}`,
+              scale,
+              fullPage,
+              budget,
+            }),
+          timeout: budget + RETAKE_COMPARE_GRACE,
+          signal,
+          onTimeout: () => new Error('The frames were not compared in time'),
+        });
+        return comparison as FrameComparison;
+      } catch (error) {
+        if (signal?.aborted) {
+          throw error;
+        }
+        return null;
+      }
+    };
 
     // Watches the page after a failure, writes what it saw, and returns the
     // summary to append to the error, or `''` when nothing was written.
@@ -1472,6 +1731,9 @@ export const createScreenshotFunction = <
     ]);
     let prepared: Promise<void> = Promise.resolve();
     let failed = false;
+    // Reported once the postCapture and teardown hooks have passed too, so
+    // that a story that fails reports none of them.
+    const warnings: [ScreenshotCheckName, string][] = [];
 
     try {
       // Runs before the hooks so that mask positions and user hooks read the
@@ -1534,6 +1796,10 @@ export const createScreenshotFunction = <
         recorder.time('delay', delayStart);
       }
 
+      // Images and fonts still loading when the capture is taken, or `null`
+      // when they are listed only right before it
+      let stillLoading: string[] | null = null;
+
       // After `delay`, which does not count against the timeout, and before
       // preCapture, whose masks are placed for the layout as it is then.
       const { waitForLoadingResources } = adapter;
@@ -1578,17 +1844,14 @@ export const createScreenshotFunction = <
               (await diagnose({ name: 'StabilityTimeoutError', message })),
           );
         }
-        if (loading.length > 0) {
-          const message = `[storycap-testrun] "${ctx.id}" was captured with ${loading.length} image(s) or font(s) still loading after \`flakiness.network.timeout\` (${flakiness.network.timeout} ms): ${loading.join(', ')}`;
-          if (warn != null) {
-            await warn(message);
-          } else {
-            console.warn(message);
-          }
-        }
+        stillLoading = loading;
       }
 
       await step(() => processor.preCapture(page, ctx));
+
+      // Read before the takes, so that it describes the page they show; it
+      // is reported only once the capture has passed.
+      const content = await inspectContent(stillLoading);
 
       // Read from the output path: the temporary path a take may write to
       // ends in `.tmp`.
@@ -1603,8 +1866,11 @@ export const createScreenshotFunction = <
         ...(params.scale != null && { scale: params.scale }),
       };
 
-      // The last two takes, which differ when the retakes never match
+      // The last three takes: the last two differ when the retakes never
+      // match, and the two before the last differ when they matched only
+      // after a retake.
       let frames: unknown[] = [];
+      let takes = 0;
       const retake = (path: string) =>
         retakeScreenshotIfNeeded(
           async () => {
@@ -1615,7 +1881,8 @@ export const createScreenshotFunction = <
               viewport: params.viewport,
             });
             recorder.countCapture(takeStart);
-            frames = [...frames.slice(-1), data];
+            frames = [...frames.slice(-2), data];
+            takes += 1;
             return data;
           },
           adapter.createHash,
@@ -1674,6 +1941,42 @@ export const createScreenshotFunction = <
       // Before the postCapture hooks, which may change the page.
       await recorder.readPage();
 
+      if (content?.empty != null) {
+        warnings.push([
+          'emptyRender',
+          emptyRenderMessage({ context: ctx, ...content.empty }),
+        ]);
+      }
+      const loading = content?.loading ?? [];
+      const failedToLoad = content?.failed ?? [];
+      if (loading.length > 0 || failedToLoad.length > 0) {
+        warnings.push([
+          'unloadedResource',
+          unloadedResourceMessage({
+            context: ctx,
+            loading,
+            failed: failedToLoad,
+            network: flakiness.network,
+          }),
+        ]);
+      }
+      // Two takes match at once; more mean that two consecutive ones differed.
+      // Compared before the postCapture hooks, which may change the page.
+      if (flakiness.retake.enabled && takes > 2 && checks('flakyCapture')) {
+        warnings.push([
+          'flakyCapture',
+          flakyCaptureMessage({
+            context: ctx,
+            comparison: await compareRetakenFrames({
+              frames: frames.slice(-3, -1),
+              type,
+              scale: imageOptions.scale,
+              fullPage: imageOptions.fullPage !== false,
+            }),
+          }),
+        ]);
+      }
+
       await step(() => processor.postCapture(page, ctx, filepath));
     } catch (error) {
       failed = true;
@@ -1710,6 +2013,20 @@ export const createScreenshotFunction = <
         await adapter.cleanupCapture?.(page, ctx);
       }
       await tornDown;
+    }
+    // An abort during the teardown hooks means the story failed on its
+    // timeout. These checks never throw in strict mode, so a warning that
+    // cannot be sent must not fail a capture whose image is written.
+    if (signal?.aborted) {
+      return;
+    }
+    for (const [check, message] of warnings) {
+      await report(check, message).catch((error: unknown) => {
+        console.error(
+          `Could not report a warning for ${describeStory(ctx)}:`,
+          error,
+        );
+      });
     }
   };
 

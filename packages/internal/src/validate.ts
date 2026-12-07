@@ -95,18 +95,32 @@ const MAX_VIEWPORT_DIMENSION = 10_000_000;
 
 /**
  * Checks that report a capture which passed but may be wrong. Each one warns
- * by default, fails in strict mode, and can be turned off per story with
- * `parameters.screenshot.checks`.
+ * and can be turned off per story with `parameters.screenshot.checks`. Those
+ * in `STRICT_SCREENSHOT_CHECK_NAMES` also fail the story in strict mode.
  */
 export const SCREENSHOT_CHECK_NAMES = [
   'unmatchedSelector',
   'misspelledKey',
+  'emptyRender',
+  'unloadedResource',
+  'flakyCapture',
 ] as const;
 
 /**
  * Name of a check under `parameters.screenshot.checks`
  */
 export type ScreenshotCheckName = (typeof SCREENSHOT_CHECK_NAMES)[number];
+
+/**
+ * Checks of the story's configuration, which strict mode turns into failures.
+ * They find the same thing on every run. The other checks report a suspicious
+ * result that depends on timing or on what the story means to show, so they
+ * only ever warn: failing on them would make the run itself flaky.
+ */
+export const STRICT_SCREENSHOT_CHECK_NAMES: readonly ScreenshotCheckName[] = [
+  'unmatchedSelector',
+  'misspelledKey',
+];
 
 /**
  * Keys of `parameters.screenshot` that storycap reads. A key close to one of
@@ -174,6 +188,21 @@ export const findMisspelledParameterName = (key: string): string | null => {
   }
   return best?.name ?? null;
 };
+
+/**
+ * The key of a story's `parameters` that storycap reads
+ */
+export const SCREENSHOT_PARAMETERS_KEY = 'screenshot';
+
+/**
+ * Returns whether a key of a story's `parameters` misspells `screenshot`: it
+ * differs only in case or by one character, as `screenShot` and
+ * `screenshots` do. Storybook and its addons own the other keys, so nothing
+ * further from `screenshot` is reported.
+ */
+export const isMisspelledParametersKey = (key: string): boolean =>
+  key !== SCREENSHOT_PARAMETERS_KEY &&
+  editDistance(key.toLowerCase(), SCREENSHOT_PARAMETERS_KEY) <= 1;
 
 /**
  * Checks of values that only the page can parse. A check that is not given
