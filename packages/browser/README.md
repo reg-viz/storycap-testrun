@@ -1016,7 +1016,7 @@ The diagnostics directory sits outside `__screenshots__`, so reg-suit compares o
 
 Given a failed run:
 
-1. Read the log of the failed job: `gh run view <run-id> --log-failed`. Each failed story's error names the story, as in `"Timer" (example-feed--timer)`, what failed, and what to change. [Acting on a failed capture](#acting-on-a-failed-capture) lists the errors and their usual fixes. A failed story leaves no image at its output path, and an image an earlier run left there is removed, so reg-suit reports the story as deleted rather than comparing an outdated image. When the page did not settle or the retakes never matched, the error ends with the path of a report on the CI machine; in the artifact, the same file is at the part of the path after `__storycap_diagnostics__/`.
+1. Read the log of the failed job: `gh run view <run-id> --log-failed`. Each failed story's error names the story, as in `"Timer" (example-feed--timer)`, what failed, and what to change. [Acting on a failed capture](#acting-on-a-failed-capture) lists the errors and their usual fixes. A story whose capture fails usually leaves no image at its output path, so reg-suit reports it as deleted rather than comparing an outdated image; that subsection names the exceptions. When the page did not settle or the retakes never matched, the error ends with the path of a report on the CI machine; in the artifact, the same file is at the part of the path after `__storycap_diagnostics__/`.
 2. Download the artifact: `gh run download <run-id> --name storycap-diagnostics-1 --dir storycap-diagnostics`, with the run attempt in place of `1`. It holds the reports of failed captures under `failures/` and the warnings of the run in `warnings.json`, which also lists the warnings of a run that passed (see [Where storycap reports](#where-storycap-reports)).
 3. Run the story locally, with the story's file and `-t` with its name: `npx vitest run --project storybook src/Feed.stories.tsx -t "Timer"`. If it fails, fix it and run the command again until it passes. If it passes locally but failed in CI, or its image differs between runs, [capture it repeatedly](#repeating-a-capture-to-find-a-flake), or [compare the records](#comparing-two-runs) of the failed run and a re-run of it.
 
@@ -1052,7 +1052,7 @@ What the checks of a capture that looks wrong look at, all read right before the
 
 ### Acting on a failed capture
 
-A story whose capture fails leaves no image at its output path, and the image an earlier run left there is removed (a story with `skip: true` keeps it). Read the error, not the image.
+A story whose capture fails leaves no image at its output path, and the image an earlier run left there is removed (a story with `skip: true` keeps it). The verified image stays when a `postCapture` or `teardown` hook throws after it was saved, or when the Vitest hook times out while it is being moved. The errors `the storycap Vitest plugin is not registered` and `its test runs concurrently` below are raised before the capture starts, and leave the output path as it was. Read the error, not the image.
 
 These are the usual errors that fail a story, and the usual fix for each. Each message names the story and what to change.
 

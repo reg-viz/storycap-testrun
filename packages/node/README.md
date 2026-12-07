@@ -558,7 +558,7 @@ The diagnostics directory sits outside `__screenshots__`, so reg-suit compares o
 
 Given a failed run:
 
-1. Read the log of the failed job: `gh run view <run-id> --log-failed`. Each failed story's error names the story, as in `"Timer" (example-feed--timer)`, what failed, and what to change. [Acting on a failed capture](#acting-on-a-failed-capture) lists the errors and their usual fixes. A failed story leaves no image at its output path, and an image an earlier run left there is removed, so reg-suit reports the story as deleted rather than comparing an outdated image. The warnings of the run are in the log too, each prefixed with `[storycap-testrun]`. When the page did not settle or the retakes never matched, the error ends with the path of a report on the CI machine; in the artifact, the same file is at the part of the path after `__storycap_diagnostics__/`.
+1. Read the log of the failed job: `gh run view <run-id> --log-failed`. Each failed story's error names the story, as in `"Timer" (example-feed--timer)`, what failed, and what to change. [Acting on a failed capture](#acting-on-a-failed-capture) lists the errors and their usual fixes. A story whose capture fails usually leaves no image at its output path, so reg-suit reports it as deleted rather than comparing an outdated image; that subsection names the exceptions. The warnings of the run are in the log too, each prefixed with `[storycap-testrun]`. When the page did not settle or the retakes never matched, the error ends with the path of a report on the CI machine; in the artifact, the same file is at the part of the path after `__storycap_diagnostics__/`.
 2. Download the artifact: `gh run download <run-id> --name storycap-diagnostics-1 --dir storycap-diagnostics`, with the run attempt in place of `1`. The reports of failed captures are under `failures/`.
 3. Run the story's file locally against a running Storybook: `npx test-storybook src/Feed.stories.tsx`, with `--url` when Storybook is not at `http://127.0.0.1:6006`. The test-runner takes the paths of story files but has no option to pick one story of a file by name. If a story fails, fix it and run the command again until it passes; with a static build of Storybook, build it again first. If it passes locally but failed in CI, [compare the records](#comparing-two-runs) of the failed run and a re-run of it. Capturing a story repeatedly to find a flake is available only in `@storycap-testrun/browser`.
 
@@ -588,7 +588,7 @@ What the checks of a capture that looks wrong look at, all read right before the
 
 ### Acting on a failed capture
 
-A story whose capture fails leaves no image at its output path, and the image an earlier run left there is removed (a story with `skip: true` keeps it). Read the error, not the image.
+A story whose capture fails leaves no image at its output path, and the image an earlier run left there is removed (a story with `skip: true` keeps it). A `postCapture` or `teardown` hook that throws fails the story after its verified image was saved, and that image stays. Read the error, not the image.
 
 These are the usual errors that fail a story, and the usual fix for each. Each message names the story and what to change.
 
