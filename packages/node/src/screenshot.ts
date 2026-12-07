@@ -5,6 +5,7 @@ import { getStoryContext } from '@storybook/test-runner';
 import {
   createScreenshotFunction,
   resolveScreenshotFilepath,
+  STRICT_ENVIRONMENT_VARIABLE,
   type ScreenshotAdapter,
   type ScreenshotOutputOptions,
 } from '@storycap-testrun/internal';
@@ -15,6 +16,19 @@ import { createMaskingHook } from './hooks/masking';
 import { createRemovalHook } from './hooks/removal';
 import type { NodeScreenshotOptions } from './options';
 import { waitForLoadingResources, waitForStable } from './wait-for-stable';
+
+// Jest loads this module once per test file, so a message repeats at most
+// once per story file rather than once per run.
+const warned = new Set<string>();
+
+/**
+ * Prints a warning on stderr. Jest prints a `console.warn` from a test with a
+ * code frame of the calling line, which for this package is a whole minified
+ * bundle line.
+ */
+const printWarning = (message: string): void => {
+  process.stderr.write(`[storycap-testrun] ${message}\n`);
+};
 
 /**
  * Creates screenshot adapter for Node.js environment with Storybook test-runner integration
@@ -122,6 +136,18 @@ export const createNodeScreenshotAdapter = (
     createAnimationsHook,
     createRemovalHook,
     createMaskingHook,
+
+    countElements: (page, selector) =>
+      page.evaluate((s) => document.querySelectorAll(s).length, selector),
+
+    reportWarning: ({ message }) => {
+      if (!warned.has(message)) {
+        warned.add(message);
+        printWarning(message);
+      }
+    },
+
+    readStrictEnvironment: () => process.env[STRICT_ENVIRONMENT_VARIABLE],
   };
 };
 

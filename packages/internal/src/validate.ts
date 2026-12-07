@@ -94,6 +94,88 @@ const TIME_LIMIT_EXPECTED = 'a number of milliseconds, more than 0';
 const MAX_VIEWPORT_DIMENSION = 10_000_000;
 
 /**
+ * Checks that report a capture which passed but may be wrong. Each one warns
+ * by default, fails in strict mode, and can be turned off per story with
+ * `parameters.screenshot.checks`.
+ */
+export const SCREENSHOT_CHECK_NAMES = [
+  'unmatchedSelector',
+  'misspelledKey',
+] as const;
+
+/**
+ * Name of a check under `parameters.screenshot.checks`
+ */
+export type ScreenshotCheckName = (typeof SCREENSHOT_CHECK_NAMES)[number];
+
+/**
+ * Keys of `parameters.screenshot` that storycap reads. A key close to one of
+ * these is reported as a misspelling.
+ */
+export const SCREENSHOT_PARAMETER_NAMES: readonly string[] = [
+  'skip',
+  'delay',
+  'mask',
+  'remove',
+  'fullPage',
+  'omitBackground',
+  'scale',
+  'viewport',
+  'flakiness',
+  'checks',
+];
+
+/**
+ * Optimal string alignment distance: insertions, deletions, substitutions and
+ * swaps of two adjacent characters each count as one edit.
+ */
+const editDistance = (a: string, b: string): number => {
+  const rows = Array.from({ length: a.length + 1 }, (_, i) =>
+    Array.from({ length: b.length + 1 }, (_, j) =>
+      i === 0 ? j : j === 0 ? i : 0,
+    ),
+  );
+  const at = (i: number, j: number): number => rows[i]![j]!;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let distance = Math.min(
+        at(i - 1, j) + 1,
+        at(i, j - 1) + 1,
+        at(i - 1, j - 1) + cost,
+      );
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        distance = Math.min(distance, at(i - 2, j - 2) + 1);
+      }
+      rows[i]![j] = distance;
+    }
+  }
+  return at(a.length, b.length);
+};
+
+/**
+ * Returns the parameter `key` most likely misspells, or `null` when it is a
+ * parameter itself or far from every one. Other unknown keys are left alone,
+ * since custom hooks may read their own keys from `parameters.screenshot`.
+ * Keys under four characters are never matched, so a short custom key such as
+ * `max` is not taken for `mask`.
+ */
+export const findMisspelledParameterName = (key: string): string | null => {
+  if (SCREENSHOT_PARAMETER_NAMES.includes(key) || key.length < 4) {
+    return null;
+  }
+  let best: { name: string; distance: number } | null = null;
+  for (const name of SCREENSHOT_PARAMETER_NAMES) {
+    const distance = editDistance(key.toLowerCase(), name.toLowerCase());
+    const allowed = name.length >= 8 ? 2 : 1;
+    if (distance <= allowed && (best == null || distance < best.distance)) {
+      best = { name, distance };
+    }
+  }
+  return best?.name ?? null;
+};
+
+/**
  * Checks of values that only the page can parse. A check that is not given
  * leaves the value checked only for its type.
  */
@@ -175,6 +257,29 @@ export const validateScreenshotParameters = async ({
       expected: "`'css'` or `'device'`",
       value: scale,
     });
+  }
+
+  const { checks } = parameters;
+  if (checks != null) {
+    if (!isPlainObject(checks)) {
+      throw invalidParameter({
+        context,
+        name: 'checks',
+        expected: `an object whose keys are ${SCREENSHOT_CHECK_NAMES.map((check) => `\`${check}\``).join(', ')}`,
+        value: checks,
+      });
+    }
+    for (const [check, value] of Object.entries(checks)) {
+      if (!(SCREENSHOT_CHECK_NAMES as readonly string[]).includes(check)) {
+        throw invalidParameter({
+          context,
+          name: 'checks',
+          expected: `one of ${SCREENSHOT_CHECK_NAMES.map((name) => `\`${name}\``).join(', ')} as a key`,
+          value: check,
+        });
+      }
+      assertBoolean(`checks.${check}`, value);
+    }
   }
 
   const assertValidSelector = async (

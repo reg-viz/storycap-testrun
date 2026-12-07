@@ -2,7 +2,8 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
-import storycap from './index';
+import type { Reporter } from 'vitest/node';
+import storycap, { WARNINGS_FILENAME } from './index';
 
 type Viewport = { width: number; height: number };
 type Styles = { iframe: string; wrapper: string };
@@ -12,12 +13,25 @@ const getCommands = (options?: Parameters<typeof storycap>[0]) => {
   return plugin.config().test.browser.commands;
 };
 
+// configureVitest registers the diagnostics dir for every later run in this
+// file, so tests that do not read the warnings list keep it out of the
+// repository.
+const unusedDiagnostics = {
+  dir: path.join(os.tmpdir(), 'storycap-test-unused-diagnostics'),
+};
+const stubVitest = (overrides: object = {}) => ({
+  onTestsRerun: () => {},
+  onClose: () => {},
+  config: { reporters: [] },
+  ...overrides,
+});
+
 // The paths written in a run are shared by every plugin instance, as they are
 // across projects, so each test starts a run of its own the way a rerun does.
 const startNewRun = () => {
   const onTestsRerun = vi.fn<(callback: () => void) => void>();
-  (storycap() as any).configureVitest({
-    vitest: { onTestsRerun, onClose: () => {} },
+  (storycap({ diagnostics: unusedDiagnostics }) as any).configureVitest({
+    vitest: stubVitest({ onTestsRerun }),
   });
   onTestsRerun.mock.calls[0]![0]();
 };
@@ -522,8 +536,8 @@ describe('resolveScreenshotFilepath', () => {
 
     test('warns again after a rerun', async () => {
       const onTestsRerun = vi.fn<(cb: () => void) => void>();
-      const plugin = storycap() as any;
-      plugin.configureVitest({ vitest: { onTestsRerun, onClose: () => {} } });
+      const plugin = storycap({ diagnostics: unusedDiagnostics }) as any;
+      plugin.configureVitest({ vitest: stubVitest({ onTestsRerun }) });
       const commands = plugin.config().test.browser.commands;
       const rerun = commandContext('rerun', '/repo/packages/rerun');
 
@@ -692,8 +706,9 @@ describe('resolveScreenshotFilepath', () => {
       const onTestsRerun = vi.fn<(callback: () => void) => void>();
       const plugin = storycap({
         output: { dir: '/out', file: '[displayName].png' },
+        diagnostics: unusedDiagnostics,
       }) as any;
-      plugin.configureVitest({ vitest: { onTestsRerun, onClose: () => {} } });
+      plugin.configureVitest({ vitest: stubVitest({ onTestsRerun }) });
       const commands = plugin.config().test.browser.commands;
 
       await commands.resolveScreenshotFilepath(
@@ -726,8 +741,8 @@ describe('__storycap_warn', () => {
   test('prints each message once per run, across plugin instances', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const onTestsRerun = vi.fn<(cb: () => void) => void>();
-    const plugin = storycap() as any;
-    plugin.configureVitest({ vitest: { onTestsRerun, onClose: () => {} } });
+    const plugin = storycap({ diagnostics: unusedDiagnostics }) as any;
+    plugin.configureVitest({ vitest: stubVitest({ onTestsRerun }) });
     const first = plugin.config().test.browser.commands;
     const second = getCommands();
 
@@ -743,6 +758,191 @@ describe('__storycap_warn', () => {
 
     expect(warn).toHaveBeenCalledTimes(3);
     warn.mockRestore();
+  });
+});
+
+describe('warnings', () => {
+  let dir: string;
+  let otherDir: string;
+
+  const story = {
+    id: 'a--story',
+    name: 'Story',
+    displayName: 'Story',
+    testName: '',
+    file: 'a.stories.ts',
+  };
+  const warning = (message: string) => ({
+    check: 'unmatchedSelector' as const,
+    message,
+    story,
+  });
+
+  const setUp = (diagnosticsDir: string) => {
+    const reporters: Reporter[] = [];
+    const logger = { warn: vi.fn<(...args: unknown[]) => void>() };
+    const vitest = {
+      config: { reporters },
+      logger,
+      onTestsRerun: vi.fn<(cb: () => void) => void>(),
+      onClose: () => {},
+    };
+    const plugin = storycap({ diagnostics: { dir: diagnosticsDir } }) as any;
+    plugin.configureVitest({ vitest });
+    const commands = plugin.config().test.browser.commands;
+    return { vitest, plugin, commands, reporters, logger };
+  };
+
+  const readList = async (diagnosticsDir: string) =>
+    JSON.parse(
+      await fs.readFile(path.join(diagnosticsDir, WARNINGS_FILENAME), 'utf8'),
+    ) as unknown;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-warnings-'));
+    otherDir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-warnings-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(otherDir, { recursive: true, force: true });
+  });
+
+  test('prints one summary at the end of the run and writes the list', async () => {
+    const { commands, reporters, logger } = setUp(dir);
+    const [reporter] = reporters;
+
+    await reporter!.onTestRunStart?.([]);
+    await commands.__storycap_reportWarning({}, warning('first'));
+    await commands.__storycap_reportWarning({}, warning('second'));
+    expect(logger.warn).not.toHaveBeenCalled();
+    await reporter!.onTestRunEnd?.([], [], 'passed');
+
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    const summary = String(logger.warn.mock.calls[0]![0]);
+    expect(summary).toContain('[storycap-testrun] 2 warnings');
+    expect(summary).toContain(path.join(dir, WARNINGS_FILENAME));
+    expect(summary).toContain('- first\n- second');
+    expect(summary).toContain('STORYCAP_STRICT=1');
+    await expect(readList(dir)).resolves.toEqual([
+      warning('first'),
+      warning('second'),
+    ]);
+  });
+
+  test('lists a warning once across projects and adds one reporter', async () => {
+    const reporters: Reporter[] = [];
+    const logger = { warn: vi.fn<(...args: unknown[]) => void>() };
+    const vitest = {
+      config: { reporters },
+      logger,
+      onTestsRerun: vi.fn<(cb: () => void) => void>(),
+      onClose: () => {},
+    };
+    const first = storycap({ diagnostics: { dir } }) as any;
+    const second = storycap({ diagnostics: { dir } }) as any;
+    first.configureVitest({ vitest });
+    second.configureVitest({ vitest });
+
+    expect(reporters).toHaveLength(1);
+
+    await reporters[0]!.onTestRunStart?.([]);
+    await first
+      .config()
+      .test.browser.commands.__storycap_reportWarning({}, warning('same'));
+    await second
+      .config()
+      .test.browser.commands.__storycap_reportWarning({}, warning('same'));
+    await reporters[0]!.onTestRunEnd?.([], [], 'passed');
+
+    expect(String(logger.warn.mock.calls[0]![0])).toContain(
+      '[storycap-testrun] 1 warning,',
+    );
+    await expect(readList(dir)).resolves.toEqual([warning('same')]);
+  });
+
+  test('prints nothing and removes the old list when a run has no warnings', async () => {
+    const { commands, reporters, logger } = setUp(dir);
+    const [reporter] = reporters;
+
+    await reporter!.onTestRunStart?.([]);
+    await commands.__storycap_reportWarning({}, warning('stale'));
+    await reporter!.onTestRunEnd?.([], [], 'passed');
+    logger.warn.mockClear();
+
+    // A watch-mode rerun is a run of its own.
+    await reporter!.onTestRunStart?.([]);
+    await reporter!.onTestRunEnd?.([], [], 'passed');
+
+    expect(logger.warn).not.toHaveBeenCalled();
+    await expect(fs.access(path.join(dir, WARNINGS_FILENAME))).rejects.toThrow(
+      'ENOENT',
+    );
+  });
+
+  test('adds the reporter again when a config change resolves new reporters', async () => {
+    const { vitest, plugin, reporters } = setUp(dir);
+    expect(reporters).toHaveLength(1);
+
+    // Watch mode re-resolves the config on the same Vitest instance.
+    const restarted: Reporter[] = [];
+    vitest.config.reporters = restarted;
+    plugin.configureVitest({ vitest });
+
+    expect(restarted).toHaveLength(1);
+  });
+
+  test('prints the summary and reports, not throws, when the list cannot be written', async () => {
+    const blocker = path.join(dir, 'blocker');
+    await fs.writeFile(blocker, 'x');
+    const { commands, reporters, logger } = setUp(path.join(blocker, 'sub'));
+    const [reporter] = reporters;
+
+    await reporter!.onTestRunStart?.([]);
+    await commands.__storycap_reportWarning({}, warning('kept'));
+    await expect(
+      reporter!.onTestRunEnd?.([], [], 'passed'),
+    ).resolves.toBeUndefined();
+
+    const output = logger.warn.mock.calls.map(([line]) => String(line));
+    expect(output[0]).toContain('[storycap-testrun] 1 warning:\n- kept');
+    expect(output[1]).toContain(
+      `[storycap-testrun] Could not write ${path.join(blocker, 'sub', WARNINGS_FILENAME)}: ENOTDIR`,
+    );
+  });
+
+  test('reports, not throws, when an old list cannot be removed', async () => {
+    const blocker = path.join(dir, 'blocker');
+    await fs.writeFile(blocker, 'x');
+    const { reporters, logger } = setUp(blocker);
+    const [reporter] = reporters;
+
+    await reporter!.onTestRunStart?.([]);
+    await expect(
+      reporter!.onTestRunEnd?.([], [], 'passed'),
+    ).resolves.toBeUndefined();
+
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(String(logger.warn.mock.calls[0]![0])).toContain(
+      `[storycap-testrun] Could not remove ${path.join(blocker, WARNINGS_FILENAME)}: ENOTDIR`,
+    );
+  });
+
+  test('writes each project its own list', async () => {
+    const first = setUp(dir);
+    const second = storycap({ diagnostics: { dir: otherDir } }) as any;
+    second.configureVitest({ vitest: first.vitest });
+    const [reporter] = first.reporters;
+
+    await reporter!.onTestRunStart?.([]);
+    await first.commands.__storycap_reportWarning({}, warning('in first'));
+    await second
+      .config()
+      .test.browser.commands.__storycap_reportWarning({}, warning('in second'));
+    await reporter!.onTestRunEnd?.([], [], 'passed');
+
+    await expect(readList(dir)).resolves.toEqual([warning('in first')]);
+    await expect(readList(otherDir)).resolves.toEqual([warning('in second')]);
   });
 });
 
@@ -833,8 +1033,8 @@ describe('__storycap_moveScreenshot and __storycap_removeScreenshot', () => {
 
   test('removes the temporary files left when the run closes, after the takes in flight', async () => {
     const onClose = vi.fn<(cb: () => Promise<void>) => void>();
-    const plugin = storycap() as any;
-    plugin.configureVitest({ vitest: { onTestsRerun: () => {}, onClose } });
+    const plugin = storycap({ diagnostics: unusedDiagnostics }) as any;
+    plugin.configureVitest({ vitest: stubVitest({ onClose }) });
     const left = path.join(dir, '.storycap-4.tmp');
     const inFlight = path.join(dir, '.storycap-5.tmp');
     const kept = path.join(dir, 'C.png');
@@ -866,4 +1066,21 @@ describe('__storycap_moveScreenshot and __storycap_removeScreenshot', () => {
     await expect(fs.access(inFlight)).rejects.toThrow('ENOENT');
     expect(await fs.readFile(kept, 'utf8')).toBe('previous');
   });
+});
+
+describe('__storycap_readStrictEnvironment', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test.each([undefined, '1', '0'])(
+    'returns STORYCAP_STRICT=%s from the Vitest process',
+    async (value) => {
+      vi.stubEnv('STORYCAP_STRICT', value);
+
+      await expect(
+        getCommands().__storycap_readStrictEnvironment({}),
+      ).resolves.toBe(value);
+    },
+  );
 });

@@ -8,6 +8,15 @@ export class MetricsTimeoutError extends Error {
 }
 
 /**
+ * Thrown in strict mode for what is otherwise a warning
+ */
+export class ScreenshotCheckError extends Error {
+  static {
+    this.prototype.name = 'ScreenshotCheckError';
+  }
+}
+
+/**
  * Thrown when screenshot retake attempts exceed retry limit without getting identical images
  */
 export class RetakeExceededError extends Error {

@@ -1,4 +1,5 @@
 import type { OmitKeyof } from './utility';
+import type { ScreenshotCheckName } from './validate';
 
 /**
  * Configuration for masking elements during screenshot capture
@@ -43,6 +44,14 @@ export type ScreenshotFlakinessParameters = {
 };
 
 /**
+ * Per-story switches for the checks that warn about a capture which passed
+ * but may be wrong. `false` turns a check off for the story.
+ */
+export type ScreenshotChecksConfig = {
+  [Check in ScreenshotCheckName]?: boolean | null;
+};
+
+/**
  * Optional parameters for controlling screenshot behavior
  */
 export type ScreenshotParameters = {
@@ -55,6 +64,7 @@ export type ScreenshotParameters = {
   scale?: 'css' | 'device' | null;
   viewport?: ScreenshotViewportConfig | null;
   flakiness?: ScreenshotFlakinessParameters | null;
+  checks?: ScreenshotChecksConfig | null;
 };
 
 /**
@@ -82,6 +92,7 @@ const defaultScreenshotParameters = {
   scale: null,
   viewport: null,
   flakiness: null,
+  checks: null,
 } satisfies ScreenshotParameters;
 
 /**

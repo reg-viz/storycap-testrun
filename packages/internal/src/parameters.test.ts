@@ -1,6 +1,7 @@
 import { describe, test, expect } from 'vitest';
 import { resolveScreenshotParameters } from './parameters';
 import type { ScreenshotParameters } from './parameters';
+import { SCREENSHOT_PARAMETER_NAMES } from './validate';
 
 describe('resolveScreenshotParameters', () => {
   test('should return default parameters when no input provided', () => {
@@ -16,6 +17,7 @@ describe('resolveScreenshotParameters', () => {
       scale: null,
       viewport: null,
       flakiness: null,
+      checks: null,
     });
   });
 
@@ -36,6 +38,7 @@ describe('resolveScreenshotParameters', () => {
       scale: null,
       viewport: null,
       flakiness: null,
+      checks: null,
     });
   });
 
@@ -108,6 +111,7 @@ describe('resolveScreenshotParameters', () => {
       scale: null,
       viewport: null,
       flakiness: null,
+      checks: null,
     });
   });
 
@@ -126,6 +130,7 @@ describe('resolveScreenshotParameters', () => {
       scale: 'css',
       viewport: null,
       flakiness: null,
+      checks: null,
     });
   });
 
@@ -155,5 +160,15 @@ describe('resolveScreenshotParameters', () => {
       selector: '.custom-selector',
       color: '#00ff00',
     });
+  });
+});
+
+describe('SCREENSHOT_PARAMETER_NAMES', () => {
+  // A parameter missing from the list would be reported as a misspelling of
+  // another name, and fail in strict mode.
+  test('lists every parameter that has a default', () => {
+    expect([...SCREENSHOT_PARAMETER_NAMES].sort()).toEqual(
+      Object.keys(resolveScreenshotParameters()).sort(),
+    );
   });
 });

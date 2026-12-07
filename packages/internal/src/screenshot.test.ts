@@ -4,6 +4,7 @@ import type { ScreenshotContext } from './context';
 import {
   MetricsTimeoutError,
   RetakeExceededError,
+  ScreenshotCheckError,
   StabilityTimeoutError,
 } from './error';
 import type { ScreenshotHook } from './hook';
@@ -47,6 +48,7 @@ describe('resolveScreenshotOptions', () => {
         },
         hooks: [],
         image: { fullPage: true, omitBackground: false, scale: 'device' },
+        strict: false,
       },
     },
     {
@@ -65,6 +67,7 @@ describe('resolveScreenshotOptions', () => {
         },
         hooks: [{ setup: expect.any(Function) }],
         image: { fullPage: true, omitBackground: false, scale: 'device' },
+        strict: false,
       },
     },
     {
@@ -86,6 +89,7 @@ describe('resolveScreenshotOptions', () => {
         },
         hooks: [],
         image: { fullPage: false, omitBackground: false, scale: 'css' },
+        strict: false,
       },
     },
   ])('should resolve options correctly', ({ input, expected }) => {
@@ -1632,11 +1636,15 @@ describe('createScreenshotFunction', () => {
   });
 
   describe('when a mask or remove selector matches nothing', () => {
-    let warn: ReturnType<typeof vi.fn<NonNullable<Adapter['warn']>>>;
+    const unmatchedHint =
+      " If this is intended, set `screenshot.checks.unmatchedSelector` to `false` in the story's parameters.";
+    let warn: ReturnType<typeof vi.fn<NonNullable<Adapter['reportWarning']>>>;
 
     beforeEach(() => {
-      warn = vi.fn<NonNullable<Adapter['warn']>>().mockResolvedValue(undefined);
-      mockAdapter.warn = warn;
+      warn = vi
+        .fn<NonNullable<Adapter['reportWarning']>>()
+        .mockResolvedValue(undefined);
+      mockAdapter.reportWarning = warn;
     });
 
     test('should warn for a mask and still capture', async () => {
@@ -1651,9 +1659,11 @@ describe('createScreenshotFunction', () => {
       await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
 
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn).toHaveBeenCalledWith(
-        'The `screenshot.mask` selector ".typo-mask" in story "test-name" (test-id) matched no element, so nothing was masked.',
-      );
+      expect(warn).toHaveBeenCalledWith({
+        check: 'unmatchedSelector',
+        message: `The \`screenshot.mask\` selector ".typo-mask" in story "test-name" (test-id) matched no element, so nothing was masked.${unmatchedHint}`,
+        story: { id: 'test-id', name: 'test-name', testId: 'context-test' },
+      });
       expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
     });
 
@@ -1686,7 +1696,10 @@ describe('createScreenshotFunction', () => {
       expect(countElements).toHaveBeenCalledTimes(2);
       expect(warn).toHaveBeenCalledTimes(1);
       expect(warn).toHaveBeenCalledWith(
-        'The `screenshot.remove` selector ".typo-remove" in story "test-name" (test-id) matched no element, so nothing was removed.',
+        expect.objectContaining({
+          check: 'unmatchedSelector',
+          message: `The \`screenshot.remove\` selector ".typo-remove" in story "test-name" (test-id) matched no element, so nothing was removed.${unmatchedHint}`,
+        }),
       );
     });
 
@@ -1739,21 +1752,222 @@ describe('createScreenshotFunction', () => {
       ]);
     });
 
-    test('should not count without an adapter warn', async () => {
-      delete mockAdapter.warn;
+    test('should print through warn without an adapter reportWarning', async () => {
+      delete mockAdapter.reportWarning;
+      const print = vi
+        .fn<NonNullable<Adapter['warn']>>()
+        .mockResolvedValue(undefined);
+      mockAdapter.warn = print;
       mockAdapter.getParameters = vi
         .fn<NonNullable<Adapter['getParameters']>>()
         .mockResolvedValue({ mask: '.typo-mask', remove: '.typo-remove' });
-      const countElements = vi
+      mockAdapter.countElements = vi
         .fn<NonNullable<Adapter['countElements']>>()
         .mockReturnValue(0);
-      mockAdapter.countElements = countElements;
 
       const screenshotFn = createScreenshotFunction(mockAdapter);
       await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
 
-      expect(countElements).not.toHaveBeenCalled();
+      expect(print).toHaveBeenCalledTimes(2);
+      expect(print).toHaveBeenCalledWith(
+        expect.stringContaining('".typo-mask"'),
+      );
       expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
+    });
+
+    test('should fail in strict mode without an adapter reportWarning', async () => {
+      delete mockAdapter.reportWarning;
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue({ mask: '.typo-mask' });
+      mockAdapter.countElements = vi
+        .fn<NonNullable<Adapter['countElements']>>()
+        .mockReturnValue(0);
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await expect(
+        screenshotFn({ id: 'page-1' }, { testId: 'test-1' }, { strict: true }),
+      ).rejects.toThrow(ScreenshotCheckError);
+      expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+    });
+
+    test('should not warn when the story turns the check off', async () => {
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue({
+          mask: '.typo-mask',
+          remove: '.typo-remove',
+          checks: { unmatchedSelector: false },
+        });
+      mockAdapter.countElements = vi
+        .fn<NonNullable<Adapter['countElements']>>()
+        .mockReturnValue(0);
+      mockAdapter.readStrictEnvironment = () => '1';
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+      await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+
+      expect(warn).not.toHaveBeenCalled();
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
+    });
+
+    test.each([
+      { option: true, environment: undefined },
+      { option: false, environment: '1' },
+      { option: undefined, environment: 'true' },
+    ])(
+      'should fail in strict mode (option $option, STORYCAP_STRICT $environment) without capturing',
+      async ({ option, environment }) => {
+        mockAdapter.getParameters = vi
+          .fn<NonNullable<Adapter['getParameters']>>()
+          .mockResolvedValue({ mask: '.typo-mask' });
+        mockAdapter.countElements = vi
+          .fn<NonNullable<Adapter['countElements']>>()
+          .mockReturnValue(0);
+        mockAdapter.readStrictEnvironment = () => environment;
+        const cleanupCapture = vi
+          .fn<NonNullable<Adapter['cleanupCapture']>>()
+          .mockResolvedValue(undefined);
+        mockAdapter.cleanupCapture = cleanupCapture;
+
+        const screenshotFn = createScreenshotFunction(mockAdapter);
+        const result = screenshotFn(
+          { id: 'page-1' },
+          { testId: 'test-1' },
+          option == null ? {} : { strict: option },
+        );
+
+        await expect(result).rejects.toThrow(ScreenshotCheckError);
+        await expect(result).rejects.toThrow(
+          `The \`screenshot.mask\` selector ".typo-mask" in story "test-name" (test-id) matched no element, so nothing was masked.${unmatchedHint} Strict mode (the \`strict\` option or STORYCAP_STRICT) turns this warning into a failure.`,
+        );
+        expect(warn).not.toHaveBeenCalled();
+        expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
+        expect(cleanupCapture).toHaveBeenCalled();
+      },
+    );
+
+    test('should only warn when STORYCAP_STRICT turns off the strict option', async () => {
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue({ mask: '.typo-mask' });
+      mockAdapter.countElements = vi
+        .fn<NonNullable<Adapter['countElements']>>()
+        .mockReturnValue(0);
+      mockAdapter.readStrictEnvironment = () => '0';
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+      await screenshotFn(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        { strict: true },
+      );
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
+    });
+  });
+
+  describe('when a parameter name is misspelled', () => {
+    const message = (key: string, suggestion: string) =>
+      `The \`screenshot.${key}\` parameter in story "test-name" (test-id) is not one storycap reads, so it was ignored. Did you mean \`${suggestion}\`? If this is intended, set \`screenshot.checks.misspelledKey\` to \`false\` in the story's parameters.`;
+    let warn: ReturnType<typeof vi.fn<NonNullable<Adapter['reportWarning']>>>;
+
+    beforeEach(() => {
+      warn = vi
+        .fn<NonNullable<Adapter['reportWarning']>>()
+        .mockResolvedValue(undefined);
+      mockAdapter.reportWarning = warn;
+    });
+
+    test('should warn for each misspelled key and still capture', async () => {
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue({
+          skipp: true,
+          fullpage: false,
+          myHookOption: 1,
+        } as ScreenshotParameters);
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+      await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+
+      expect(warn.mock.calls.map(([warning]) => warning.message)).toEqual([
+        message('skipp', 'skip'),
+        message('fullpage', 'fullPage'),
+      ]);
+      expect(warn).toHaveBeenCalledWith(
+        expect.objectContaining({ check: 'misspelledKey' }),
+      );
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
+    });
+
+    test('should fail in strict mode before anything is prepared', async () => {
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue({ skipp: true } as ScreenshotParameters);
+      const prepareCapture = vi
+        .fn<NonNullable<Adapter['prepareCapture']>>()
+        .mockResolvedValue(undefined);
+      mockAdapter.prepareCapture = prepareCapture;
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+
+      await expect(
+        screenshotFn({ id: 'page-1' }, { testId: 'test-1' }, { strict: true }),
+      ).rejects.toThrow(message('skipp', 'skip'));
+      expect(prepareCapture).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    test('should accept every flakiness setting in strict mode', async () => {
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue({
+          flakiness: { timeout: 5000, retake: { retries: 3 } },
+        } as ScreenshotParameters);
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+      await screenshotFn(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        { strict: true },
+      );
+
+      expect(warn).not.toHaveBeenCalled();
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
+    });
+
+    test('should not warn when the story turns the check off', async () => {
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue({
+          skipp: true,
+          checks: { misspelledKey: false },
+        } as ScreenshotParameters);
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+      await screenshotFn(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        { strict: true },
+      );
+
+      expect(warn).not.toHaveBeenCalled();
+      expect(mockAdapter.takeScreenshot).toHaveBeenCalled();
+    });
+
+    test('should not read the environment when nothing is found', async () => {
+      const readStrictEnvironment = vi
+        .fn<NonNullable<Adapter['readStrictEnvironment']>>()
+        .mockReturnValue('1');
+      mockAdapter.readStrictEnvironment = readStrictEnvironment;
+
+      const screenshotFn = createScreenshotFunction(mockAdapter);
+      await screenshotFn({ id: 'page-1' }, { testId: 'test-1' });
+
+      expect(readStrictEnvironment).not.toHaveBeenCalled();
     });
   });
 
