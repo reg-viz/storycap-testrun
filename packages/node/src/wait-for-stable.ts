@@ -5,6 +5,7 @@ import type {
   WaitForStableOptions,
 } from '@storycap-testrun/internal';
 import {
+  readPageMetrics,
   trackRequests,
   waitForStableRequestsAndMetrics,
 } from '@storycap-testrun/internal';
@@ -33,6 +34,20 @@ const memoize = <T>(
   }
   return value;
 };
+
+const isChromium = (page: Page): boolean =>
+  page.context().browser()?.browserType().name() === 'chromium';
+
+const getSession = (page: Page): Promise<CDPSession> =>
+  memoize(sessions, page, () => page.context().newCDPSession(page));
+
+/**
+ * Reads the page metrics by name, or `null` outside Chromium
+ */
+export const readMetrics = async (
+  page: Page,
+): Promise<Record<string, number> | null> =>
+  isChromium(page) ? readPageMetrics(await getSession(page)) : null;
 
 /**
  * Waits up to `timeout` ms for the images and web fonts in the page that are
@@ -75,14 +90,16 @@ export const waitForLoadingResources = async (
  * read: the 500 ms `networkidle` step of the test-runner's page-ready wait
  * runs only after a page load, and the story of that capture rendered before
  * requests were tracked on the page, so it is the only wait for its requests.
+ * `recordPendingRequests` receives the requests still in flight when the wait
+ * ends, for the diagnostics of a failure.
  */
 export const waitForStable = async (
   page: Page,
   context: NodeScreenshotContext,
   { metrics, network, signal }: WaitForStableOptions,
+  recordPendingRequests?: (requests: string[]) => void,
 ): Promise<void> => {
-  const chromium =
-    page.context().browser()?.browserType().name() === 'chromium';
+  const chromium = isChromium(page);
 
   if (metrics.enabled && !chromium) {
     console.warn(
@@ -94,7 +111,11 @@ export const waitForStable = async (
   // waits for requests: a request this story left pending must not hold the
   // next story on the page.
   const clearTracker = async () => {
-    (await trackers.get(page)?.catch(() => null))?.clear();
+    const tracker = await trackers.get(page)?.catch(() => null);
+    if (tracker != null && network.enabled) {
+      recordPendingRequests?.(tracker.getPendingRequests());
+    }
+    tracker?.clear();
   };
 
   const wait = async () => {
@@ -106,9 +127,7 @@ export const waitForStable = async (
     const warn = (message: string) => {
       console.warn(message);
     };
-    const session = await memoize(sessions, page, () =>
-      page.context().newCDPSession(page),
-    );
+    const session = await getSession(page);
     const tracker = network.enabled
       ? await memoize(trackers, page, () => trackRequests(session, warn))
       : null;

@@ -71,6 +71,10 @@ Multi-layer approach:
 
 `flakiness.timeout` bounds the whole wait before the capture (`waitForStable` plus the `waitForLoadingResources` check, not `delay`) and fails the story with `StabilityTimeoutError`. Its default comes from `ScreenshotAdapter.getDefaultStabilityTimeout`, kept below the runner's own timeout: 80% of Vitest's `hookTimeout` in browser, 12 s (80% of the test-runner's 15 s) in node.
 
+### Failure Diagnostics (packages/internal/src/failure-diagnostics.ts, inspect-page.ts)
+
+When a capture fails with `MetricsTimeoutError`, `StabilityTimeoutError` or `RetakeExceededError`, `createScreenshotFunction` watches the page for up to 1 s through `ScreenshotAdapter.diagnostics` (fitted into the runner timeout given as `DefaultStabilityTimeout.runnerTimeout`, so the runner's timeout does not replace the error unless writing the files and restoring the page (teardown hooks, `cleanupCapture`) take longer than the 500 ms kept before it), appends a summary to the error, and writes `report.md`, `report.json` and (retake) the last two frames under `<diagnostics.dir>/failures/`. `inspectPage` runs in the page and must not use anything outside its own body, since the node package passes it to `page.evaluate`. A story's earlier report is removed as soon as `screenshot()` runs for it, before its parameters are read and also when it failed in its test and is not captured.
+
 ## Code Conventions
 
 - **ESM**: `"type": "module"` throughout. Dual ESM+CJS output via tsdown

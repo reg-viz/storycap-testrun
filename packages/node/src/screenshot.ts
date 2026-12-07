@@ -5,9 +5,14 @@ import type { TestContext } from '@storybook/test-runner';
 import { getStoryContext } from '@storybook/test-runner';
 import {
   createScreenshotFunction,
+  DEFAULT_DIAGNOSTICS_DIR,
+  inspectPage,
+  resolveFailureDiagnosticsDir,
   resolveScreenshotFilepath,
   STRICT_ENVIRONMENT_VARIABLE,
+  type FailureDiagnosticsAdapter,
   type ScreenshotAdapter,
+  type ScreenshotDiagnosticsOptions,
   type ScreenshotOutputOptions,
 } from '@storycap-testrun/internal';
 import type { Page, ViewportSize } from 'playwright';
@@ -16,7 +21,11 @@ import { createAnimationsHook } from './hooks/animation';
 import { createMaskingHook } from './hooks/masking';
 import { createRemovalHook } from './hooks/removal';
 import type { NodeScreenshotOptions } from './options';
-import { waitForLoadingResources, waitForStable } from './wait-for-stable';
+import {
+  readMetrics,
+  waitForLoadingResources,
+  waitForStable,
+} from './wait-for-stable';
 
 // Jest loads this module once per test file, so a message repeats at most
 // once per story file rather than once per run.
@@ -32,15 +41,51 @@ const printWarning = (message: string): void => {
 };
 
 /**
- * Creates screenshot adapter for Node.js environment with Storybook test-runner integration
+ * Creates the part of the adapter that diagnoses a failed capture, writing to
+ * `<dir>/failures/<story id>/`
+ */
+const createDiagnosticsAdapter = (
+  dir: string,
+  getPendingRequests: () => string[] | null,
+): FailureDiagnosticsAdapter<Page, NodeScreenshotContext> => {
+  const storyDir = (context: NodeScreenshotContext) =>
+    resolveFailureDiagnosticsDir(dir, [context.id], path);
+  return {
+    prepare: async (context) => {
+      await fs.rm(storyDir(context), { recursive: true, force: true });
+      return true;
+    },
+    inspectPage: (page, request) => page.evaluate(inspectPage, request),
+    readMetrics,
+    getPendingRequests,
+    encodeFrame: (data: Buffer) => data.toString('base64'),
+    write: async (_page, context, files) => {
+      const target = storyDir(context);
+      await fs.mkdir(target, { recursive: true });
+      return Promise.all(
+        files.map(async ({ name, content, encoding }) => {
+          const file = path.join(target, name);
+          await fs.writeFile(file, Buffer.from(content, encoding));
+          return file;
+        }),
+      );
+    },
+  };
+};
+
+/**
+ * Creates screenshot adapter for Node.js environment with Storybook test-runner integration.
+ * Failures are diagnosed only when `diagnostics` is passed with `failures` on.
  * TODO: unit test
  */
 export const createNodeScreenshotAdapter = (
   output: Required<ScreenshotOutputOptions<NodeScreenshotContext>>,
+  diagnostics?: Required<ScreenshotDiagnosticsOptions>,
 ): ScreenshotAdapter<Page, TestContext, NodeScreenshotContext> => {
   // The size to put back after a capture that resized the page. The adapter
   // is created for each capture, so this never carries over between stories.
   let previousViewport: ViewportSize | null = null;
+  let pendingRequests: string[] | null = null;
 
   return {
     createContext: (context) => ({
@@ -74,7 +119,9 @@ export const createNodeScreenshotAdapter = (
     },
 
     waitForStable: async (page, context, options) => {
-      await waitForStable(page, context, options);
+      await waitForStable(page, context, options, (requests) => {
+        pendingRequests = requests;
+      });
     },
 
     waitForLoadingResources,
@@ -163,8 +210,27 @@ export const createNodeScreenshotAdapter = (
     },
 
     readStrictEnvironment: () => process.env[STRICT_ENVIRONMENT_VARIABLE],
+
+    ...(diagnostics?.failures === true && {
+      diagnostics: createDiagnosticsAdapter(
+        diagnostics.dir,
+        () => pendingRequests,
+      ),
+    }),
   };
 };
+
+/**
+ * Resolves the `diagnostics` option of `screenshot()`: failures are recorded
+ * unless it turns them off
+ */
+export const resolveDiagnosticsOptions = (
+  diagnostics: ScreenshotDiagnosticsOptions | undefined,
+): Required<ScreenshotDiagnosticsOptions> => ({
+  // An empty string would resolve to the current directory.
+  dir: path.resolve(diagnostics?.dir || DEFAULT_DIAGNOSTICS_DIR),
+  failures: diagnostics?.failures ?? true,
+});
 
 /**
  * Captures screenshot in Node.js environment using Playwright and Storybook test context
@@ -180,7 +246,10 @@ export const screenshot = async (
     ...options.output,
   };
 
-  const adapter = createNodeScreenshotAdapter(output);
+  const adapter = createNodeScreenshotAdapter(
+    output,
+    resolveDiagnosticsOptions(options.diagnostics),
+  );
   const fn = createScreenshotFunction(adapter);
 
   await fn(page, context, options);

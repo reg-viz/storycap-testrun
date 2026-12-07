@@ -40,7 +40,14 @@ export type CDPSession = {
 
 const SAME_FRAME_THRESHOLD = 3;
 
-const STABLE_METRIC_NAMES = ['Nodes', 'RecalcStyleCount', 'LayoutCount'];
+/**
+ * The page metrics the wait for the page to settle watches
+ */
+export const STABLE_METRIC_NAMES: readonly string[] = [
+  'Nodes',
+  'RecalcStyleCount',
+  'LayoutCount',
+];
 
 /**
  * The fewest readings `waitForStableMetrics` needs to confirm stability, which
@@ -63,6 +70,17 @@ const assertMetricsRetries = (retries: number): void => {
       `\`flakiness.metrics.retries\` must be ${MIN_STABLE_METRICS_RETRIES} or more, got ${retries}. Metrics monitoring needs ${MIN_STABLE_METRICS_RETRIES} readings to confirm that even a static page is stable. To skip metrics monitoring, set \`flakiness.metrics.enabled\` to \`false\`.`,
     );
   }
+};
+
+/**
+ * Reads the page metrics by name
+ */
+export const readPageMetrics = async (
+  session: CDPSession,
+): Promise<Record<string, number>> => {
+  await session.send('Performance.enable');
+  const { metrics } = await session.send('Performance.getMetrics');
+  return Object.fromEntries(metrics.map(({ name, value }) => [name, value]));
 };
 
 /**
@@ -139,6 +157,10 @@ export type RequestTracker = {
    */
   getBlockingRequests: (quietPeriod: number) => string[];
   /**
+   * Returns the URLs of every request in flight, fetch and XHR included
+   */
+  getPendingRequests: () => string[];
+  /**
    * Forgets the requests in flight, so that a request one story left pending
    * does not hold the capture of the next story on the same page
    */
@@ -196,6 +218,7 @@ export const trackRequests = async (
         .filter(({ data }) => !data || !quiet)
         .map(({ url }) => url);
     },
+    getPendingRequests: () => [...pending.values()].map(({ url }) => url),
     clear: () => {
       pending.clear();
     },

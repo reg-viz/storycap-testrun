@@ -17,6 +17,14 @@ export type ScreenshotDiagnosticsOptions = {
    * current working directory. Defaults to `DEFAULT_DIAGNOSTICS_DIR`.
    */
   dir?: string;
+  /**
+   * Records why a capture failed when its page does not settle or its
+   * retakes never match: storycap watches the page for a second, writes what
+   * it saw under `<dir>/failures/`, and puts a summary in the error.
+   * `screenshot()` first removes what an earlier run wrote for the story.
+   * Defaults to `true`.
+   */
+  failures?: boolean;
 };
 
 /**

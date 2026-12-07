@@ -1140,3 +1140,118 @@ describe('__storycap_readStrictEnvironment', () => {
     },
   );
 });
+
+describe('__storycap_prepareDiagnostics and __storycap_writeDiagnostics', () => {
+  let dir: string;
+  const story = {
+    id: 'example--primary',
+    name: 'Primary',
+    file: 'Example.stories.tsx',
+    displayName: 'Primary',
+    testName: '',
+  };
+  const project = (name: string) => ({ project: { name } });
+  const report = (content: string) => ({
+    name: 'report.md',
+    content,
+    encoding: 'utf8',
+  });
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-diagnostics-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  test('writes the files of a story under failures, by project, and resolves their paths', async () => {
+    const commands = getCommands({ diagnostics: { dir } });
+
+    const paths = await commands.__storycap_writeDiagnostics(
+      project('storybook (chromium)'),
+      { ...story, testName: 'has a child' },
+      [
+        report('# report'),
+        {
+          name: 'frame-1.png',
+          content: Buffer.from('png').toString('base64'),
+          encoding: 'base64',
+        },
+      ],
+    );
+
+    const storyDir = path.join(
+      dir,
+      'failures',
+      'storybook (chromium)',
+      'example--primary--has a child',
+    );
+    expect(paths).toEqual([
+      path.join(storyDir, 'report.md'),
+      path.join(storyDir, 'frame-1.png'),
+    ]);
+    await expect(fs.readFile(paths[0], 'utf8')).resolves.toBe('# report');
+    await expect(fs.readFile(paths[1], 'utf8')).resolves.toBe('png');
+  });
+
+  test('removes what an earlier run wrote for the story only, and resolves that failures are diagnosed', async () => {
+    const commands = getCommands({ diagnostics: { dir } });
+    await commands.__storycap_writeDiagnostics(project(''), story, [
+      report('old'),
+    ]);
+    const [other] = await commands.__storycap_writeDiagnostics(
+      project(''),
+      { ...story, id: 'example--secondary' },
+      [report('other')],
+    );
+
+    await expect(
+      commands.__storycap_prepareDiagnostics(project(''), story),
+    ).resolves.toBe(true);
+
+    await expect(
+      fs.access(path.join(dir, 'failures', 'example--primary')),
+    ).rejects.toThrow('ENOENT');
+    await expect(fs.readFile(other, 'utf8')).resolves.toBe('other');
+  });
+
+  test('keeps a story id from the page inside the failures directory', async () => {
+    const commands = getCommands({ diagnostics: { dir } });
+
+    const [file] = await commands.__storycap_writeDiagnostics(
+      project('../..'),
+      { ...story, id: '../../escape' },
+      [report('x')],
+    );
+
+    expect(path.relative(path.join(dir, 'failures'), file)).toBe(
+      path.join('..___', '.._.._escape', 'report.md'),
+    );
+  });
+
+  test('refuses a file name storycap does not write', async () => {
+    const commands = getCommands({ diagnostics: { dir } });
+
+    await expect(
+      commands.__storycap_writeDiagnostics(project(''), story, [
+        { name: '../evil.sh', content: 'x', encoding: 'utf8' },
+      ]),
+    ).rejects.toThrow('Cannot write "../evil.sh"');
+    await expect(fs.readdir(dir)).resolves.toEqual([]);
+  });
+
+  test('touches nothing when failure diagnostics are turned off', async () => {
+    const storyDir = path.join(dir, 'failures', 'example--primary');
+    await fs.mkdir(storyDir, { recursive: true });
+    const commands = getCommands({ diagnostics: { dir, failures: false } });
+
+    await expect(
+      commands.__storycap_prepareDiagnostics(project(''), story),
+    ).resolves.toBe(false);
+    await expect(fs.access(storyDir)).resolves.toBeUndefined();
+    await expect(
+      commands.__storycap_writeDiagnostics(project(''), story, [report('x')]),
+    ).rejects.toThrow('Failure diagnostics are turned off.');
+  });
+});

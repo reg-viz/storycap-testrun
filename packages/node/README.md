@@ -184,6 +184,22 @@ screenshot(page, context, {
 });
 ```
 
+### `diagnostics.dir`
+
+**Type:** `string`  
+**Default:** `path.resolve('__storycap_diagnostics__')`
+
+The directory for what storycap writes besides screenshots: the reports of [failed captures](#when-a-capture-fails). A relative path is resolved against the current working directory. Keep it outside `output.dir`, since tools such as reg-suit compare every image in that directory.
+
+### `diagnostics.failures`
+
+**Type:** `boolean`
+**Default:** `true`
+
+Records why a capture failed when its page does not settle or its retakes never match: storycap watches the page for one second after the failure, writes what it saw under `<diagnostics.dir>/failures/`, and adds a summary and the path to the error (see [When a capture fails](#when-a-capture-fails)). It also removes a story's report from an earlier run when `screenshot()` runs for the story. Set it to `false` to write nothing and fail with the error alone.
+
+The second of watching comes after the failure, so a `StabilityTimeoutError` arrives about a second after the [`flakiness.timeout`](#flakinesstimeout) limit, plus the time to write the files. The default limit of 12 s leaves 3 s of the test-runner's 15 s for rendering the story and for it. If you raise `flakiness.timeout`, raise the test timeout with it and keep about two seconds between them, or Jest's timeout ends the story first and no report is written.
+
 ### `flakiness.metrics.enabled`
 
 **Type:** `boolean`  
@@ -496,7 +512,7 @@ export const LoggedOut = {
 
 This section is for coding agents (and people) who write or change stories and need to tell from the test output whether the screenshots are right.
 
-- **Errors** fail the story's test. The message names the story and the parameter or option at fault.
+- **Errors** fail the story's test. The message names the story and the parameter or option at fault. When the page does not settle or the retakes never match, it also summarizes what kept changing and points to a report (see [When a capture fails](#when-a-capture-fails)).
 - **Warnings** are for captures that passed but may be wrong. They do not fail the test unless [strict mode](#strict) is on. Each warning is written to stderr while its story is captured, prefixed with `[storycap-testrun]`, once per story file. There is no end-of-run summary or list file for this package. Strict mode covers the checks in the table below; other warnings, such as an unsupported image extension or a capture taken with requests still in flight, do not fail in strict mode.
 
 | Check               | Usual fix                                                                                                                                                   |
@@ -513,6 +529,33 @@ A story whose capture fails leaves no image at its output path, and the image an
 | Error                   | Usual fix                                                                                                                                                                                                                                                                                                              |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `StabilityTimeoutError` | Fix the image or font the error lists as still loading. If the story takes a while to settle, raise [`flakiness.timeout`](#flakinesstimeout), keeping it below the test runner's timeout. If it never settles (an endless animation or timer), set [`flakiness.metrics.enabled`](#flakinessmetricsenabled) to `false`. |
+
+When the error is `MetricsTimeoutError`, `StabilityTimeoutError` or `RetakeExceededError`, it also ends with a summary of what kept the page from settling and the path of a report. [When a capture fails](#when-a-capture-fails) gives the fix for each finding.
+
+### When a capture fails
+
+When a story fails because its page does not settle (`MetricsTimeoutError`, or `StabilityTimeoutError` from [`flakiness.timeout`](#flakinesstimeout)) or no two consecutive captures match (`RetakeExceededError`), storycap watches the page for one more second and records what kept it from settling. The error then ends with a one-line summary and the path of the full report:
+
+```
+MetricsTimeoutError: Page metrics of story "Timer" (example-feed--timer) did not settle in 1000 readings, ...
+Diagnostics from watching the page for 1000 ms after the failure: 20 DOM changes: 20 × `li.feed-item` added to `#feed`; page metrics kept changing: Nodes +80, RecalcStyleCount +20, LayoutCount +20. Full report: "/path/to/project/__storycap_diagnostics__/failures/example-feed--timer/report.md"
+```
+
+The report is in `<diagnostics.dir>/failures/<story id>/`. It holds:
+
+- `report.md`: the error, then what storycap saw, and what to try for each finding.
+- `report.json`: the same data as `{ story, error: { name, message }, observation, retake }`. `observation` holds `duration`; `answered`, whether the page answered when the observation started (when it did not, it was not watched and the other fields are empty); `metrics`, the `Nodes`, `RecalcStyleCount` and `LayoutCount` page metrics at the start and the end of the observation; `mutations`, the elements added, removed or changed, grouped by element with a count; `animations`, the animations still running with their targets; `loading`, the images and web fonts still loading; `requests`, the requests in flight when the wait for the page to settle ended; and `errors`, what could not be observed. Elements are named by a CSS selector built from their id, `data-testid`, classes and position, with the start of their text.
+- `frame-1.png` and `frame-2.png`, for a `RetakeExceededError`: the last two captures, which differ. `retake.comparison.regions` lists where they differ, in CSS pixels from the top left of the capture, with the elements there. The extension follows the screenshot's format.
+
+| Finding                                | Usual fix                                                                                                                                                                                                                                                 |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Running animations                     | Stop the animation in the story, or hide its target with [`mask`](#mask) or [`remove`](#remove). The ones listed survived the built-in hook that ends CSS animations: Web Animations, animations in a shadow root, or an inline `!important` declaration. |
+| DOM changes                            | Find what keeps changing the element (a timer, a clock, polling) and stop it in the story: mock it, or wait for its final state in the play function. Or hide the element with `mask`.                                                                    |
+| Images, fonts and requests             | Serve a response for the URL, fix it, or mock the request in the story.                                                                                                                                                                                   |
+| Regions where the last captures differ | Make what the elements there show the same in every capture (fixed data, a fixed date, no random values), or hide them with `mask`.                                                                                                                       |
+| Page metrics changed, nothing else     | Something changes style or layout without changing the DOM or running an animation, such as a script that edits style sheet rules. Look for timers and `requestAnimationFrame` loops in the story.                                                        |
+
+When `screenshot()` runs for a story, the report an earlier run wrote for it is removed, so a story that captures, fails in its play function, is skipped, or fails parameter validation leaves none. A report stays only for a story whose capture failed in the latest run, or that did not reach `screenshot()` in it: one that was deleted, renamed or filtered out of the run. A story that captures is not watched and spends no extra time. Page metrics and requests are read only in Chromium. Set [`diagnostics.failures`](#diagnosticsfailures) to `false` to fail as before, without watching the page. In CI, upload the diagnostics directory as an artifact to read the reports after the run.
 
 ## CHANGELOG
 

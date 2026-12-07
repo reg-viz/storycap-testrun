@@ -13,7 +13,11 @@ import {
   screenshot,
   toSafeFilename,
 } from './screenshot';
-import type { waitForLoadingResources, waitForStable } from './wait-for-stable';
+import type {
+  readMetrics,
+  waitForLoadingResources,
+  waitForStable,
+} from './wait-for-stable';
 
 type Commands = typeof commands;
 type SetupHook = NonNullable<BrowserScreenshotHook['setup']>;
@@ -51,6 +55,12 @@ vi.mock('vitest/browser', () => ({
     __storycap_readStrictEnvironment: vi
       .fn<Commands['__storycap_readStrictEnvironment']>()
       .mockResolvedValue('1'),
+    __storycap_prepareDiagnostics: vi
+      .fn<Commands['__storycap_prepareDiagnostics']>()
+      .mockResolvedValue(true),
+    __storycap_writeDiagnostics: vi
+      .fn<Commands['__storycap_writeDiagnostics']>()
+      .mockResolvedValue([]),
   },
   server: { config: { hookTimeout: 30_000 } },
 }));
@@ -75,6 +85,7 @@ vi.mock('./hooks/masking', () => ({
 }));
 
 vi.mock('./wait-for-stable', () => ({
+  readMetrics: vi.fn<typeof readMetrics>().mockResolvedValue(null),
   waitForStable: vi.fn<typeof waitForStable>().mockResolvedValue(undefined),
   waitForLoadingResources: vi
     .fn<typeof waitForLoadingResources>()
@@ -436,7 +447,58 @@ describe('createBrowserScreenshotAdapter', () => {
 
     await adapter.waitForStable(mockPage, context, options);
 
-    expect(waitForStable).toHaveBeenCalledWith(context, options);
+    expect(waitForStable).toHaveBeenCalledWith(
+      context,
+      options,
+      expect.any(Function),
+    );
+  });
+
+  test('should diagnose failures through the plugin, with the requests the last wait left in flight', async () => {
+    const { waitForStable } = await import('./wait-for-stable.js');
+    const { commands } = await import('vitest/browser');
+    vi.mocked(waitForStable).mockImplementationOnce(
+      async (_context, _options, recordPendingRequests) => {
+        recordPendingRequests?.(['https://example.test/api']);
+      },
+    );
+    const adapter = createBrowserScreenshotAdapter();
+    const diagnostics = adapter.diagnostics!;
+    const context = {
+      id: 'test-id',
+      name: 'test-name',
+      displayName: 'Test Name',
+      testName: '',
+      file: 'test.ts',
+    };
+    const files = [
+      { name: 'report.md', content: '#', encoding: 'utf8' as const },
+    ];
+
+    expect(diagnostics.getPendingRequests()).toBeNull();
+    await adapter.waitForStable(mockPage, context, {
+      metrics: { enabled: true, retries: 100 },
+      network: {
+        enabled: true,
+        quietPeriod: 500,
+        timeout: 10_000,
+        minimumWait: true,
+      },
+    });
+    expect(diagnostics.getPendingRequests()).toEqual([
+      'https://example.test/api',
+    ]);
+
+    await expect(diagnostics.prepare(context)).resolves.toBe(true);
+    expect(commands.__storycap_prepareDiagnostics).toHaveBeenCalledWith(
+      context,
+    );
+    await diagnostics.write(mockPage, context, files);
+    expect(commands.__storycap_writeDiagnostics).toHaveBeenCalledWith(
+      context,
+      files,
+    );
+    expect(diagnostics.encodeFrame('base64-data')).toBe('base64-data');
   });
 
   test.each([
@@ -779,6 +841,7 @@ describe('getDefaultStabilityTimeout', () => {
     ).toEqual({
       timeout: 24_000,
       basis: '80% of the Vitest `hookTimeout` of 30000 ms',
+      runnerTimeout: 30_000,
     });
   });
 
@@ -992,6 +1055,21 @@ describe('screenshot', () => {
       );
       expect(commands.resolveScreenshotFilepath).not.toHaveBeenCalled();
       expect(commands.__storycap_takeScreenshot).not.toHaveBeenCalled();
+      expect(commands.__storycap_prepareDiagnostics).toHaveBeenCalledTimes(1);
+    });
+
+    test('fails with the same error when removing the earlier report fails', async () => {
+      const { commands } = await import('vitest/browser');
+      vi.mocked(commands.__storycap_prepareDiagnostics).mockRejectedValueOnce(
+        new Error('disk gone'),
+      );
+
+      await expect(
+        screenshot(
+          {} as BrowserPage,
+          createStoryContext({}, { concurrent: true }),
+        ),
+      ).rejects.toThrow(/^Cannot capture story "B No Hover"/);
     });
 
     test('captures a test whose suites are not concurrent', async () => {
@@ -1021,6 +1099,8 @@ describe('screenshot', () => {
       '__storycap_warn',
       '__storycap_reportWarning',
       '__storycap_readStrictEnvironment',
+      '__storycap_prepareDiagnostics',
+      '__storycap_writeDiagnostics',
     ] as const;
     type Name = (typeof names)[number];
     let saved: Partial<Record<Name, unknown>>;
@@ -1043,7 +1123,7 @@ describe('screenshot', () => {
       await expect(
         screenshot({} as BrowserPage, createStoryContext()),
       ).rejects.toThrow(
-        'Cannot capture story "B No Hover" (hover--b-no-hover): the storycap Vitest plugin is not registered in this Vitest project, so its browser commands (`resolveScreenshotFilepath`, `__storycap_takeScreenshot`, `__storycap_moveScreenshot`, `__storycap_removeScreenshot`, `__storycap_prepareViewport`, `__storycap_restoreViewport`, `__storycap_resetPointer`, `__storycap_warn`, `__storycap_reportWarning`, `__storycap_readStrictEnvironment`) do not exist. Add `storycap()` from \'@storycap-testrun/browser/vitest-plugin\' to the `plugins` of the Vitest project that runs the Storybook tests.',
+        'Cannot capture story "B No Hover" (hover--b-no-hover): the storycap Vitest plugin is not registered in this Vitest project, so its browser commands (`resolveScreenshotFilepath`, `__storycap_takeScreenshot`, `__storycap_moveScreenshot`, `__storycap_removeScreenshot`, `__storycap_prepareViewport`, `__storycap_restoreViewport`, `__storycap_resetPointer`, `__storycap_warn`, `__storycap_reportWarning`, `__storycap_readStrictEnvironment`, `__storycap_prepareDiagnostics`, `__storycap_writeDiagnostics`) do not exist. Add `storycap()` from \'@storycap-testrun/browser/vitest-plugin\' to the `plugins` of the Vitest project that runs the Storybook tests.',
       );
     });
   });

@@ -1,13 +1,24 @@
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
 import type * as NodePath from 'node:path';
+import * as path from 'node:path';
 import type { TestContext } from '@storybook/test-runner';
+import { inspectPage } from '@storycap-testrun/internal';
 import type { Page, ViewportSize } from 'playwright';
-import { describe, test, expect, vi, beforeEach } from 'vitest';
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { createAnimationsHook } from './hooks/animation';
 import type { createMaskingHook } from './hooks/masking';
 import type { createRemovalHook } from './hooks/removal';
 import type { NodeScreenshotHook } from './hooks/types';
-import { createNodeScreenshotAdapter } from './screenshot';
-import type { waitForLoadingResources, waitForStable } from './wait-for-stable';
+import {
+  createNodeScreenshotAdapter,
+  resolveDiagnosticsOptions,
+} from './screenshot';
+import type {
+  readMetrics,
+  waitForLoadingResources,
+  waitForStable,
+} from './wait-for-stable';
 
 type SetupHook = NonNullable<NodeScreenshotHook['setup']>;
 type MockHash = { update: (data: string) => MockHash; digest: () => string };
@@ -42,6 +53,7 @@ vi.mock('./hooks/masking', () => ({
 }));
 
 vi.mock('./wait-for-stable', () => ({
+  readMetrics: vi.fn<typeof readMetrics>().mockResolvedValue(null),
   waitForStable: vi.fn<typeof waitForStable>().mockResolvedValue(undefined),
   waitForLoadingResources: vi
     .fn<typeof waitForLoadingResources>()
@@ -259,7 +271,12 @@ describe('createNodeScreenshotAdapter', () => {
 
     await adapter.waitForStable(mockPage, context, options);
 
-    expect(waitForStable).toHaveBeenCalledWith(mockPage, context, options);
+    expect(waitForStable).toHaveBeenCalledWith(
+      mockPage,
+      context,
+      options,
+      expect.any(Function),
+    );
   });
 
   test('should take screenshot with correct options', async () => {
@@ -492,5 +509,107 @@ describe('createNodeScreenshotAdapter', () => {
       expect(setViewportSize).toHaveBeenCalledTimes(2);
       expect(size()).toEqual({ width: 1280, height: 720 });
     });
+  });
+});
+
+describe('createNodeScreenshotAdapter failure diagnostics', () => {
+  const output = { dir: '/screenshots', file: '[title]/[name].png' };
+  const story = { id: 'button--primary', title: 'Button', name: 'Primary' };
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-node-diag-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  test('should record failures by default, under the default directory', () => {
+    expect(resolveDiagnosticsOptions(undefined)).toEqual({
+      dir: path.resolve('__storycap_diagnostics__'),
+      failures: true,
+    });
+    expect(resolveDiagnosticsOptions({ dir: '', failures: false })).toEqual({
+      dir: path.resolve('__storycap_diagnostics__'),
+      failures: false,
+    });
+  });
+
+  test('should not diagnose without the diagnostics option, or with failures off', () => {
+    expect(createNodeScreenshotAdapter(output).diagnostics).toBeUndefined();
+    expect(
+      createNodeScreenshotAdapter(output, { dir, failures: false }).diagnostics,
+    ).toBeUndefined();
+  });
+
+  test('should write the files of a story under failures, and remove them when the story is captured again', async () => {
+    const diagnostics = createNodeScreenshotAdapter(output, {
+      dir,
+      failures: true,
+    }).diagnostics!;
+
+    const paths = await diagnostics.write({} as Page, story, [
+      { name: 'report.md', content: '# report', encoding: 'utf8' },
+      {
+        name: 'frame-1.png',
+        content: diagnostics.encodeFrame(Buffer.from('png')),
+        encoding: 'base64',
+      },
+    ]);
+
+    const storyDir = path.join(dir, 'failures', 'button--primary');
+    expect(paths).toEqual([
+      path.join(storyDir, 'report.md'),
+      path.join(storyDir, 'frame-1.png'),
+    ]);
+    await expect(fs.readFile(paths[1]!, 'utf8')).resolves.toBe('png');
+
+    await expect(diagnostics.prepare(story)).resolves.toBe(true);
+    await expect(fs.access(storyDir)).rejects.toThrow('ENOENT');
+  });
+
+  test('should run the page inspection in the page', async () => {
+    const evaluate = vi
+      .fn<(fn: unknown, arg: unknown) => Promise<null>>()
+      .mockResolvedValue(null);
+    const diagnostics = createNodeScreenshotAdapter(output, {
+      dir,
+      failures: true,
+    }).diagnostics!;
+
+    await diagnostics.inspectPage({ evaluate } as unknown as Page, {
+      type: 'start',
+    });
+
+    expect(evaluate).toHaveBeenCalledWith(inspectPage, { type: 'start' });
+  });
+
+  test('should report the requests in flight when the last wait ended', async () => {
+    const { waitForStable } = await import('./wait-for-stable.js');
+    vi.mocked(waitForStable).mockImplementationOnce(
+      async (_page, _context, _options, recordPendingRequests) => {
+        recordPendingRequests?.(['https://example.test/api']);
+      },
+    );
+    const adapter = createNodeScreenshotAdapter(output, {
+      dir,
+      failures: true,
+    });
+    expect(adapter.diagnostics!.getPendingRequests()).toBeNull();
+
+    await adapter.waitForStable({} as Page, story, {
+      metrics: { enabled: true, retries: 100 },
+      network: {
+        enabled: true,
+        quietPeriod: 500,
+        timeout: 10_000,
+        minimumWait: true,
+      },
+    });
+
+    expect(adapter.diagnostics!.getPendingRequests()).toEqual([
+      'https://example.test/api',
+    ]);
   });
 });

@@ -7,7 +7,9 @@ import {
   ScreenshotCheckError,
   StabilityTimeoutError,
 } from './error';
+import type { FailureDiagnosticsAdapter } from './failure-diagnostics';
 import type { ScreenshotHook } from './hook';
+import type { FrameComparison, PageActivity } from './inspect-page';
 import type {
   ScreenshotFlakinessParameters,
   ScreenshotParameters,
@@ -3045,5 +3047,609 @@ describe('createScreenshotFunction', () => {
     const elapsed = Date.now() - start;
 
     expect(elapsed).toBeGreaterThanOrEqual(90);
+  });
+});
+
+describe('createScreenshotFunction failure diagnostics', () => {
+  type MockPage = { id: string };
+  type Context = ScreenshotContext;
+  type Adapter = ScreenshotAdapter<MockPage, object, Context>;
+  type Diagnostics = FailureDiagnosticsAdapter<MockPage, Context>;
+
+  const page = { id: 'page-1' };
+  const activity: PageActivity = {
+    mutations: [{ kind: 'added', target: '#feed', node: 'li.item', count: 12 }],
+    mutationCount: 12,
+    animations: [
+      {
+        type: 'CSSAnimation',
+        name: 'spin',
+        target: { selector: 'div.spinner' },
+        iterations: 'infinite',
+      },
+    ],
+  };
+  const comparison: FrameComparison = {
+    sizes: [
+      { width: 100, height: 50 },
+      { width: 100, height: 50 },
+    ],
+    regions: [
+      {
+        x: 8,
+        y: 16,
+        width: 24,
+        height: 8,
+        elements: [{ selector: 'canvas#chart' }],
+      },
+    ],
+    regionCount: 1,
+    elementsComplete: true,
+  };
+
+  let calls: string[];
+  let adapter: Adapter;
+  let diagnostics: {
+    [K in keyof Diagnostics]: ReturnType<typeof vi.fn<Diagnostics[K]>>;
+  };
+
+  beforeEach(() => {
+    calls = [];
+    let metricsRead = 0;
+    diagnostics = {
+      prepare: vi.fn<Diagnostics['prepare']>().mockImplementation(async () => {
+        calls.push('prepare');
+        return true;
+      }),
+      inspectPage: vi
+        .fn<Diagnostics['inspectPage']>()
+        .mockImplementation(async (_page, request) => {
+          calls.push(`inspect:${request.type}`);
+          return request.type === 'start'
+            ? null
+            : request.type === 'finish'
+              ? activity
+              : comparison;
+        }),
+      readMetrics: vi
+        .fn<Diagnostics['readMetrics']>()
+        .mockImplementation(async () => {
+          metricsRead += 1;
+          return {
+            Nodes: 10 * metricsRead,
+            RecalcStyleCount: 5,
+            LayoutCount: 5,
+          };
+        }),
+      getPendingRequests: vi
+        .fn<Diagnostics['getPendingRequests']>()
+        .mockReturnValue(['https://example.test/api']),
+      encodeFrame: vi
+        .fn<Diagnostics['encodeFrame']>()
+        .mockImplementation((data: string) => `base64:${data}`),
+      write: vi
+        .fn<Diagnostics['write']>()
+        .mockImplementation(async (_page, _context, files) => {
+          calls.push('write');
+          return files.map(({ name }) => `/diagnostics/test-id/${name}`);
+        }),
+    };
+    adapter = {
+      createContext: () => ({ id: 'test-id', name: 'test-name' }),
+      getParameters: () => ({}),
+      resolveFilepath: async () => '/test/screenshot.png',
+      createHash: async () => 'stable-hash',
+      waitForStable: async () => {},
+      getDefaultStabilityTimeout: () => ({ timeout: 12_000, basis: 'test' }),
+      takeScreenshot: async () => 'screenshot-data',
+      createAnimationsHook: () => ({}),
+      createRemovalHook: () => ({}),
+      createMaskingHook: () => ({}),
+      diagnostics,
+    };
+  });
+
+  const writtenFiles = () => diagnostics.write.mock.calls[0]![2];
+
+  const writtenJson = () => JSON.parse(writtenFiles()[1]!.content);
+
+  const failMetrics = () => {
+    adapter.waitForStable = async () => {
+      throw new MetricsTimeoutError('timed out');
+    };
+  };
+
+  test('should watch the page, write the report, and summarize it in the error when metrics never settle', async () => {
+    failMetrics();
+
+    const result = createScreenshotFunction(adapter)(page, {});
+
+    await expect(result).rejects.toThrow(MetricsTimeoutError);
+    const error = (await result.catch((e: unknown) => e)) as Error;
+    expect(error.message).toMatch(
+      /^Page metrics of story "test-name" \(test-id\) did not settle in 1000 readings, .*\nDiagnostics from watching the page for 1000 ms after the failure: 1 running animation: CSS animation "spin" on `div\.spinner` \(infinite\); 12 DOM changes: 12 × `li\.item` added to `#feed`; page metrics kept changing: Nodes \+10; requests in flight when the wait ended: https:\/\/example\.test\/api\. Full report: "\/diagnostics\/test-id\/report\.md"$/s,
+    );
+    expect(calls).toEqual([
+      'prepare',
+      'inspect:start',
+      'inspect:finish',
+      'write',
+    ]);
+    expect(diagnostics.readMetrics).toHaveBeenCalledTimes(2);
+    expect(
+      writtenFiles().map(({ name, encoding }) => [name, encoding]),
+    ).toEqual([
+      ['report.md', 'utf8'],
+      ['report.json', 'utf8'],
+    ]);
+    expect(writtenJson()).toEqual({
+      story: { id: 'test-id', name: 'test-name' },
+      error: {
+        name: 'MetricsTimeoutError',
+        message: expect.stringMatching(/^Page metrics of story[^\n]*$/),
+      },
+      observation: {
+        duration: 1000,
+        answered: true,
+        metrics: [
+          { name: 'Nodes', before: 10, after: 20 },
+          { name: 'RecalcStyleCount', before: 5, after: 5 },
+          { name: 'LayoutCount', before: 5, after: 5 },
+        ],
+        ...activity,
+        loading: [],
+        requests: ['https://example.test/api'],
+        errors: [],
+      },
+      retake: null,
+    });
+  });
+
+  test('should diagnose a story that does not settle within the time limit', async () => {
+    adapter.waitForStable = (_page, _context, { signal }) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => {
+          reject(signal.reason);
+        });
+      });
+
+    const result = createScreenshotFunction(adapter)(
+      page,
+      {},
+      { flakiness: { timeout: 50 } },
+    );
+
+    await expect(result).rejects.toThrow(StabilityTimeoutError);
+    await expect(result).rejects.toThrow(
+      /did not settle within 50 ms.*\nDiagnostics from watching the page/s,
+    );
+    expect(diagnostics.write).toHaveBeenCalledTimes(1);
+  });
+
+  test('should write and compare the last two takes, after the takes are removed, when the retakes never match', async () => {
+    let take = 0;
+    adapter.takeScreenshot = async () => `take-${(take += 1)}`;
+    adapter.createHash = async (data: string) => data;
+    adapter.moveScreenshot = async () => {};
+    adapter.removeScreenshot = async (_page, filepath) => {
+      calls.push(filepath.endsWith('.tmp') ? 'remove:take' : 'remove:output');
+    };
+
+    const result = createScreenshotFunction(adapter)(
+      page,
+      {},
+      {
+        flakiness: { retake: { retries: 3, interval: 0 } },
+        image: { scale: 'css' },
+      },
+    );
+
+    await expect(result).rejects.toThrow(
+      /no two consecutive captures matched in 3 captures.*\nDiagnostics from watching the page for 1000 ms after the failure: the last two captures differ in 1 region: 24×8 at \(8, 16\) on `canvas#chart`;/s,
+    );
+    expect(calls).toEqual([
+      'prepare',
+      'remove:output',
+      'remove:take',
+      'inspect:start',
+      'inspect:finish',
+      'inspect:compare',
+      'write',
+    ]);
+    expect(diagnostics.inspectPage).toHaveBeenCalledWith(page, {
+      type: 'compare',
+      frames: ['base64:take-2', 'base64:take-3'],
+      mime: 'image/png',
+      scale: 'css',
+      fullPage: true,
+      budget: 5000,
+    });
+    expect(
+      writtenFiles().map(({ name, encoding }) => [name, encoding]),
+    ).toEqual([
+      ['report.md', 'utf8'],
+      ['report.json', 'utf8'],
+      ['frame-1.png', 'base64'],
+      ['frame-2.png', 'base64'],
+    ]);
+    expect(writtenJson().retake).toEqual({
+      frames: ['frame-1.png', 'frame-2.png'],
+      comparison,
+    });
+  });
+
+  test('should tell the page that the frames show only the viewport', async () => {
+    let take = 0;
+    adapter.takeScreenshot = async () => `take-${(take += 1)}`;
+    adapter.createHash = async (data: string) => data;
+
+    await expect(
+      createScreenshotFunction(adapter)(
+        page,
+        {},
+        {
+          flakiness: { retake: { retries: 2, interval: 0 } },
+          image: { fullPage: false },
+        },
+      ),
+    ).rejects.toThrow(RetakeExceededError);
+
+    expect(diagnostics.inspectPage).toHaveBeenCalledWith(
+      page,
+      expect.objectContaining({ type: 'compare', fullPage: false }),
+    );
+  });
+
+  test('should diagnose a page that stops answering while loading is checked', async () => {
+    adapter.waitForLoadingResources = () => new Promise(() => {});
+
+    const result = createScreenshotFunction(adapter)(
+      page,
+      {},
+      { flakiness: { timeout: 50 } },
+    );
+
+    await expect(result).rejects.toThrow(StabilityTimeoutError);
+    await expect(result).rejects.toThrow(
+      /did not settle within 50 ms.*\nDiagnostics from watching the page/s,
+    );
+    expect(diagnostics.write).toHaveBeenCalledTimes(1);
+  });
+
+  test('should diagnose a story whose images are still loading at the time limit', async () => {
+    adapter.waitForLoadingResources = async () => [
+      'https://example.test/a.png',
+    ];
+
+    const result = createScreenshotFunction(adapter)(
+      page,
+      {},
+      { flakiness: { timeout: 50 } },
+    );
+
+    await expect(result).rejects.toThrow(
+      /Still loading when the limit passed: https:\/\/example\.test\/a\.png.*\nDiagnostics from watching the page/s,
+    );
+    expect(diagnostics.write).toHaveBeenCalledTimes(1);
+  });
+
+  describe('within the test runner timeout', () => {
+    const withRunnerTimeout = (runnerTimeout: number) => {
+      adapter.getDefaultStabilityTimeout = () => ({
+        timeout: 50,
+        basis: 'test',
+        runnerTimeout,
+      });
+      adapter.waitForStable = (_page, _context, { signal }) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => {
+            reject(signal.reason);
+          });
+        });
+    };
+
+    test('should watch the page for less time when the runner timeout is near', async () => {
+      withRunnerTimeout(1600);
+
+      const result = createScreenshotFunction(adapter)(page, {});
+
+      await expect(result).rejects.toThrow(
+        /\nDiagnostics from watching the page for \d+ ms after the failure/,
+      );
+      const { duration } = writtenJson().observation;
+      expect(duration).toBeGreaterThan(0);
+      expect(duration).toBeLessThan(1000);
+    });
+
+    test('should not start when too little of the runner timeout is left', async () => {
+      withRunnerTimeout(900);
+
+      const result = createScreenshotFunction(adapter)(page, {});
+
+      await expect(result).rejects.toThrow(
+        /did not settle within 50 ms.*\nNo diagnostics were recorded: too little of the test runner's 900 ms timeout was left/s,
+      );
+      expect(diagnostics.inspectPage).not.toHaveBeenCalled();
+      expect(diagnostics.write).not.toHaveBeenCalled();
+    });
+
+    test('should give up, and write nothing later, when the page stops answering near the runner timeout', async () => {
+      withRunnerTimeout(1600);
+      diagnostics.inspectPage.mockImplementation(async (_page, request) =>
+        request.type === 'start' ? null : new Promise(() => {}),
+      );
+      const startedAt = performance.now();
+
+      const result = createScreenshotFunction(adapter)(page, {});
+
+      await expect(result).rejects.toThrow(/\nNo diagnostics were recorded/);
+      expect(performance.now() - startedAt).toBeLessThan(1600 - 400);
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      expect(diagnostics.write).not.toHaveBeenCalled();
+    });
+  });
+
+  test('should write nothing when a comparison that blocks the thread ends past the runner timeout', async () => {
+    adapter.getDefaultStabilityTimeout = () => ({
+      timeout: 12_000,
+      basis: 'test',
+      runnerTimeout: 2000,
+    });
+    let take = 0;
+    adapter.takeScreenshot = async () => `take-${(take += 1)}`;
+    adapter.createHash = async (data: string) => data;
+    diagnostics.inspectPage.mockImplementation(async (_page, request) => {
+      if (request.type !== 'compare') {
+        return request.type === 'start' ? null : activity;
+      }
+      // Holds the thread, as the comparison does in the browser package.
+      const until = performance.now() + 1200;
+      while (performance.now() < until) {
+        // busy
+      }
+      return comparison;
+    });
+
+    const result = createScreenshotFunction(adapter)(
+      page,
+      {},
+      { flakiness: { retake: { retries: 2, interval: 0 } } },
+    );
+
+    await expect(result).rejects.toThrow(/\nNo diagnostics were recorded/);
+    expect(diagnostics.write).not.toHaveBeenCalled();
+    expect(diagnostics.inspectPage).toHaveBeenCalledWith(
+      page,
+      expect.objectContaining({
+        type: 'compare',
+        budget: expect.any(Number),
+      }),
+    );
+  });
+
+  test.each([
+    ['captures', {}],
+    ['is skipped', { skip: true }],
+    ['has an invalid parameter', { fullPage: 'yes' }],
+  ])(
+    'should remove the earlier report, and wait for it, of a story that %s',
+    async (_, parameters) => {
+      let removed = false;
+      diagnostics.prepare.mockImplementation(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        removed = true;
+        return true;
+      });
+      adapter.getParameters = () =>
+        parameters as unknown as ScreenshotParameters;
+
+      await createScreenshotFunction(adapter)(page, {}).catch(() => {});
+
+      expect(removed).toBe(true);
+      expect(diagnostics.prepare).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  test('should remove the earlier report, and capture nothing, for a story that failed in its test', async () => {
+    let removed = false;
+    diagnostics.prepare.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      removed = true;
+      return true;
+    });
+    const takeScreenshot = vi.fn<Adapter['takeScreenshot']>();
+    adapter.takeScreenshot = takeScreenshot;
+    const removeScreenshot = vi.fn<NonNullable<Adapter['removeScreenshot']>>(
+      async () => {},
+    );
+    adapter.removeScreenshot = removeScreenshot;
+    adapter.hasFailed = () => true;
+
+    await createScreenshotFunction(adapter)(page, {});
+
+    expect(removed).toBe(true);
+    expect(removeScreenshot).toHaveBeenCalledTimes(1);
+    expect(takeScreenshot).not.toHaveBeenCalled();
+    expect(diagnostics.inspectPage).not.toHaveBeenCalled();
+  });
+
+  test('should remove the earlier report, and keep the image, of a skipped story that failed in its test', async () => {
+    const removeScreenshot = vi.fn<NonNullable<Adapter['removeScreenshot']>>(
+      async () => {},
+    );
+    adapter.removeScreenshot = removeScreenshot;
+    adapter.getParameters = () => ({ skip: true }) as ScreenshotParameters;
+    adapter.hasFailed = () => true;
+
+    await createScreenshotFunction(adapter)(page, {});
+
+    expect(diagnostics.prepare).toHaveBeenCalledTimes(1);
+    expect(removeScreenshot).not.toHaveBeenCalled();
+  });
+
+  test('should not log a failed removal for a story that failed in its test', async () => {
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    diagnostics.prepare.mockRejectedValue(new Error('disk gone'));
+    adapter.hasFailed = () => true;
+
+    try {
+      await createScreenshotFunction(adapter)(page, {});
+
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  test('should write, and summarize, after a comparison that uses all of its budget', async () => {
+    adapter.getDefaultStabilityTimeout = () => ({
+      timeout: 12_000,
+      basis: 'test',
+      runnerTimeout: 2000,
+    });
+    let take = 0;
+    adapter.takeScreenshot = async () => `take-${(take += 1)}`;
+    adapter.createHash = async (data: string) => data;
+    let budget = 0;
+    diagnostics.inspectPage.mockImplementation(async (_page, request) => {
+      if (request.type !== 'compare') {
+        return request.type === 'start' ? null : activity;
+      }
+      budget = request.budget;
+      // Holds the thread for the whole budget, as the comparison of a heavy
+      // page does in the browser package before it stops.
+      const until = performance.now() + request.budget + 1;
+      while (performance.now() < until) {
+        // busy
+      }
+      return { ...comparison, elementsComplete: false };
+    });
+
+    const result = createScreenshotFunction(adapter)(
+      page,
+      {},
+      { flakiness: { retake: { retries: 2, interval: 0 } } },
+    );
+
+    await expect(result).rejects.toThrow(
+      /\nDiagnostics from watching the page for \d+ ms after the failure/,
+    );
+    expect(budget).toBeGreaterThan(0);
+    expect(budget).toBeLessThan(5000);
+    expect(diagnostics.write).toHaveBeenCalledTimes(1);
+    expect(writtenJson().observation.errors).toEqual([
+      'Elements at the differing regions: not looked up in every region, since the comparison ran out of time',
+    ]);
+  });
+
+  test('should finish a write that runs past the runner timeout, and summarize it', async () => {
+    adapter.getDefaultStabilityTimeout = () => ({
+      timeout: 50,
+      basis: 'test',
+      runnerTimeout: 2000,
+    });
+    failMetrics();
+    diagnostics.write.mockImplementation(async (_page, _context, files) => {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      calls.push('write');
+      return files.map(({ name }) => `/diagnostics/test-id/${name}`);
+    });
+
+    const result = createScreenshotFunction(adapter)(page, {});
+
+    await expect(result).rejects.toThrow(
+      /\nDiagnostics from watching the page for \d+ ms after the failure/,
+    );
+    expect(calls).toContain('write');
+  });
+
+  test('should say when the elements of the regions were not all looked up', async () => {
+    diagnostics.inspectPage.mockImplementation(async (_page, request) =>
+      request.type === 'start'
+        ? null
+        : request.type === 'finish'
+          ? activity
+          : { ...comparison, elementsComplete: false },
+    );
+    let take = 0;
+    adapter.takeScreenshot = async () => `take-${(take += 1)}`;
+    adapter.createHash = async (data: string) => data;
+
+    await expect(
+      createScreenshotFunction(adapter)(
+        page,
+        {},
+        { flakiness: { retake: { retries: 2, interval: 0 } } },
+      ),
+    ).rejects.toThrow(RetakeExceededError);
+
+    expect(writtenJson().observation.errors).toEqual([
+      'Elements at the differing regions: not looked up in every region, since the comparison ran out of time',
+    ]);
+  });
+
+  test('should not watch the page or write anything for a story that captures', async () => {
+    await createScreenshotFunction(adapter)(page, {});
+
+    expect(calls).toEqual(['prepare']);
+    expect(diagnostics.readMetrics).not.toHaveBeenCalled();
+  });
+
+  test('should fail as before when failure diagnostics are turned off', async () => {
+    diagnostics.prepare.mockResolvedValue(false);
+    failMetrics();
+
+    const result = createScreenshotFunction(adapter)(page, {});
+
+    await expect(result).rejects.toThrow(MetricsTimeoutError);
+    const error = (await result.catch((e: unknown) => e)) as Error;
+    expect(error.message).not.toContain('Diagnostics');
+    expect(diagnostics.inspectPage).not.toHaveBeenCalled();
+    expect(diagnostics.write).not.toHaveBeenCalled();
+  });
+
+  test('should keep the error without a summary, and log why, when writing fails', async () => {
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    diagnostics.write.mockRejectedValue(new Error('disk full'));
+    failMetrics();
+
+    try {
+      const result = createScreenshotFunction(adapter)(page, {});
+
+      await expect(result).rejects.toThrow(MetricsTimeoutError);
+      const error = (await result.catch((e: unknown) => e)) as Error;
+      expect(error.message).not.toContain('Diagnostics');
+      expect(consoleError).toHaveBeenCalledWith(
+        'Failed to record the failure diagnostics of story "test-name" (test-id):',
+        expect.objectContaining({ message: 'disk full' }),
+      );
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  test('should record that the page did not answer and ask it nothing more', async () => {
+    diagnostics.inspectPage.mockImplementation(() => new Promise(() => {}));
+    failMetrics();
+
+    await expect(createScreenshotFunction(adapter)(page, {})).rejects.toThrow(
+      MetricsTimeoutError,
+    );
+
+    expect(writtenJson().observation).toMatchObject({
+      duration: 0,
+      answered: false,
+      metrics: null,
+      errors: [
+        'Changes to the page: no answer within 1000 ms',
+        'The page was not inspected further, since it did not answer.',
+      ],
+    });
+    expect(diagnostics.inspectPage).toHaveBeenCalledTimes(1);
+    expect(diagnostics.readMetrics).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,7 @@
 import {
   createScreenshotFunction,
   describeStory,
+  inspectPage,
   type DefaultStabilityTimeout,
   type ScreenshotAdapter,
 } from '@storycap-testrun/internal';
@@ -18,6 +19,8 @@ import type {
   MoveScreenshotResult,
   RemoveScreenshotParams,
   RemoveScreenshotResult,
+  PrepareDiagnosticsParams,
+  PrepareDiagnosticsResult,
   PrepareViewportParams,
   PrepareViewportResult,
   ReadStrictEnvironmentParams,
@@ -34,8 +37,14 @@ import type {
   TakeScreenshotResult,
   WarnParams,
   WarnResult,
+  WriteDiagnosticsParams,
+  WriteDiagnosticsResult,
 } from './vitest-plugin';
-import { waitForLoadingResources, waitForStable } from './wait-for-stable';
+import {
+  readMetrics,
+  waitForLoadingResources,
+  waitForStable,
+} from './wait-for-stable';
 
 declare module 'vitest/browser' {
   interface BrowserCommands {
@@ -67,6 +76,12 @@ declare module 'vitest/browser' {
     __storycap_readStrictEnvironment: (
       ...params: ReadStrictEnvironmentParams
     ) => ReadStrictEnvironmentResult;
+    __storycap_prepareDiagnostics: (
+      ...params: PrepareDiagnosticsParams
+    ) => PrepareDiagnosticsResult;
+    __storycap_writeDiagnostics: (
+      ...params: WriteDiagnosticsParams
+    ) => WriteDiagnosticsResult;
   }
 }
 
@@ -200,6 +215,8 @@ const PLUGIN_COMMANDS = [
   '__storycap_warn',
   '__storycap_reportWarning',
   '__storycap_readStrictEnvironment',
+  '__storycap_prepareDiagnostics',
+  '__storycap_writeDiagnostics',
 ] as const;
 
 /**
@@ -297,6 +314,7 @@ export const getDefaultStabilityTimeout = (
     return {
       timeout: Math.floor(hookTimeout * STABILITY_TIMEOUT_SHARE),
       basis: `80% of the Vitest \`hookTimeout\` of ${hookTimeout} ms`,
+      runnerTimeout: hookTimeout,
     };
   }
   return {
@@ -318,123 +336,143 @@ export const createBrowserScreenshotAdapter = ({
   BrowserPage,
   TestContextWithStory,
   BrowserScreenshotContext
-> => ({
-  createContext: (context) => {
-    const testName = toSafeFilename(getChildTestName(context));
-    // `resolveScreenshotFilename` substitutes keys in this order, and a later
-    // key is also substituted inside an earlier value. The display name and
-    // the test name are free text, so they come last; only `[displayName]` or
-    // `[testName]` written in an earlier value is still substituted.
-    return {
-      id: context.story.id,
-      file: context.task.file.name,
-      name:
-        testName === ''
-          ? context.story.storyName
-          : `${context.story.storyName}/${testName}`,
-      displayName: toSafeFilename(getStoryDisplayName(context.task)),
-      testName,
-    };
-  },
+> => {
+  // The adapter is created for each capture, so this never carries over
+  // between stories.
+  let pendingRequests: string[] | null = null;
+  return {
+    createContext: (context) => {
+      const testName = toSafeFilename(getChildTestName(context));
+      // `resolveScreenshotFilename` substitutes keys in this order, and a later
+      // key is also substituted inside an earlier value. The display name and
+      // the test name are free text, so they come last; only `[displayName]` or
+      // `[testName]` written in an earlier value is still substituted.
+      return {
+        id: context.story.id,
+        file: context.task.file.name,
+        name:
+          testName === ''
+            ? context.story.storyName
+            : `${context.story.storyName}/${testName}`,
+        displayName: toSafeFilename(getStoryDisplayName(context.task)),
+        testName,
+      };
+    },
 
-  getParameters: (_, context) => context.story.parameters?.['screenshot'] ?? {},
+    getParameters: (_, context) =>
+      context.story.parameters?.['screenshot'] ?? {},
 
-  // In `afterEach` this is the state of the current attempt: Vitest resets it
-  // before each retry, so a story that passes on retry is still captured.
-  hasFailed: (context) => context.task.result?.state === 'fail',
+    // In `afterEach` this is the state of the current attempt: Vitest resets it
+    // before each retry, so a story that passes on retry is still captured.
+    hasFailed: (context) => context.task.result?.state === 'fail',
 
-  // Vitest aborts it when the hook calling `screenshot()` times out, and then
-  // renders the next story while this capture would still be running.
-  getSignal: (context) => context.signal,
+    // Vitest aborts it when the hook calling `screenshot()` times out, and then
+    // renders the next story while this capture would still be running.
+    getSignal: (context) => context.signal,
 
-  getDefaultStabilityTimeout: () =>
-    getDefaultStabilityTimeout(server.config.hookTimeout),
+    getDefaultStabilityTimeout: () =>
+      getDefaultStabilityTimeout(server.config.hookTimeout),
 
-  resolveFilepath: async (context) => {
-    return commands.resolveScreenshotFilepath(context);
-  },
+    resolveFilepath: async (context) => {
+      return commands.resolveScreenshotFilepath(context);
+    },
 
-  createHash: async (data) => {
-    const binary = atob(data);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    const buffer = await window.crypto.subtle.digest('SHA-256', bytes);
+    createHash: async (data) => {
+      const binary = atob(data);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const buffer = await window.crypto.subtle.digest('SHA-256', bytes);
 
-    return Array.from(new Uint8Array(buffer))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
-  },
+      return Array.from(new Uint8Array(buffer))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    },
 
-  waitForStable: async (_, context, options) => {
-    await waitForStable(context, options);
-  },
+    waitForStable: async (_, context, options) => {
+      await waitForStable(context, options, (requests) => {
+        pendingRequests = requests;
+      });
+    },
 
-  waitForLoadingResources: (_page, options) => waitForLoadingResources(options),
+    waitForLoadingResources: (_page, options) =>
+      waitForLoadingResources(options),
 
-  takeScreenshot: async (_page, filepath, options) => {
-    return commands.__storycap_takeScreenshot(filepath, {
-      fullPage: options.fullPage,
-      omitBackground: options.omitBackground,
-      scale: options.scale,
-      type: options.type,
-      viewport: options.viewport,
-    });
-  },
+    takeScreenshot: async (_page, filepath, options) => {
+      return commands.__storycap_takeScreenshot(filepath, {
+        fullPage: options.fullPage,
+        omitBackground: options.omitBackground,
+        scale: options.scale,
+        type: options.type,
+        viewport: options.viewport,
+      });
+    },
 
-  moveScreenshot: async (_page, from, to) => {
-    await commands.__storycap_moveScreenshot(from, to);
-  },
+    moveScreenshot: async (_page, from, to) => {
+      await commands.__storycap_moveScreenshot(from, to);
+    },
 
-  removeScreenshot: async (_page, filepath) => {
-    await commands.__storycap_removeScreenshot(filepath);
-  },
+    removeScreenshot: async (_page, filepath) => {
+      await commands.__storycap_removeScreenshot(filepath);
+    },
 
-  prepareCapture: async (_page, _context, viewport) => {
-    // Vitest 5 checks whether the first command argument is a Locator with
-    // `'selector' in args[0]`, which throws on `null`, so the values travel
-    // in an object rather than as arguments that may be `null`.
-    await commands.__storycap_prepareViewport({
-      viewport,
-      storybookViewport,
-    });
-  },
+    prepareCapture: async (_page, _context, viewport) => {
+      // Vitest 5 checks whether the first command argument is a Locator with
+      // `'selector' in args[0]`, which throws on `null`, so the values travel
+      // in an object rather than as arguments that may be `null`.
+      await commands.__storycap_prepareViewport({
+        viewport,
+        storybookViewport,
+      });
+    },
 
-  cleanupCapture: async () => {
-    await commands.__storycap_restoreViewport();
-  },
+    cleanupCapture: async () => {
+      await commands.__storycap_restoreViewport();
+    },
 
-  createAnimationsHook,
-  createRemovalHook,
-  createMaskingHook,
+    createAnimationsHook,
+    createRemovalHook,
+    createMaskingHook,
 
-  // The masking hook assigns the color to `style.background`, so a gradient
-  // works too; checking it as a `color` would reject one.
-  isValidMaskColor: (_page, color) => CSS.supports('background', color),
+    // The masking hook assigns the color to `style.background`, so a gradient
+    // works too; checking it as a `color` would reject one.
+    isValidMaskColor: (_page, color) => CSS.supports('background', color),
 
-  isValidSelector: (_page, selector) => {
-    try {
-      document.createDocumentFragment().querySelector(selector);
-      return true;
-    } catch {
-      return false;
-    }
-  },
+    isValidSelector: (_page, selector) => {
+      try {
+        document.createDocumentFragment().querySelector(selector);
+        return true;
+      } catch {
+        return false;
+      }
+    },
 
-  countElements: (_page, selector) =>
-    document.querySelectorAll(selector).length,
+    countElements: (_page, selector) =>
+      document.querySelectorAll(selector).length,
 
-  warn: async (message) => {
-    await commands.__storycap_warn(message);
-  },
+    warn: async (message) => {
+      await commands.__storycap_warn(message);
+    },
 
-  reportWarning: async (warning) => {
-    await commands.__storycap_reportWarning(warning);
-  },
+    reportWarning: async (warning) => {
+      await commands.__storycap_reportWarning(warning);
+    },
 
-  readStrictEnvironment: () => commands.__storycap_readStrictEnvironment(),
-});
+    readStrictEnvironment: () => commands.__storycap_readStrictEnvironment(),
+
+    diagnostics: {
+      prepare: (context) => commands.__storycap_prepareDiagnostics(context),
+      inspectPage: (_page, request) => inspectPage(request),
+      readMetrics: () => readMetrics(),
+      getPendingRequests: () => pendingRequests,
+      // A take resolves with the image as base64 already.
+      encodeFrame: (data: string) => data,
+      write: (_page, context, files) =>
+        commands.__storycap_writeDiagnostics(context, files),
+    },
+  };
+};
 
 /**
  * Captures screenshot in Vitest browser environment using Storybook test context
@@ -456,6 +494,10 @@ export const screenshot = async (
   // Stories in one file render into one shared document, so concurrent tests
   // would each capture whichever story rendered last and still pass.
   if (runsConcurrently(context.task)) {
+    // A report of an earlier run would otherwise sit next to this error.
+    await adapter.diagnostics
+      ?.prepare(adapter.createContext(context))
+      .catch(() => {});
     throw new Error(
       `Cannot capture ${story}: its test runs concurrently with other tests in the same file, and those stories render into one shared page, so every screenshot would show whichever story rendered last. Run the Storybook tests in sequence: do not pass \`--sequence.concurrent\`, and set \`sequence.concurrent\` to \`false\` in the Vitest project that runs them (Vitest 4 reads it only from the root config).`,
     );

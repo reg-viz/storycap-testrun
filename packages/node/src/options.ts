@@ -1,5 +1,6 @@
 import type {
   ResolvedScreenshotOptions,
+  ScreenshotDiagnosticsOptions,
   ScreenshotOptions,
   ScreenshotOutputOptions,
 } from '@storycap-testrun/internal';
@@ -14,6 +15,12 @@ export type NodeScreenshotOptions = ScreenshotOptions<
   NodeScreenshotContext
 > & {
   output?: ScreenshotOutputOptions<NodeScreenshotContext>;
+  /**
+   * Where storycap writes diagnostics, and whether it diagnoses a failed
+   * capture. `dir` defaults to `__storycap_diagnostics__` in the current
+   * working directory.
+   */
+  diagnostics?: ScreenshotDiagnosticsOptions;
 };
 
 /**

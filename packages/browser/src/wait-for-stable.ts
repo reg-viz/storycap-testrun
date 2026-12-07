@@ -3,6 +3,7 @@ import type {
   WaitForStableOptions,
 } from '@storycap-testrun/internal';
 import {
+  readPageMetrics,
   trackRequests,
   waitForStableRequestsAndMetrics,
 } from '@storycap-testrun/internal';
@@ -131,12 +132,20 @@ export const waitForLoadingResources = async ({
 };
 
 /**
+ * Reads the page metrics by name, or `null` outside Chromium
+ */
+export const readMetrics = async (): Promise<Record<string, number> | null> =>
+  server.browser === 'chromium' ? readPageMetrics(cdp()) : null;
+
+/**
  * Waits for the page to be ready, then for in-flight requests and metrics
- * monitoring (Chromium only)
+ * monitoring (Chromium only). `recordPendingRequests` receives the requests
+ * still in flight when tracking stops, for the diagnostics of a failure.
  */
 export const waitForStable = async (
   context: ScreenshotContext,
   { metrics, network, signal }: WaitForStableOptions,
+  recordPendingRequests?: (requests: string[]) => void,
 ): Promise<void> => {
   const chromium = server.browser === 'chromium';
 
@@ -159,6 +168,9 @@ export const waitForStable = async (
   // channel closes soon after, so tracking stops at once rather than when the
   // loop next checks the signal.
   const stopTracking = () => {
+    if (tracker != null) {
+      recordPendingRequests?.(tracker.getPendingRequests());
+    }
     void tracker?.dispose().catch(() => {});
   };
   signal?.addEventListener('abort', stopTracking, { once: true });
@@ -192,6 +204,10 @@ export const waitForStable = async (
     }
   } finally {
     signal?.removeEventListener('abort', stopTracking);
+    // After an abort, `stopTracking` recorded them when tracking stopped.
+    if (tracker != null && !signal?.aborted) {
+      recordPendingRequests?.(tracker.getPendingRequests());
+    }
     // A failure to stop tracking must not hide why the wait failed.
     await tracker?.dispose().catch(() => {});
   }

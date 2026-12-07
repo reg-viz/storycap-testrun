@@ -10,8 +10,25 @@ import {
   ScreenshotCheckError,
   StabilityTimeoutError,
 } from './error';
+import type {
+  FailureDiagnostics,
+  FailureDiagnosticsAdapter,
+  FailureDiagnosticsFile,
+} from './failure-diagnostics';
+import {
+  FAILURE_OBSERVATION_DURATION,
+  FAILURE_REPORT_FILENAME,
+  renderFailureDiagnosticsMarkdown,
+  summarizeFailureDiagnostics,
+} from './failure-diagnostics';
 import type { ScreenshotHook } from './hook';
 import { createHookProcessor } from './hook';
+import type {
+  FrameComparison,
+  InspectPageRequest,
+  InspectPageResult,
+  PageActivity,
+} from './inspect-page';
 import type {
   ScreenshotFlakinessParameters,
   ScreenshotParameters,
@@ -31,6 +48,7 @@ import {
   validateStabilityTimeout,
   type ScreenshotSettingSource,
 } from './validate';
+import { STABLE_METRIC_NAMES } from './wait-for-stable';
 
 /**
  * Configuration for screenshot output directory and filename
@@ -419,6 +437,12 @@ export type DefaultStabilityTimeout = {
    * fails with, e.g. "80% of the Vitest `hookTimeout` of 30000 ms"
    */
   basis: string;
+  /**
+   * The test runner's own timeout in milliseconds, of which `timeout` is a
+   * share. A failure is diagnosed only in what is left of it, so that the
+   * runner's timeout does not replace the error.
+   */
+  runnerTimeout?: number;
 };
 
 export type RetakeScreenshotTakeFn<T> = () => Promise<T>;
@@ -633,6 +657,12 @@ export type ScreenshotAdapter<
   ) => Promise<string[]>;
 
   /**
+   * Diagnoses a capture that fails because its page does not settle or its
+   * retakes never match. Without it, such a failure is reported as before.
+   */
+  diagnostics?: FailureDiagnosticsAdapter<Page, SContext>;
+
+  /**
    * Prepares the capture environment before hooks run (e.g., adjust viewport/iframe).
    * Called before hooks.setup() so that all user hooks see the correct layout.
    * `viewport` carries the per-story viewport override, if any.
@@ -806,6 +836,21 @@ const MAX_TIMER_DELAY = 2 ** 31 - 1;
 // limit. Kept short: the runner's own timeout may follow soon after.
 const PAGE_ANSWER_GRACE = 250;
 
+// How long a page may take to answer while a failure is diagnosed, and to
+// compare two frames, which decodes both images in the page.
+const DIAGNOSTICS_ANSWER_TIMEOUT = 1000;
+const DIAGNOSTICS_COMPARE_TIMEOUT = 5000;
+
+// Watching and comparing end this long before the test runner's timeout:
+// the margin takes the write, which is not cut short once started, and then
+// throwing the error and restoring the page. Below `MINIMUM` diagnostics are
+// not started, and the observation leaves `WORK` for reading and writing.
+const DIAGNOSTICS_RUNNER_MARGIN = 500;
+const DIAGNOSTICS_MINIMUM_TIME = 500;
+const DIAGNOSTICS_WORK_TIME = 400;
+// Kept from the comparison's budget for writing the files.
+const DIAGNOSTICS_WRITE_TIME = 200;
+
 /**
  * Runs one capture step like `runUntilAborted`, with a signal that also
  * aborts once `timeout` ms pass, and rejects with `onTimeout()` then. The
@@ -887,43 +932,24 @@ export const createScreenshotFunction = <
 >(
   adapter: ScreenshotAdapter<Page, TestContext, Context>,
 ) => {
-  return async (
-    page: Page,
-    context: TestContext,
-    options: ScreenshotOptions<Page, Context> = {},
-  ): Promise<void> => {
-    const opts = resolveScreenshotOptions(options);
-    // A signal that is already aborted belongs to an earlier failure of this
-    // test (its own timeout, a cancelled run), not to this call. Honoring it
-    // would stop the capture `captureFailed` asks for of a story that timed
-    // out. Read before the first wait, so that this call's own timeout during
-    // that wait is not taken for an earlier one.
-    const providedSignal = adapter.getSignal?.(context);
-    const signal = providedSignal?.aborted ? undefined : providedSignal;
-
-    const ctx = adapter.createContext(context);
-    if (!opts.captureFailed && adapter.hasFailed?.(context) === true) {
-      // The story fails, so an image from an earlier run must not pass for
-      // this run's result, unless the story is not captured at all. Nothing
-      // here throws: test-runner would report it in place of the story's error.
-      const failedParams = await Promise.resolve(
-        adapter.getParameters(page, context),
-      ).catch(() => null);
-      if (failedParams?.skip === true) {
-        return;
-      }
-      await adapter
-        .resolveFilepath(ctx)
-        .then((filepath) => adapter.removeScreenshot?.(page, filepath))
-        .catch((removeError: unknown) => {
-          console.error(
-            `Failed to remove the screenshot of ${describeStory(ctx)} after its test failed:`,
-            removeError,
-          );
-        });
-      return;
-    }
-
+  const capture = async ({
+    page,
+    context,
+    opts,
+    ctx,
+    signal,
+    diagnosing,
+    calledAt,
+  }: {
+    page: Page;
+    context: TestContext;
+    opts: ResolvedScreenshotOptions<Page, Context>;
+    ctx: Context;
+    signal: AbortSignal | undefined;
+    diagnosing: Promise<boolean>;
+    /** When `screenshot()` was called, as `performance.now()` */
+    calledAt: number;
+  }): Promise<void> => {
     const rawParams = await adapter.getParameters(page, context);
     const {
       isValidMaskColor,
@@ -1154,6 +1180,278 @@ export const createScreenshotFunction = <
       }).catch(() => null);
     };
 
+    const { diagnostics } = adapter;
+
+    // Watches the page after a failure, writes what it saw, and returns the
+    // summary to append to the error, or `''` when nothing was written.
+    const diagnose = async (
+      error: { name: string; message: string },
+      retakeFrames?: {
+        frames: unknown[];
+        type: ScreenshotImageType;
+        scale: 'css' | 'device';
+        fullPage: boolean;
+      },
+    ): Promise<string> => {
+      if (diagnostics == null || !(await diagnosing)) {
+        return '';
+      }
+      const { runnerTimeout } = adapter.getDefaultStabilityTimeout();
+      const left =
+        runnerTimeout == null
+          ? Number.POSITIVE_INFINITY
+          : calledAt +
+            runnerTimeout -
+            DIAGNOSTICS_RUNNER_MARGIN -
+            performance.now();
+      const tooLate = `\nNo diagnostics were recorded: too little of the test runner's ${runnerTimeout} ms timeout was left to watch the page. Leave more time between \`flakiness.timeout\` and the runner's timeout to get them.`;
+      if (left < DIAGNOSTICS_MINIMUM_TIME) {
+        return tooLate;
+      }
+      const duration = Math.min(
+        FAILURE_OBSERVATION_DURATION,
+        Math.floor(left - DIAGNOSTICS_WORK_TIME),
+      );
+      const outOfTime = new Error('out of time');
+      const deadline = performance.now() + left;
+      try {
+        const recorded = await step(() =>
+          runWithinTimeLimit({
+            run: (limit) =>
+              recordFailure({
+                diagnostics,
+                error,
+                retakeFrames,
+                duration,
+                limit,
+                deadline,
+                // Read from the clock as well as the signal: in the browser
+                // package the page's work runs on the test's own thread, and
+                // a long comparison holds back the timer that aborts.
+                checkTime: () => {
+                  limit.throwIfAborted();
+                  if (performance.now() >= deadline) {
+                    throw outOfTime;
+                  }
+                },
+              }),
+            timeout: left,
+            signal,
+            onTimeout: () => outOfTime,
+          }),
+        );
+        // Not time-limited: `recordFailure` returns only before the
+        // deadline, and a write given up on half-way would leave the error
+        // naming a report that is not all there.
+        const [reportPath] = await step(() =>
+          diagnostics.write(page, ctx, recorded.files),
+        );
+        return `\n${summarizeFailureDiagnostics(recorded.report, reportPath ?? '')}`;
+      } catch (diagnosticsError) {
+        if (diagnosticsError === outOfTime) {
+          return tooLate;
+        }
+        // After an abort the next story may already be rendering, and the
+        // test runner reports its own timeout.
+        if (!signal?.aborted) {
+          console.error(
+            `Failed to record the failure diagnostics of ${describeStory(ctx)}:`,
+            diagnosticsError,
+          );
+        }
+        return '';
+      }
+    };
+
+    const recordFailure = async ({
+      diagnostics,
+      error,
+      retakeFrames,
+      duration,
+      limit,
+      deadline,
+      checkTime,
+    }: {
+      diagnostics: FailureDiagnosticsAdapter<Page, Context>;
+      error: { name: string; message: string };
+      retakeFrames:
+        | {
+            frames: unknown[];
+            type: ScreenshotImageType;
+            scale: 'css' | 'device';
+            fullPage: boolean;
+          }
+        | undefined;
+      duration: number;
+      /** Aborts when the story's signal does or the time left runs out */
+      limit: AbortSignal;
+      /** When the time left runs out, as `performance.now()` */
+      deadline: number;
+      /** Throws once the signal aborted or the time left ran out */
+      checkTime: () => void;
+    }): Promise<{
+      report: FailureDiagnostics<Context>;
+      files: FailureDiagnosticsFile[];
+    }> => {
+      const errors: string[] = [];
+      // Resolves `undefined` when the page does not answer in time, as when
+      // its main thread never yields, and records why.
+      const ask = async <T>(
+        what: string,
+        run: () => Promise<T>,
+        timeout: number,
+      ): Promise<T | undefined> =>
+        runWithinTimeLimit({
+          run,
+          timeout,
+          signal: limit,
+          onTimeout: () => new Error(`no answer within ${timeout} ms`),
+        }).catch((askError: unknown) => {
+          if (limit.aborted) {
+            throw askError;
+          }
+          errors.push(
+            `${what}: ${askError instanceof Error ? askError.message : String(askError)}`,
+          );
+          return undefined;
+        });
+      const inspect = <R extends InspectPageRequest>(
+        what: string,
+        request: R,
+        timeout = DIAGNOSTICS_ANSWER_TIMEOUT,
+      ) =>
+        ask(
+          what,
+          async () =>
+            (await diagnostics.inspectPage(
+              page,
+              request,
+            )) as InspectPageResult<R>,
+          timeout,
+        );
+      const readMetrics = () =>
+        ask(
+          'Page metrics',
+          () => diagnostics.readMetrics(page),
+          DIAGNOSTICS_ANSWER_TIMEOUT,
+        );
+
+      const started = await inspect('Changes to the page', { type: 'start' });
+      const answers = started !== undefined;
+      // A page that does not answer is not watched, so that a page whose
+      // main thread never yields does not push the error past the runner's
+      // timeout.
+      const watched = answers ? duration : 0;
+      const before = answers ? await readMetrics() : undefined;
+      await sleep(watched);
+      checkTime();
+      // Read before anything else runs in the page, since reading layout
+      // there would count as a change.
+      const after = before == null ? before : await readMetrics();
+      let activity: PageActivity | undefined;
+      let loading: string[] = [];
+      let comparison: FrameComparison | undefined;
+      if (answers) {
+        activity = await inspect('Changes to the page', { type: 'finish' });
+        const listed = await listLoadingResources();
+        if (listed == null) {
+          errors.push(
+            'Images and fonts still loading: the page did not answer',
+          );
+        }
+        loading = listed ?? [];
+      } else {
+        errors.push(
+          'The page was not inspected further, since it did not answer.',
+        );
+      }
+
+      const files: FailureDiagnosticsFile[] = [];
+      let retake: FailureDiagnostics<Context>['retake'] = null;
+      if (retakeFrames != null && retakeFrames.frames.length >= 2) {
+        const encoded = retakeFrames.frames
+          .slice(-2)
+          .map((frame) => diagnostics.encodeFrame(frame));
+        const extension =
+          retakeFrames.type === 'jpeg' ? 'jpg' : retakeFrames.type;
+        const names = encoded.map(
+          (_, index) => `frame-${index + 1}.${extension}`,
+        );
+        if (answers) {
+          checkTime();
+          comparison = await inspect(
+            'Comparison of the last two captures',
+            {
+              type: 'compare',
+              frames: encoded,
+              mime: `image/${retakeFrames.type}`,
+              scale: retakeFrames.scale,
+              fullPage: retakeFrames.fullPage,
+              budget: Math.floor(
+                Math.min(
+                  DIAGNOSTICS_COMPARE_TIMEOUT,
+                  deadline - performance.now() - DIAGNOSTICS_WRITE_TIME,
+                ),
+              ),
+            },
+            DIAGNOSTICS_COMPARE_TIMEOUT,
+          );
+        }
+        if (comparison?.elementsComplete === false) {
+          errors.push(
+            'Elements at the differing regions: not looked up in every region, since the comparison ran out of time',
+          );
+        }
+        retake = { frames: names, comparison: comparison ?? null };
+        files.push(
+          ...encoded.map((content, index): FailureDiagnosticsFile => ({
+            name: names[index] ?? '',
+            content,
+            encoding: 'base64',
+          })),
+        );
+      }
+
+      const report: FailureDiagnostics<Context> = {
+        story: ctx,
+        error: { name: error.name, message: error.message },
+        observation: {
+          duration: watched,
+          answered: answers,
+          metrics:
+            before == null || after == null
+              ? null
+              : STABLE_METRIC_NAMES.map((name) => ({
+                  name,
+                  before: before[name] ?? 0,
+                  after: after[name] ?? 0,
+                })),
+          mutations: activity?.mutations ?? [],
+          mutationCount: activity?.mutationCount ?? 0,
+          animations: activity?.animations ?? [],
+          loading,
+          requests: diagnostics.getPendingRequests(),
+          errors,
+        },
+        retake,
+      };
+      const written: FailureDiagnosticsFile[] = [
+        {
+          name: FAILURE_REPORT_FILENAME,
+          content: renderFailureDiagnosticsMarkdown(report),
+          encoding: 'utf8',
+        },
+        {
+          name: 'report.json',
+          content: `${JSON.stringify(report, null, 2)}\n`,
+          encoding: 'utf8',
+        },
+        ...files,
+      ];
+      checkTime();
+      return { report, files: written };
+    };
+
     const processor = createHookProcessor(hooks, signal);
     // Teardown runs in reverse, so listing the built-in hooks last runs them
     // first: they only remove nodes, while a user teardown may wait on browser
@@ -1195,11 +1493,12 @@ export const createScreenshotFunction = <
           new StabilityTimeoutError(stabilityTimeoutMessage(timeLimit)),
       }).catch(async (error: unknown) => {
         if (error instanceof StabilityTimeoutError) {
+          const message = stabilityTimeoutMessage(
+            timeLimit,
+            (await listLoadingResources()) ?? [],
+          );
           throw new StabilityTimeoutError(
-            stabilityTimeoutMessage(
-              timeLimit,
-              (await listLoadingResources()) ?? [],
-            ),
+            message + (await diagnose({ name: error.name, message })),
           );
         }
         // The adapter checks the count only where metrics are read (Chromium),
@@ -1208,7 +1507,10 @@ export const createScreenshotFunction = <
           validateFlakinessRetries({ group: 'metrics', ...metricsFailure });
         }
         if (error instanceof MetricsTimeoutError) {
-          throw new MetricsTimeoutError(metricsTimeoutMessage(metricsFailure));
+          const message = metricsTimeoutMessage(metricsFailure);
+          throw new MetricsTimeoutError(
+            message + (await diagnose({ name: error.name, message })),
+          );
         }
         throw error;
       });
@@ -1244,15 +1546,20 @@ export const createScreenshotFunction = <
           }
           const recheck = await listLoadingResources();
           if (recheck == null) {
-            throw error;
+            throw new StabilityTimeoutError(
+              error.message +
+                (await diagnose({ name: error.name, message: error.message })),
+            );
           }
           return recheck;
         });
         // Ended by the time limit rather than by `flakiness.network.timeout`,
         // which would only warn.
         if (loading.length > 0 && stabilityLeft < networkLeft) {
+          const message = stabilityTimeoutMessage(timeLimit, loading);
           throw new StabilityTimeoutError(
-            stabilityTimeoutMessage(timeLimit, loading),
+            message +
+              (await diagnose({ name: 'StabilityTimeoutError', message })),
           );
         }
         if (loading.length > 0) {
@@ -1280,26 +1587,45 @@ export const createScreenshotFunction = <
         ...(params.scale != null && { scale: params.scale }),
       };
 
+      // The last two takes, which differ when the retakes never match
+      let frames: unknown[] = [];
       const retake = (path: string) =>
         retakeScreenshotIfNeeded(
           async () => {
-            return adapter.takeScreenshot(page, path, {
+            const data: unknown = await adapter.takeScreenshot(page, path, {
               ...imageOptions,
               type,
               viewport: params.viewport,
             });
+            frames = [...frames.slice(-1), data];
+            return data;
           },
           adapter.createHash,
           flakiness,
           signal,
-        ).catch((error: unknown) => {
-          if (error instanceof RetakeExceededError) {
-            throw new RetakeExceededError(retakeExceededMessage(retakeFailure));
-          }
-          throw error;
-        });
+        );
 
       const { moveScreenshot } = adapter;
+      // A failed retake is diagnosed only after the step, so that the image
+      // it took is removed first and the diagnostics go elsewhere.
+      const reportRetakeFailure = async (error: unknown): Promise<never> => {
+        if (!(error instanceof RetakeExceededError)) {
+          throw error;
+        }
+        const message = retakeExceededMessage(retakeFailure);
+        throw new RetakeExceededError(
+          message +
+            (await diagnose(
+              { name: error.name, message },
+              {
+                frames,
+                type,
+                scale: imageOptions.scale,
+                fullPage: imageOptions.fullPage !== false,
+              },
+            )),
+        );
+      };
       // Without a move, every take writes to the output path itself, and a
       // failed capture removes what it wrote there.
       const takeFilepath =
@@ -1324,7 +1650,9 @@ export const createScreenshotFunction = <
           );
           throw error;
         }
-      });
+      }).catch(reportRetakeFailure);
+      // The capture succeeded, and its earlier diagnostics are gone.
+      await diagnosing;
 
       await step(() => processor.postCapture(page, ctx, filepath));
     } catch (error) {
@@ -1362,6 +1690,74 @@ export const createScreenshotFunction = <
         await adapter.cleanupCapture?.(page, ctx);
       }
       await tornDown;
+    }
+  };
+
+  return async (
+    page: Page,
+    context: TestContext,
+    options: ScreenshotOptions<Page, Context> = {},
+  ): Promise<void> => {
+    const calledAt = performance.now();
+    const opts = resolveScreenshotOptions(options);
+    // A signal that is already aborted belongs to an earlier failure of this
+    // test (its own timeout, a cancelled run), not to this call. Honoring it
+    // would stop the capture `captureFailed` asks for of a story that timed
+    // out. Read before the first wait, so that this call's own timeout during
+    // that wait is not taken for an earlier one.
+    const providedSignal = adapter.getSignal?.(context);
+    const signal = providedSignal?.aborted ? undefined : providedSignal;
+
+    const ctx = adapter.createContext(context);
+    // Started before the parameters are read, so that a story that failed in
+    // its test, is now skipped, or is rejected by validation keeps no report
+    // either; it runs alongside the capture, so a story that captures spends
+    // no time on it.
+    const { diagnostics } = adapter;
+    if (!opts.captureFailed && adapter.hasFailed?.(context) === true) {
+      // The story fails, so an image from an earlier run must not pass for
+      // this run's result, unless the story is not captured at all. Nothing
+      // here throws: test-runner would report it in place of the story's error.
+      const removingImage = (async () => {
+        const failedParams = await Promise.resolve(
+          adapter.getParameters(page, context),
+        ).catch(() => null);
+        if (failedParams?.skip === true) {
+          return;
+        }
+        await adapter
+          .resolveFilepath(ctx)
+          .then((filepath) => adapter.removeScreenshot?.(page, filepath))
+          .catch((removeError: unknown) => {
+            console.error(
+              `Failed to remove the screenshot of ${describeStory(ctx)} after its test failed:`,
+              removeError,
+            );
+          });
+      })();
+      // The earlier failure report goes even for a skipped story, as it does
+      // on the capture path; a log about removing it would only bury the
+      // story's own error.
+      await Promise.all([
+        diagnostics?.prepare(ctx).catch(() => {}),
+        removingImage,
+      ]);
+      return;
+    }
+    const diagnosing: Promise<boolean> =
+      diagnostics == null
+        ? Promise.resolve(false)
+        : diagnostics.prepare(ctx).catch((error: unknown) => {
+            console.error(
+              `Failed to remove the earlier failure diagnostics of ${describeStory(ctx)}:`,
+              error,
+            );
+            return false;
+          });
+    try {
+      await capture({ page, context, opts, ctx, signal, diagnosing, calledAt });
+    } finally {
+      await diagnosing;
     }
   };
 };
