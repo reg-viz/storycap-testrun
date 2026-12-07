@@ -4033,6 +4033,52 @@ describe('createScreenshotFunction suspicious capture checks', () => {
     expect(reportWarning).not.toHaveBeenCalled();
   });
 
+  test('should not warn about anything when the test times out in a teardown hook', async () => {
+    const controller = new AbortController();
+    adapter.getSignal = () => controller.signal;
+    inspectCapture.mockResolvedValue({
+      empty: { root: 'body', elements: 0 },
+      images: [],
+      fonts: [],
+      origin: 'http://127.0.0.1',
+    });
+
+    await run({
+      hooks: [
+        {
+          teardown: async () => {
+            controller.abort();
+          },
+        },
+      ],
+    }).catch(() => {});
+
+    expect(reportWarning).not.toHaveBeenCalled();
+  });
+
+  test('should still pass when a warning cannot be sent', async () => {
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    inspectCapture.mockResolvedValue({
+      empty: { root: 'body', elements: 0 },
+      images: [],
+      fonts: [],
+      origin: 'http://127.0.0.1',
+    });
+    reportWarning.mockRejectedValue(new Error('closed'));
+
+    try {
+      await expect(run()).resolves.toBeUndefined();
+      expect(consoleError).toHaveBeenCalledWith(
+        'Could not report a warning for story "test-name" (test-id):',
+        expect.objectContaining({ message: 'closed' }),
+      );
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
   test('should report the warnings after the postCapture hooks', async () => {
     const calls: string[] = [];
     inspectCapture.mockResolvedValue({

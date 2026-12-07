@@ -253,7 +253,7 @@ Milliseconds without a request starting or finishing after which pending fetch a
 **Type:** `number`  
 **Default:** `10000`
 
-The longest the capture waits for requests, in milliseconds. When it passes, the screenshot is taken anyway, and a warning lists the requests still in flight. Requests that never finish, like an image whose server never answers, make every capture of that story wait this long; turn the wait off for that story with the [`flakiness`](#flakiness) parameter.
+The longest the capture waits for requests, in milliseconds. When it passes, the screenshot is taken anyway, and a warning lists the requests still in flight. Requests that never finish, like an image whose server never answers, make every capture of that story wait this long; turn the wait off for that story with the [`flakiness`](#flakiness) parameter. The images and fonts still loading at the capture are then listed in an `unloadedResource` warning; turn it off for that story with [`checks`](#checks) (`checks: { unloadedResource: false }`).
 
 Keep it well below the test framework's timeout, since the capture also spends time on metrics monitoring, retakes and hooks: the test-runner's test timeout defaults to 15 s, so a story that waits the full 10 s and takes several seconds more to render can fail with a timeout before the warning. The whole wait, this one included, is also bounded by [`flakiness.timeout`](#flakinesstimeout): when it passes first, the story fails instead of being captured with a warning.
 

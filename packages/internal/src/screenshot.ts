@@ -2014,8 +2014,19 @@ export const createScreenshotFunction = <
       }
       await tornDown;
     }
+    // An abort during the teardown hooks means the story failed on its
+    // timeout. These checks never throw in strict mode, so a warning that
+    // cannot be sent must not fail a capture whose image is written.
+    if (signal?.aborted) {
+      return;
+    }
     for (const [check, message] of warnings) {
-      await report(check, message);
+      await report(check, message).catch((error: unknown) => {
+        console.error(
+          `Could not report a warning for ${describeStory(ctx)}:`,
+          error,
+        );
+      });
     }
   };
 
