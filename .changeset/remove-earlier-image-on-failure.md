@@ -29,8 +29,9 @@ run. A `postCapture` or `teardown` hook that throws still fails the story
 after its verified image was saved, and that image stays.
 
 `ScreenshotAdapter.removeScreenshot` in `@storycap-testrun/internal` is now
-also called with the output path: when a capture starts, when a story is not
-captured because it failed, and, for an adapter without `moveScreenshot`,
+also called with the output path: when a capture starts, when its parameters
+are rejected, when a story is not captured because it failed, and, for an
+adapter without `moveScreenshot`,
 when the capture fails after its takes wrote there.
 The `__storycap_removeScreenshot` browser command of the Vitest plugin also
 removes the file at an output path that `resolveScreenshotFilepath` returned.

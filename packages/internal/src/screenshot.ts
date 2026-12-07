@@ -550,8 +550,9 @@ export type ScreenshotAdapter<
   /**
    * Removes the file at `filepath`, if any. Called with the output path when
    * a capture starts, so that an image from an earlier run does not stay
-   * there when this capture fails, and when a story is not captured because
-   * it already failed (see `hasFailed`), and with the path a take wrote to (the
+   * there when this capture fails, when its parameters are rejected, and
+   * when a story is not captured because it already failed (see
+   * `hasFailed`), and with the path a take wrote to (the
    * temporary path with `moveScreenshot`, the output path without it) when
    * the capture fails before its image is verified. Without it, a failed
    * capture leaves the output path as it was.
