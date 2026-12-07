@@ -14,7 +14,7 @@ the two apart. In `@storycap-testrun/node`, a capture that failed with
 
 Now, in both `@storycap-testrun/browser` and `@storycap-testrun/node`, the
 image at a story's output path is removed when its capture starts, and only
-a verified capture is written back. A story whose parameters are invalid,
+a verified capture is written back. A story whose parameters are invalid or fail a strict-mode check,
 whose page does not settle within `flakiness.timeout`
 (`StabilityTimeoutError`), whose retakes never match (`RetakeExceededError`),
 whose take or `setup`/`preCapture` hook fails, or, in browser, whose Vitest
