@@ -1255,3 +1255,166 @@ describe('__storycap_prepareDiagnostics and __storycap_writeDiagnostics', () => 
     ).rejects.toThrow('Failure diagnostics are turned off.');
   });
 });
+
+describe('__storycap_readRepeatEnvironment', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test('returns STORYCAP_REPEAT and STORYCAP_CPU_SLOWDOWN from the Vitest process', async () => {
+    vi.stubEnv('STORYCAP_REPEAT', '5');
+    vi.stubEnv('STORYCAP_CPU_SLOWDOWN', undefined);
+
+    await expect(
+      getCommands().__storycap_readRepeatEnvironment({}),
+    ).resolves.toEqual({ repeat: '5', cpuSlowdown: undefined });
+  });
+});
+
+describe('__storycap_prepareRepeat and __storycap_writeRepeatReport', () => {
+  let dir: string;
+  let output: string;
+  const story = {
+    id: 'example--primary',
+    name: 'Primary',
+    file: 'Example.stories.tsx',
+    displayName: 'Primary',
+    testName: '',
+  };
+  const project = (name: string) => ({ project: { name } });
+  const report = (content: string) => ({
+    name: 'report.md',
+    content,
+    encoding: 'utf8',
+  });
+
+  beforeEach(async () => {
+    startNewRun();
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-repeat-'));
+    output = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-output-'));
+  });
+
+  afterEach(async () => {
+    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(output, { recursive: true, force: true });
+  });
+
+  test('resolves a path for each capture under repeat, by project, in the format of the screenshot', async () => {
+    const commands = getCommands({
+      diagnostics: { dir },
+      output: { dir: output, file: '[name].jpg' },
+    });
+
+    const paths = await commands.__storycap_prepareRepeat(
+      project('storybook (chromium)'),
+      { ...story, testName: 'has a child' },
+      3,
+    );
+
+    const storyDir = path.join(
+      dir,
+      'repeat',
+      'storybook (chromium)',
+      'example--primary--has a child',
+    );
+    expect(paths).toEqual([
+      path.join(storyDir, 'capture-01.jpg'),
+      path.join(storyDir, 'capture-02.jpg'),
+      path.join(storyDir, 'capture-03.jpg'),
+    ]);
+    await expect(fs.readdir(output)).resolves.toEqual([]);
+  });
+
+  test('pads the capture number to the width of the count', async () => {
+    const commands = getCommands({ diagnostics: { dir } });
+
+    const paths: string[] = await commands.__storycap_prepareRepeat(
+      project(''),
+      story,
+      100,
+    );
+
+    expect(path.basename(paths[0]!)).toBe('capture-001.png');
+    expect(path.basename(paths[99]!)).toBe('capture-100.png');
+  });
+
+  test('removes what an earlier repeated capture left for the story only', async () => {
+    const commands = getCommands({ diagnostics: { dir } });
+    const [old] = await commands.__storycap_writeRepeatReport(
+      project(''),
+      story,
+      [report('old')],
+    );
+    const [other] = await commands.__storycap_writeRepeatReport(
+      project(''),
+      { ...story, id: 'example--secondary' },
+      [report('other')],
+    );
+    const failure = path.join(dir, 'failures', 'example--primary');
+    await fs.mkdir(failure, { recursive: true });
+
+    await commands.__storycap_prepareRepeat(project(''), story, 2);
+
+    await expect(fs.access(old)).rejects.toThrow('ENOENT');
+    await expect(fs.readFile(other, 'utf8')).resolves.toBe('other');
+    await expect(fs.access(failure)).resolves.toBeUndefined();
+  });
+
+  test('keeps a story id from the page inside the repeat directory', async () => {
+    const commands = getCommands({ diagnostics: { dir } });
+
+    const [file] = await commands.__storycap_prepareRepeat(
+      project('../..'),
+      { ...story, id: '../../escape' },
+      2,
+    );
+
+    expect(path.relative(path.join(dir, 'repeat'), file)).toBe(
+      path.join('..___', '.._.._escape', 'capture-01.png'),
+    );
+  });
+
+  test.each([0, 101, 2.5, Number.NaN])(
+    'refuses a count of %s',
+    async (count) => {
+      const commands = getCommands({ diagnostics: { dir } });
+
+      await expect(
+        commands.__storycap_prepareRepeat(project(''), story, count),
+      ).rejects.toThrow(`Cannot capture a story ${count} times`);
+    },
+  );
+
+  test('writes the report and resolves its paths', async () => {
+    const commands = getCommands({ diagnostics: { dir } });
+
+    const paths = await commands.__storycap_writeRepeatReport(
+      project(''),
+      story,
+      [
+        report('# report'),
+        { name: 'report.json', content: '{}', encoding: 'utf8' },
+      ],
+    );
+
+    const storyDir = path.join(dir, 'repeat', 'example--primary');
+    expect(paths).toEqual([
+      path.join(storyDir, 'report.md'),
+      path.join(storyDir, 'report.json'),
+    ]);
+    await expect(fs.readFile(paths[0], 'utf8')).resolves.toBe('# report');
+  });
+
+  test.each([
+    { name: '../evil.sh', content: 'x', encoding: 'utf8' },
+    { name: 'capture-01.png', content: 'x', encoding: 'utf8' },
+    { name: 'report.md', content: 'x', encoding: 'base64' },
+  ])('refuses to write $name as $encoding', async (file) => {
+    const commands = getCommands({ diagnostics: { dir } });
+
+    await expect(
+      commands.__storycap_writeRepeatReport(project(''), story, [file]),
+    ).rejects.toThrow(`Cannot write ${JSON.stringify(file.name)}`);
+    await expect(fs.readdir(dir)).resolves.toEqual([]);
+  });
+});

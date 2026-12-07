@@ -34,3 +34,13 @@ export class StabilityTimeoutError extends Error {
     this.prototype.name = 'StabilityTimeoutError';
   }
 }
+
+/**
+ * Thrown when the captures of a story repeated with `STORYCAP_REPEAT` differ,
+ * the run stopped before every capture asked for, or fewer than two were taken
+ */
+export class RepeatCaptureError extends Error {
+  static {
+    this.prototype.name = 'RepeatCaptureError';
+  }
+}

@@ -5,6 +5,7 @@ export * from './failure-diagnostics';
 export * from './hook';
 export * from './inspect-page';
 export * from './parameters';
+export * from './repeat-capture';
 export * from './screenshot';
 export * from './utility';
 export * from './validate';

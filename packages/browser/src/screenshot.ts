@@ -14,6 +14,7 @@ import { createMaskingHook } from './hooks/masking';
 import { createRemovalHook } from './hooks/removal';
 import { withStoryLayout } from './layout';
 import type { BrowserScreenshotOptions } from './options';
+import { readRepeatSettings, repeatScreenshot } from './repeat';
 import type {
   MoveScreenshotParams,
   MoveScreenshotResult,
@@ -21,6 +22,10 @@ import type {
   RemoveScreenshotResult,
   PrepareDiagnosticsParams,
   PrepareDiagnosticsResult,
+  PrepareRepeatParams,
+  PrepareRepeatResult,
+  ReadRepeatEnvironmentParams,
+  ReadRepeatEnvironmentResult,
   PrepareViewportParams,
   PrepareViewportResult,
   ReadStrictEnvironmentParams,
@@ -39,6 +44,8 @@ import type {
   WarnResult,
   WriteDiagnosticsParams,
   WriteDiagnosticsResult,
+  WriteRepeatReportParams,
+  WriteRepeatReportResult,
 } from './vitest-plugin';
 import {
   readMetrics,
@@ -82,6 +89,15 @@ declare module 'vitest/browser' {
     __storycap_writeDiagnostics: (
       ...params: WriteDiagnosticsParams
     ) => WriteDiagnosticsResult;
+    __storycap_readRepeatEnvironment: (
+      ...params: ReadRepeatEnvironmentParams
+    ) => ReadRepeatEnvironmentResult;
+    __storycap_prepareRepeat: (
+      ...params: PrepareRepeatParams
+    ) => PrepareRepeatResult;
+    __storycap_writeRepeatReport: (
+      ...params: WriteRepeatReportParams
+    ) => WriteRepeatReportResult;
   }
 }
 
@@ -91,6 +107,8 @@ type TestContextWithStory = TestContext & {
     storyName: string;
     parameters: Record<string, any>;
     globals?: Record<string, any>;
+    /** Renders the story again and runs its play function */
+    run?: () => Promise<unknown>;
   };
 };
 
@@ -217,6 +235,9 @@ const PLUGIN_COMMANDS = [
   '__storycap_readStrictEnvironment',
   '__storycap_prepareDiagnostics',
   '__storycap_writeDiagnostics',
+  '__storycap_readRepeatEnvironment',
+  '__storycap_prepareRepeat',
+  '__storycap_writeRepeatReport',
 ] as const;
 
 /**
@@ -482,12 +503,22 @@ export const screenshot = async (
   context: TestContext,
   options: BrowserScreenshotOptions = {},
 ): Promise<void> => {
+  const startedAt = performance.now();
   assertTestContextWithStory(context);
+  // Read before the first `await`, as `createScreenshotFunction` reads it: a
+  // signal aborted already belongs to an earlier failure of this test, and
+  // one that aborts during a wait here is this call's own hook timeout.
+  const signal = context.signal?.aborted ? undefined : context.signal;
 
-  const adapter = createBrowserScreenshotAdapter({
-    storybookViewport: getStorybookViewport(context.story),
-  });
-  const story = describeStory(adapter.createContext(context));
+  const storybookViewport = getStorybookViewport(context.story);
+  const { layout, ...screenshotOptions } = options;
+  const createAdapter = () => {
+    const adapter = createBrowserScreenshotAdapter({ storybookViewport });
+    return layout === true
+      ? withStoryLayout(adapter, context.story.parameters['layout'])
+      : adapter;
+  };
+  const story = describeStory(createAdapter().createContext(context));
 
   assertPluginCommandsRegistered(story);
 
@@ -495,6 +526,7 @@ export const screenshot = async (
   // would each capture whichever story rendered last and still pass.
   if (runsConcurrently(context.task)) {
     // A report of an earlier run would otherwise sit next to this error.
+    const adapter = createAdapter();
     await adapter.diagnostics
       ?.prepare(adapter.createContext(context))
       .catch(() => {});
@@ -503,19 +535,56 @@ export const screenshot = async (
     );
   }
 
-  const { layout, ...screenshotOptions } = options;
-  const fn = createScreenshotFunction(
-    layout === true
-      ? withStoryLayout(adapter, context.story.parameters['layout'])
-      : adapter,
-  );
-
   // Registered before the first `await`, which is as far as an un-awaited
   // call gets before its hook returns.
   let running = true;
   failIfUnawaited(context, story, () => running);
 
   try {
+    const repeat = await readRepeatSettings();
+    // `createScreenshotFunction` would take a signal aborted by now for an
+    // earlier failure, and go on capturing the next story's page.
+    if (signal?.aborted) {
+      if (repeat == null) {
+        // What `createScreenshotFunction` removes first, so that a story whose
+        // hook timed out keeps no image or report of an earlier run.
+        const adapter = createAdapter();
+        const ctx = adapter.createContext(context);
+        await adapter.diagnostics?.prepare(ctx).catch(() => false);
+        const params = await Promise.resolve(
+          adapter.getParameters(page, context),
+        ).catch(() => null);
+        if (params?.skip !== true) {
+          await adapter
+            .resolveFilepath(ctx)
+            .then((filepath) => adapter.removeScreenshot?.(page, filepath))
+            .catch(() => {});
+        }
+      }
+      signal.throwIfAborted();
+    }
+    if (repeat != null) {
+      const { run } = context.story;
+      await repeatScreenshot({
+        page,
+        context,
+        options: screenshotOptions,
+        settings: repeat,
+        createAdapter,
+        rerender: run == null ? undefined : () => run.call(context.story),
+        getStabilityTimeout: (left) => {
+          const limit = getDefaultStabilityTimeout(left);
+          return {
+            ...limit,
+            basis: `80% of the ${left} ms left of the Vitest \`hookTimeout\` of ${server.config.hookTimeout} ms when this capture of the repeated capture started`,
+          };
+        },
+        startedAt,
+        signal,
+      });
+      return;
+    }
+    const fn = createScreenshotFunction(createAdapter());
     // Vitest keeps the real mouse where the last story left it, and the next
     // story on the page renders under it. Resetting after the capture rather
     // than before keeps a hover that this story's own play function set up.

@@ -61,8 +61,17 @@ vi.mock('vitest/browser', () => ({
     __storycap_writeDiagnostics: vi
       .fn<Commands['__storycap_writeDiagnostics']>()
       .mockResolvedValue([]),
+    __storycap_readRepeatEnvironment: vi
+      .fn<Commands['__storycap_readRepeatEnvironment']>()
+      .mockResolvedValue({ repeat: undefined, cpuSlowdown: undefined }),
+    __storycap_prepareRepeat: vi
+      .fn<Commands['__storycap_prepareRepeat']>()
+      .mockResolvedValue([]),
+    __storycap_writeRepeatReport: vi
+      .fn<Commands['__storycap_writeRepeatReport']>()
+      .mockResolvedValue([]),
   },
-  server: { config: { hookTimeout: 30_000 } },
+  server: { config: { hookTimeout: 30_000 }, browser: 'chromium' },
 }));
 
 // Mock the hook modules
@@ -1101,6 +1110,9 @@ describe('screenshot', () => {
       '__storycap_readStrictEnvironment',
       '__storycap_prepareDiagnostics',
       '__storycap_writeDiagnostics',
+      '__storycap_readRepeatEnvironment',
+      '__storycap_prepareRepeat',
+      '__storycap_writeRepeatReport',
     ] as const;
     type Name = (typeof names)[number];
     let saved: Partial<Record<Name, unknown>>;
@@ -1123,7 +1135,7 @@ describe('screenshot', () => {
       await expect(
         screenshot({} as BrowserPage, createStoryContext()),
       ).rejects.toThrow(
-        'Cannot capture story "B No Hover" (hover--b-no-hover): the storycap Vitest plugin is not registered in this Vitest project, so its browser commands (`resolveScreenshotFilepath`, `__storycap_takeScreenshot`, `__storycap_moveScreenshot`, `__storycap_removeScreenshot`, `__storycap_prepareViewport`, `__storycap_restoreViewport`, `__storycap_resetPointer`, `__storycap_warn`, `__storycap_reportWarning`, `__storycap_readStrictEnvironment`, `__storycap_prepareDiagnostics`, `__storycap_writeDiagnostics`) do not exist. Add `storycap()` from \'@storycap-testrun/browser/vitest-plugin\' to the `plugins` of the Vitest project that runs the Storybook tests.',
+        'Cannot capture story "B No Hover" (hover--b-no-hover): the storycap Vitest plugin is not registered in this Vitest project, so its browser commands (`resolveScreenshotFilepath`, `__storycap_takeScreenshot`, `__storycap_moveScreenshot`, `__storycap_removeScreenshot`, `__storycap_prepareViewport`, `__storycap_restoreViewport`, `__storycap_resetPointer`, `__storycap_warn`, `__storycap_reportWarning`, `__storycap_readStrictEnvironment`, `__storycap_prepareDiagnostics`, `__storycap_writeDiagnostics`, `__storycap_readRepeatEnvironment`, `__storycap_prepareRepeat`, `__storycap_writeRepeatReport`) do not exist. Add `storycap()` from \'@storycap-testrun/browser/vitest-plugin\' to the `plugins` of the Vitest project that runs the Storybook tests.',
       );
     });
   });
@@ -1188,6 +1200,29 @@ describe('screenshot', () => {
       await capture.catch(() => {});
     });
 
+    test('stops when the hook times out while the repeat setting is read', async () => {
+      const { commands } = await import('vitest/browser');
+      const { context, controller } = createFinishableContext();
+      const timeout = new Error('Hook timed out');
+      vi.mocked(
+        commands.__storycap_readRepeatEnvironment,
+      ).mockImplementationOnce(async () => {
+        controller.abort(timeout);
+        return { repeat: undefined, cpuSlowdown: undefined };
+      });
+
+      await expect(screenshot({} as BrowserPage, context)).rejects.toBe(
+        timeout,
+      );
+      expect(commands.__storycap_takeScreenshot).not.toHaveBeenCalled();
+      expect(commands.__storycap_moveScreenshot).not.toHaveBeenCalled();
+      // The image and report of an earlier run go, as when a capture starts.
+      expect(commands.__storycap_removeScreenshot).toHaveBeenCalledWith(
+        expect.stringMatching(/\.png$/),
+      );
+      expect(commands.__storycap_prepareDiagnostics).toHaveBeenCalled();
+    });
+
     test('captures when Vitest refuses to register the check', async () => {
       const { commands } = await import('vitest/browser');
       const context = Object.assign(createStoryContext(), {
@@ -1214,6 +1249,36 @@ describe('screenshot', () => {
     await expect(
       screenshot({} as BrowserPage, createStoryContext()),
     ).rejects.toThrow('capture failed');
+  });
+
+  test('captures repeatedly into the diagnostics directory when STORYCAP_REPEAT is set', async () => {
+    const { commands } = await import('vitest/browser');
+    vi.mocked(commands.__storycap_readRepeatEnvironment).mockResolvedValueOnce({
+      repeat: '2',
+      cpuSlowdown: undefined,
+    });
+    vi.mocked(commands.__storycap_prepareRepeat).mockResolvedValueOnce([
+      '/diagnostics/capture-01.png',
+      '/diagnostics/capture-02.png',
+    ]);
+    const context = createStoryContext();
+    const run = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    Object.assign((context as any).story, { run });
+
+    await screenshot({} as BrowserPage, context);
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(commands.resolveScreenshotFilepath).not.toHaveBeenCalled();
+    expect(
+      vi
+        .mocked(commands.__storycap_moveScreenshot)
+        .mock.calls.map(([, to]) => to),
+    ).toEqual(['/diagnostics/capture-01.png', '/diagnostics/capture-02.png']);
+    expect(commands.__storycap_warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'Repeated capture of story "B No Hover" (hover--b-no-hover): all 2 captures are identical',
+      ),
+    );
   });
 
   test('moves only a verified image to the output path', async () => {
