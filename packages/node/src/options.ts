@@ -16,9 +16,9 @@ export type NodeScreenshotOptions = ScreenshotOptions<
 > & {
   output?: ScreenshotOutputOptions<NodeScreenshotContext>;
   /**
-   * Where storycap writes diagnostics, and whether it diagnoses a failed
-   * capture. `dir` defaults to `__storycap_diagnostics__` in the current
-   * working directory.
+   * Where storycap writes diagnostics, whether it diagnoses a failed
+   * capture, and whether it records every capture. `dir` defaults to
+   * `__storycap_diagnostics__` in the current working directory.
    */
   diagnostics?: ScreenshotDiagnosticsOptions;
 };

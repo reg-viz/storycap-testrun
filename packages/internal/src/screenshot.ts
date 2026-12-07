@@ -1,7 +1,9 @@
+import type { CaptureRecorder, CaptureRecordsAdapter } from './capture-record';
+import { createCaptureRecorder } from './capture-record';
 import type { ScreenshotContext } from './context';
 import type { ScreenshotWarning } from './diagnostics';
 import {
-  parseStrictEnvironment,
+  parseEnvironmentFlag,
   STRICT_ENVIRONMENT_VARIABLE,
 } from './diagnostics';
 import {
@@ -663,6 +665,12 @@ export type ScreenshotAdapter<
   diagnostics?: FailureDiagnosticsAdapter<Page, SContext>;
 
   /**
+   * Writes a record of every capture, for comparing two runs. Without it, no
+   * record is written.
+   */
+  records?: CaptureRecordsAdapter<Page, SContext>;
+
+  /**
    * Prepares the capture environment before hooks run (e.g., adjust viewport/iframe).
    * Called before hooks.setup() so that all user hooks see the correct layout.
    * `viewport` carries the per-story viewport override, if any.
@@ -940,6 +948,7 @@ export const createScreenshotFunction = <
     signal,
     diagnosing,
     calledAt,
+    recorder,
   }: {
     page: Page;
     context: TestContext;
@@ -949,6 +958,7 @@ export const createScreenshotFunction = <
     diagnosing: Promise<boolean>;
     /** When `screenshot()` was called, as `performance.now()` */
     calledAt: number;
+    recorder: CaptureRecorder;
   }): Promise<void> => {
     const rawParams = await adapter.getParameters(page, context);
     const {
@@ -996,7 +1006,7 @@ export const createScreenshotFunction = <
     let strict: Promise<boolean> | undefined;
     const isStrict = (): Promise<boolean> => {
       strict ??= Promise.resolve(adapter.readStrictEnvironment?.()).then(
-        (value) => parseStrictEnvironment(value) ?? opts.strict,
+        (value) => parseEnvironmentFlag(value) ?? opts.strict,
       );
       return strict;
     };
@@ -1492,6 +1502,7 @@ export const createScreenshotFunction = <
         onTimeout: () =>
           new StabilityTimeoutError(stabilityTimeoutMessage(timeLimit)),
       }).catch(async (error: unknown) => {
+        recorder.time('stable', waitStart);
         if (error instanceof StabilityTimeoutError) {
           const message = stabilityTimeoutMessage(
             timeLimit,
@@ -1514,10 +1525,13 @@ export const createScreenshotFunction = <
         }
         throw error;
       });
+      recorder.time('stable', waitStart);
 
       const { delay } = params;
       if (delay != null) {
+        const delayStart = performance.now();
         await step(() => sleep(delay));
+        recorder.time('delay', delayStart);
       }
 
       // After `delay`, which does not count against the timeout, and before
@@ -1541,6 +1555,7 @@ export const createScreenshotFunction = <
           onTimeout: () =>
             new StabilityTimeoutError(stabilityTimeoutMessage(timeLimit)),
         }).catch(async (error: unknown) => {
+          recorder.time('loadingResources', now);
           if (!(error instanceof StabilityTimeoutError)) {
             throw error;
           }
@@ -1553,6 +1568,7 @@ export const createScreenshotFunction = <
           }
           return recheck;
         });
+        recorder.time('loadingResources', now);
         // Ended by the time limit rather than by `flakiness.network.timeout`,
         // which would only warn.
         if (loading.length > 0 && stabilityLeft < networkLeft) {
@@ -1592,11 +1608,13 @@ export const createScreenshotFunction = <
       const retake = (path: string) =>
         retakeScreenshotIfNeeded(
           async () => {
+            const takeStart = performance.now();
             const data: unknown = await adapter.takeScreenshot(page, path, {
               ...imageOptions,
               type,
               viewport: params.viewport,
             });
+            recorder.countCapture(takeStart);
             frames = [...frames.slice(-1), data];
             return data;
           },
@@ -1653,6 +1671,8 @@ export const createScreenshotFunction = <
       }).catch(reportRetakeFailure);
       // The capture succeeded, and its earlier diagnostics are gone.
       await diagnosing;
+      // Before the postCapture hooks, which may change the page.
+      await recorder.readPage();
 
       await step(() => processor.postCapture(page, ctx, filepath));
     } catch (error) {
@@ -1714,6 +1734,22 @@ export const createScreenshotFunction = <
     // either; it runs alongside the capture, so a story that captures spends
     // no time on it.
     const { diagnostics } = adapter;
+    const runnerTimeout =
+      adapter.records == null
+        ? undefined
+        : adapter.getDefaultStabilityTimeout().runnerTimeout;
+    const recorder = createCaptureRecorder({
+      records: adapter.records,
+      page,
+      story: ctx,
+      calledAt,
+      deadline:
+        runnerTimeout == null
+          ? Number.POSITIVE_INFINITY
+          : calledAt + runnerTimeout - DIAGNOSTICS_RUNNER_MARGIN,
+      signal,
+      describe: describeStory(ctx),
+    });
     if (!opts.captureFailed && adapter.hasFailed?.(context) === true) {
       // The story fails, so an image from an earlier run must not pass for
       // this run's result, unless the story is not captured at all. Nothing
@@ -1742,6 +1778,7 @@ export const createScreenshotFunction = <
         diagnostics?.prepare(ctx).catch(() => {}),
         removingImage,
       ]);
+      await recorder.write({ status: 'testFailed' });
       return;
     }
     const diagnosing: Promise<boolean> =
@@ -1754,10 +1791,24 @@ export const createScreenshotFunction = <
             );
             return false;
           });
+    let failure: { error: unknown } | null = null;
     try {
-      await capture({ page, context, opts, ctx, signal, diagnosing, calledAt });
+      await capture({
+        page,
+        context,
+        opts,
+        ctx,
+        signal,
+        diagnosing,
+        calledAt,
+        recorder,
+      });
+    } catch (error) {
+      failure = { error };
+      throw error;
     } finally {
       await diagnosing;
+      await recorder.write({ failed: failure != null, error: failure?.error });
     }
   };
 };

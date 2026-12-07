@@ -189,7 +189,7 @@ screenshot(page, context, {
 **Type:** `string`  
 **Default:** `path.resolve('__storycap_diagnostics__')`
 
-The directory for what storycap writes besides screenshots: the reports of [failed captures](#when-a-capture-fails). A relative path is resolved against the current working directory. Keep it outside `output.dir`, since tools such as reg-suit compare every image in that directory.
+The directory for what storycap writes besides screenshots: the reports of [failed captures](#when-a-capture-fails) and the [capture records](#comparing-two-runs). A relative path is resolved against the current working directory. Keep it outside `output.dir`, since tools such as reg-suit compare every image in that directory.
 
 ### `diagnostics.failures`
 
@@ -199,6 +199,13 @@ The directory for what storycap writes besides screenshots: the reports of [fail
 Records why a capture failed when its page does not settle or its retakes never match: storycap watches the page for one second after the failure, writes what it saw under `<diagnostics.dir>/failures/`, and adds a summary and the path to the error (see [When a capture fails](#when-a-capture-fails)). It also removes a story's report from an earlier run when `screenshot()` runs for the story. Set it to `false` to write nothing and fail with the error alone.
 
 The second of watching comes after the failure, so a `StabilityTimeoutError` arrives about a second after the [`flakiness.timeout`](#flakinesstimeout) limit, plus the time to write the files. The default limit of 12 s leaves 3 s of the test-runner's 15 s for rendering the story and for it. If you raise `flakiness.timeout`, raise the test timeout with it and keep about two seconds between them, or Jest's timeout ends the story first and no report is written.
+
+### `diagnostics.records`
+
+**Type:** `boolean`
+**Default:** `false`
+
+Writes a record of every story `screenshot()` runs for, passing or failing, to `<diagnostics.dir>/records/`, to compare two runs and find what differed: the story's text, the images, fonts and requests it loaded, the time spent in each wait and the number of screenshots taken (see [Comparing two runs](#comparing-two-runs)). With it off, nothing is written. The `STORYCAP_RECORDS` environment variable wins over this option: `STORYCAP_RECORDS=1` turns records on for a run without editing the config, and `0`, `false` or an empty value turns them off.
 
 ### `flakiness.metrics.enabled`
 
@@ -556,6 +563,47 @@ The report is in `<diagnostics.dir>/failures/<story id>/`. It holds:
 | Page metrics changed, nothing else     | Something changes style or layout without changing the DOM or running an animation, such as a script that edits style sheet rules. Look for timers and `requestAnimationFrame` loops in the story.                                                        |
 
 When `screenshot()` runs for a story, the report an earlier run wrote for it is removed, so a story that captures, fails in its play function, is skipped, or fails parameter validation leaves none. A report stays only for a story whose capture failed in the latest run, or that did not reach `screenshot()` in it: one that was deleted, renamed or filtered out of the run. A story that captures is not watched and spends no extra time. Page metrics and requests are read only in Chromium. Set [`diagnostics.failures`](#diagnosticsfailures) to `false` to fail as before, without watching the page. In CI, upload the diagnostics directory as an artifact to read the reports after the run.
+
+### Comparing two runs
+
+Some flakes appear only in CI, and only sometimes: a web font arrives late on one run, a request answers slowly, data comes back in another order. Capturing the story again locally does not reproduce a first load, and the run that produced the odd image is gone by the time someone looks at it. With [`diagnostics.records`](#diagnosticsrecords) on, or `STORYCAP_RECORDS=1` set for the run, storycap writes a record of every story it runs for, passing or failing, to `<diagnostics.dir>/records/<story id>.json`. The record of the odd run can then be compared with that of a normal run.
+
+To investigate a CI flake after the fact, keep records on in CI and upload the diagnostics directory as an artifact on every run, passing or failing: only a run that kept its records can be compared. Records are not written next to the screenshots, since reg-suit copies only the image files of its actual directory to its storage.
+
+A record holds, in this order:
+
+- `story`: the story's `id`, `title` and `name`.
+- `status`: `captured`; `failed`, with `error` naming the error, such as `StabilityTimeoutError`; `skipped`, for the [`skip`](#skip) parameter; or `testFailed`, for a story whose play function failed before the capture and was not captured (see [`captureFailed`](#capturefailed)).
+- `captures`: the screenshots taken. A page that matches at the first retake takes 2; each retake that does not match adds one.
+- `page`: the page right after the capture, or after the failure for a story that failed; `null` for a skipped story, or when the page did not answer within a second. `images` lists the `<img>` elements as `loaded`, `loading` or `broken` with their natural size; `fonts`, the web fonts of the document with their status (`loaded`, `loading`, `error`, or `unloaded` for one no text uses); `requests`, the requests other than scripts that the page finished since the previous story's record, with their HTTP status (0 when the browser does not expose it), and those still in flight when the wait for the page to settle ended (`inFlight`); `requestsCut`, whether the browser dropped some of them (see below); `text`, the visible text, one line per entry with whitespace collapsed (the first 1000 lines, each cut at 500 characters), and `textLineCount`, the number of lines before the cut.
+- `run`: what differs between two runs of the same code: `startedAt`, `duration`, the milliseconds spent in each wait (`stable` for the page to settle, `delay`, `loadingResources` for the images and fonts still loading after the delay, `captures` from the first screenshot to the last), when each finished request started relative to the call of `screenshot()` (negative while the story rendered) and how long it took, and the error message.
+
+Everything outside `run` stays the same between two runs that rendered the story the same way. URLs of the page's own origin are written without it, so a different port does not show as a difference, and every URL keeps the names of its query parameters but not their values (`/api/items?page=…&token=…`), which may be keys or cache busters, nor a user name and password in it; a query part without a value becomes `…`, and the error message under `run` gets the same treatment for the URLs it quotes. A record still holds the visible text of the story, so give the artifact no wider access than the screenshots. `screenshot()` removes the story's record from an earlier run when it starts for the story. A story that `screenshot()` is not called for, such as one that no longer runs, keeps its old record. Compare the directories of two runs rather than one directory over time.
+
+Compare two runs of the same commit, such as the flaky run and a re-run of the same job: the code is the same, so every difference in the records is non-determinism. Comparing with the run that produced reg-suit's expected image also works, as long as that run's artifact still exists. With the diagnostics directory of each run downloaded into `flaky/` and `rerun/`:
+
+```bash
+# The stories that rendered differently
+cd flaky/records && find . -name '*.json' | while read -r file; do
+  cmp -s <(jq 'del(.run)' "$file") <(jq 'del(.run)' "../../rerun/records/$file") || echo "$file"
+done
+
+# What differed for one of them; a plain `diff` of the two files adds the times at the end
+diff <(jq 'del(.run)' flaky/records/example-page--logged-in.json) \
+  <(jq 'del(.run)' rerun/records/example-page--logged-in.json)
+```
+
+A web font that failed to load in one of the runs shows as:
+
+```diff
+         "family": "Inter",
+         "style": "normal",
+         "weight": "400",
+-        "status": "loaded"
++        "status": "error"
+```
+
+Records cost each story a few milliseconds to read the page after its capture, and one file. The test-runner renders the stories of a test file into one page, so a resource that an earlier story of the file already loaded may come from the browser's cache and not be listed again. The first record of a page raises its Resource Timing buffer from 250 to 10000 entries. The first story renders before that, so when the page loaded 250 resources or more by then, scripts included, its record has `requestsCut: true` and its list of requests may differ between runs; so does a later record whose requests filled even the larger buffer. A record reads the page for up to a second after a failure, which counts toward the test-runner's `--testTimeout`.
 
 ## CHANGELOG
 

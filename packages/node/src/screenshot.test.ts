@@ -529,17 +529,23 @@ describe('createNodeScreenshotAdapter failure diagnostics', () => {
     expect(resolveDiagnosticsOptions(undefined)).toEqual({
       dir: path.resolve('__storycap_diagnostics__'),
       failures: true,
+      records: false,
     });
     expect(resolveDiagnosticsOptions({ dir: '', failures: false })).toEqual({
       dir: path.resolve('__storycap_diagnostics__'),
       failures: false,
+      records: false,
     });
   });
 
   test('should not diagnose without the diagnostics option, or with failures off', () => {
     expect(createNodeScreenshotAdapter(output).diagnostics).toBeUndefined();
     expect(
-      createNodeScreenshotAdapter(output, { dir, failures: false }).diagnostics,
+      createNodeScreenshotAdapter(output, {
+        dir,
+        failures: false,
+        records: false,
+      }).diagnostics,
     ).toBeUndefined();
   });
 
@@ -547,6 +553,7 @@ describe('createNodeScreenshotAdapter failure diagnostics', () => {
     const diagnostics = createNodeScreenshotAdapter(output, {
       dir,
       failures: true,
+      records: false,
     }).diagnostics!;
 
     const paths = await diagnostics.write({} as Page, story, [
@@ -576,6 +583,7 @@ describe('createNodeScreenshotAdapter failure diagnostics', () => {
     const diagnostics = createNodeScreenshotAdapter(output, {
       dir,
       failures: true,
+      records: false,
     }).diagnostics!;
 
     await diagnostics.inspectPage({ evaluate } as unknown as Page, {
@@ -595,6 +603,7 @@ describe('createNodeScreenshotAdapter failure diagnostics', () => {
     const adapter = createNodeScreenshotAdapter(output, {
       dir,
       failures: true,
+      records: false,
     });
     expect(adapter.diagnostics!.getPendingRequests()).toBeNull();
 
@@ -610,6 +619,75 @@ describe('createNodeScreenshotAdapter failure diagnostics', () => {
 
     expect(adapter.diagnostics!.getPendingRequests()).toEqual([
       'https://example.test/api',
+    ]);
+  });
+});
+
+describe('createNodeScreenshotAdapter capture records', () => {
+  const output = { dir: '/screenshots', file: '[title]/[name].png' };
+  const story = { id: 'button--primary', title: 'Button', name: 'Primary' };
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-node-records-'));
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+
+  test.each([
+    { option: undefined, env: undefined, expected: false },
+    { option: true, env: undefined, expected: true },
+    { option: false, env: '1', expected: true },
+    { option: true, env: 'false', expected: false },
+  ])(
+    'should read records $option with STORYCAP_RECORDS=$env as $expected',
+    ({ option, env, expected }) => {
+      vi.stubEnv('STORYCAP_RECORDS', env);
+      expect(
+        resolveDiagnosticsOptions(
+          option == null ? undefined : { records: option },
+        ).records,
+      ).toBe(expected);
+    },
+  );
+
+  test('should not record without records on', () => {
+    expect(
+      createNodeScreenshotAdapter(output, {
+        dir,
+        failures: true,
+        records: false,
+      }).records,
+    ).toBeUndefined();
+  });
+
+  test('should write one file per story under records, read the page in the page, and share the requests in flight', async () => {
+    const records = createNodeScreenshotAdapter(output, {
+      dir,
+      failures: false,
+      records: true,
+    }).records!;
+
+    const file = await records.write({} as Page, story, '{}\n');
+
+    expect(file).toBe(path.join(dir, 'records', 'button--primary.json'));
+    await expect(fs.readFile(file, 'utf8')).resolves.toBe('{}\n');
+    await expect(records.prepare(story)).resolves.toBe(true);
+    await expect(fs.access(file)).rejects.toThrow('ENOENT');
+    expect(records.getPendingRequests()).toBeNull();
+
+    const evaluate = vi
+      .fn<(fn: unknown) => Promise<null>>()
+      .mockResolvedValue(null);
+    await records.inspectPage({ evaluate } as unknown as Page);
+    const { extendResourceTimingBuffer, inspectCapturePage } =
+      await import('@storycap-testrun/internal');
+    expect(evaluate.mock.calls).toEqual([
+      [extendResourceTimingBuffer],
+      [inspectCapturePage],
     ]);
   });
 });

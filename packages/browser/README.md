@@ -246,7 +246,7 @@ The plugin bridges Vitest's test execution with screenshot capture, providing th
 
 ```typescript
 type VitestStorycapPluginOptions = {
-  diagnostics?: { dir?: string };
+  diagnostics?: { dir?: string; failures?: boolean; records?: boolean };
   output?: ScreenshotOutputOptions<BrowserScreenshotContext>;
   viewport?: { width: number; height: number };
   storybookViewport?: boolean;
@@ -404,6 +404,13 @@ The directory for what storycap writes besides screenshots, such as the [list of
 Records why a capture failed when its page does not settle or its retakes never match: storycap watches the page for one second after the failure, writes what it saw under `<diagnostics.dir>/failures/`, and adds a summary and the path to the error (see [When a capture fails](#when-a-capture-fails)). It also removes a story's report from an earlier run when `screenshot()` runs for the story. Set it to `false` to write nothing and fail with the error alone.
 
 The watching comes after the failure, so a `StabilityTimeoutError` arrives up to about a second after the [`flakiness.timeout`](#flakinesstimeout) limit, plus the time to write the files. storycap fits it into what is left of `hookTimeout`, keeping half a second of it for the rest of the hook: with little time left it watches for less, and with under a second left it records nothing and says so after the error, which is otherwise unchanged. The default limit, 80% of `hookTimeout`, leaves room for the full second from a `hookTimeout` of about 10 s. If you set `flakiness.timeout` close to `hookTimeout`, leave about two seconds between them to get a report.
+
+##### `diagnostics.records`
+
+**Type:** `boolean`
+**Default:** `false`
+
+Writes a record of every story `screenshot()` runs for, passing or failing, to `<diagnostics.dir>/records/`, to compare two runs and find what differed: the story's text, the images, fonts and requests it loaded, the time spent in each wait and the number of screenshots taken (see [Comparing two runs](#comparing-two-runs)). With it off, nothing is written. The `STORYCAP_RECORDS` environment variable wins over this option: `STORYCAP_RECORDS=1` turns records on for a run without editing the config, and `0`, `false` or an empty value turns them off.
 
 ## Options
 
@@ -979,7 +986,7 @@ This section is for coding agents (and people) who write or change stories and n
 
 - **Errors** fail the story's test. The message names the story and the parameter or option at fault, so it can be acted on without opening the image.
 - **Warnings** are for captures that passed but may be wrong. They do not fail the test unless [strict mode](#strict) is on. Vitest hides the output of passing tests, so storycap collects the warnings of the run and prints them as one summary after Vitest's own summary, also under the `agent` and `minimal` reporters that Vitest picks when it detects a coding agent. A run without warnings prints no summary. The summary and the list cover the checks in the table below. Other warnings, such as an unsupported image extension, the default `output.dir` outside the project root, two stories writing the same file, or a capture taken with requests still in flight, are printed on their own while the run goes, are not listed, and do not fail in strict mode.
-- **The diagnostics directory** (`__storycap_diagnostics__` by default, see [`diagnostics.dir`](#diagnosticsdir)) holds `warnings.json`, the same warnings as a JSON array of `{ check, message, story: { id, name, displayName, testName, file } }`, where `story` is the context the [`output.file`](#outputfile) function receives (`displayName` with characters unsafe in a file name replaced by `_`). A run without warnings removes the file. For a capture that failed, it also holds a report under `failures/` (see [When a capture fails](#when-a-capture-fails)), and for a story captured repeatedly, its captures under `repeat/` (see [Repeating a capture to find a flake](#repeating-a-capture-to-find-a-flake)). In CI, upload this directory as an artifact to read the list and the reports after the run.
+- **The diagnostics directory** (`__storycap_diagnostics__` by default, see [`diagnostics.dir`](#diagnosticsdir)) holds `warnings.json`, the same warnings as a JSON array of `{ check, message, story: { id, name, displayName, testName, file } }`, where `story` is the context the [`output.file`](#outputfile) function receives (`displayName` with characters unsafe in a file name replaced by `_`). A run without warnings removes the file. For a capture that failed, it also holds a report under `failures/` (see [When a capture fails](#when-a-capture-fails)); for a story captured repeatedly, its captures under `repeat/` (see [Repeating a capture to find a flake](#repeating-a-capture-to-find-a-flake)); and with records on, a record of every capture under `records/` (see [Comparing two runs](#comparing-two-runs)). In CI, upload this directory as an artifact to read the list and the reports after the run.
 
 ```
 [storycap-testrun] 1 warning, also listed in /path/to/project/__storycap_diagnostics__/warnings.json:
@@ -1072,6 +1079,47 @@ Limits:
 - All the captures run in the one `afterEach` hook that calls `screenshot()`, within Vitest's `hookTimeout` (30 s by default in browser mode). Before a capture that would not fit, the repeat stops and fails with how many captures it took. The time left is counted from the call to `screenshot()`, so call it first in the hook. Ask for fewer captures, or raise `hookTimeout` in the test config of the Vitest project that runs the stories. In a config with `test.projects`, a `--hookTimeout` flag on the command line did not reach the project in Vitest 4.1.
 - Each Vitest project that runs the story repeats it, so pick one with `--project`.
 - A capture that fails on its own, such as with `RetakeExceededError`, fails the story with that error and the number of the capture.
+
+### Comparing two runs
+
+Some flakes appear only in CI, and only sometimes: a web font arrives late on one run, a request answers slowly, data comes back in another order. Capturing the story again locally does not reproduce a first load, and the run that produced the odd image is gone by the time someone looks at it. With [`diagnostics.records`](#diagnosticsrecords) on, or `STORYCAP_RECORDS=1` set for the run, storycap writes a record of every story it runs for, passing or failing, to `<diagnostics.dir>/records/<project>/<story id>.json` (`<project>` and a `.test()` child's `--<testName>` as for [failure reports](#when-a-capture-fails)). The record of the odd run can then be compared with that of a normal run.
+
+To investigate a CI flake after the fact, keep records on in CI and upload the diagnostics directory as an artifact on every run, passing or failing: only a run that kept its records can be compared. Records are not written next to the screenshots, since reg-suit copies only the image files of its actual directory to its storage.
+
+A record holds, in this order:
+
+- `story`: the story, as in `warnings.json`.
+- `status`: `captured`; `failed`, with `error` naming the error, such as `StabilityTimeoutError`; `skipped`, for the [`skip`](#skip) parameter; or `testFailed`, for a story whose test failed before the capture and was not captured (see [`captureFailed`](#capturefailed)).
+- `captures`: the screenshots taken. A page that matches at the first retake takes 2; each retake that does not match adds one.
+- `page`: the page right after the capture, or after the failure for a story that failed; `null` for a skipped story, when Vitest gave up on the capture, or when the page did not answer within a second or before the last 500 ms of Vitest's `hookTimeout`, which are kept so that the timeout does not replace the story's error. `images` lists the `<img>` elements as `loaded`, `loading` or `broken` with their natural size; `fonts`, the web fonts of the document with their status (`loaded`, `loading`, `error`, or `unloaded` for one no text uses); `requests`, the requests other than scripts that the page finished since the previous story's record, with their HTTP status (0 when the browser does not expose it), and those still in flight when the wait for the page to settle ended (`inFlight`); `requestsCut`, whether the browser dropped some of them (see below); `text`, the visible text, one line per entry with whitespace collapsed (the first 1000 lines, each cut at 500 characters), and `textLineCount`, the number of lines before the cut.
+- `run`: what differs between two runs of the same code: `startedAt`, `duration`, the milliseconds spent in each wait (`stable` for the page to settle, `delay`, `loadingResources` for the images and fonts still loading after the delay, `captures` from the first screenshot to the last), when each finished request started relative to the call of `screenshot()` (negative while the story rendered) and how long it took, and the error message.
+
+Everything outside `run` stays the same between two runs that rendered the story the same way. URLs of the page's own origin are written without it, so a different port does not show as a difference, and every URL keeps the names of its query parameters but not their values (`/api/items?page=…&token=…`), which may be keys or cache busters, nor a user name and password in it; a query part without a value becomes `…`, and the error message under `run` gets the same treatment for the URLs it quotes. A record still holds the visible text of the story, so give the artifact no wider access than the screenshots. A record replaces the one an earlier run wrote for the story, and a story that no longer runs keeps its old record, so compare the directories of two runs rather than one directory over time.
+
+Compare two runs of the same commit, such as the flaky run and a re-run of the same job: the code is the same, so every difference in the records is non-determinism. Comparing with the run that produced reg-suit's expected image also works, as long as that run's artifact still exists. With the diagnostics directory of each run downloaded into `flaky/` and `rerun/`:
+
+```bash
+# The stories that rendered differently
+cd flaky/records && find . -name '*.json' | while read -r file; do
+  cmp -s <(jq 'del(.run)' "$file") <(jq 'del(.run)' "../../rerun/records/$file") || echo "$file"
+done
+
+# What differed for one of them; a plain `diff` of the two files adds the times at the end
+diff <(jq 'del(.run)' "flaky/records/storybook (chromium)/example-page--logged-in.json") \
+  <(jq 'del(.run)' "rerun/records/storybook (chromium)/example-page--logged-in.json")
+```
+
+A web font that failed to load in one of the runs shows as:
+
+```diff
+         "family": "Inter",
+         "style": "normal",
+         "weight": "400",
+-        "status": "loaded"
++        "status": "error"
+```
+
+Records cost each story a few milliseconds to read the page after its capture, and one file. With [`STORYCAP_REPEAT`](#repeating-a-capture-to-find-a-flake), each capture rewrites the story's record, which then describes the last one; a story whose repeated capture fails, or that `STORYCAP_CPU_SLOWDOWN` leaves uncaptured because its test failed or it is skipped, has no record. So does a story whose test runs concurrently, which fails before its capture. The exception is a repeated capture that Vitest's `hookTimeout` stops in the last test of a test file or of the run: Vitest may close the page before the record is removed, and the `failed` record of that capture, written in this run, may stay. The stories of a test file render into one page, so a resource that an earlier story of the file already loaded may come from the browser's cache and not be listed again. With records on, importing `@storycap-testrun/browser` raises the page's Resource Timing buffer from 250 to 10000 entries, so that a story loading hundreds of images lists all of them; a record whose requests filled even that has `requestsCut: true`, and its list of requests may differ between runs. So does the first record of a test file when the page had already loaded 250 resources or more, its modules included, before the setup file imported `@storycap-testrun/browser`.
 
 ## CHANGELOG
 

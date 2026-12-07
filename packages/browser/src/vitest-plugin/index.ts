@@ -12,6 +12,9 @@ import {
   REPEAT_DIAGNOSTICS_DIRNAME,
   REPEAT_ENVIRONMENT_VARIABLE,
   resolveDiagnosticsSubdir,
+  parseEnvironmentFlag,
+  RECORDS_ENVIRONMENT_VARIABLE,
+  resolveCaptureRecordPath,
   resolveFailureDiagnosticsDir,
   resolveScreenshotFilepath,
   STRICT_ENVIRONMENT_VARIABLE,
@@ -209,6 +212,25 @@ export type WriteRepeatReportParams = [
   files: FailureDiagnosticsFile[],
 ];
 export type WriteRepeatReportResult = Promise<string[]>;
+
+declare module 'vitest' {
+  interface ProvidedContext {
+    /**
+     * Whether capture records are on, for the page to read at import, before
+     * any command can answer
+     */
+    storycapRecords?: boolean;
+  }
+}
+
+export type PrepareRecordParams = [context: BrowserScreenshotContext];
+export type PrepareRecordResult = Promise<boolean>;
+
+export type WriteRecordParams = [
+  context: BrowserScreenshotContext,
+  content: string,
+];
+export type WriteRecordResult = Promise<string>;
 
 type FrameStyles = {
   iframe: string | null;
@@ -458,9 +480,20 @@ const readStrictEnvironment: BrowserCommand<
   process.env[STRICT_ENVIRONMENT_VARIABLE];
 
 /**
- * Returns the directory of the failure diagnostics of one story, with the
- * project in its path, since the projects of one config often capture the
- * same stories and share the diagnostics directory.
+ * Returns the path segments that name one story in the diagnostics
+ * directory, with the project first, since the projects of one config often
+ * capture the same stories and share the diagnostics directory.
+ */
+const storyDiagnosticsSegments = (
+  project: TestProject,
+  context: BrowserScreenshotContext,
+): string[] => [
+  ...(project.name === '' ? [] : [project.name]),
+  context.testName === '' ? context.id : `${context.id}--${context.testName}`,
+];
+
+/**
+ * Returns the directory of the failure diagnostics of one story
  */
 const resolveStoryDiagnosticsDir = (
   diagnosticsDir: string,
@@ -469,12 +502,7 @@ const resolveStoryDiagnosticsDir = (
 ): string =>
   resolveFailureDiagnosticsDir(
     diagnosticsDir,
-    [
-      ...(project.name === '' ? [] : [project.name]),
-      context.testName === ''
-        ? context.id
-        : `${context.id}--${context.testName}`,
-    ],
+    storyDiagnosticsSegments(project, context),
     path,
   );
 
@@ -628,6 +656,67 @@ const createWriteRepeatReport =
         return file;
       }),
     );
+  };
+
+/**
+ * Whether capture records are written: `STORYCAP_RECORDS` in the Vitest
+ * process wins over the `diagnostics.records` option. Read at each story, as
+ * `STORYCAP_STRICT` is.
+ */
+const recordsEnabled = (records: boolean): boolean =>
+  parseEnvironmentFlag(process.env[RECORDS_ENVIRONMENT_VARIABLE]) ?? records;
+
+/**
+ * Removes the record an earlier run wrote for the story, and resolves whether
+ * records are on, so that a story that ends without one, such as when its
+ * repeated capture fails, never shows an older outcome as this run's.
+ */
+const createPrepareRecord =
+  (
+    diagnosticsDir: string,
+    records: boolean,
+  ): BrowserCommand<PrepareRecordParams> =>
+  async ({ project }, context): PrepareRecordResult => {
+    if (!recordsEnabled(records)) {
+      return false;
+    }
+    await fs.rm(
+      resolveCaptureRecordPath(
+        diagnosticsDir,
+        storyDiagnosticsSegments(project, context),
+        path,
+      ),
+      { force: true },
+    );
+    return true;
+  };
+
+/**
+ * Writes the capture record of the story, replacing one an earlier run
+ * wrote, and resolves with its path. Any code on the page can call a
+ * command, so it only ever writes one `.json` file per story under
+ * `<diagnostics.dir>/records/`.
+ */
+const createWriteRecord =
+  (
+    diagnosticsDir: string,
+    records: boolean,
+  ): BrowserCommand<WriteRecordParams> =>
+  async ({ project }, context, content): WriteRecordResult => {
+    if (!recordsEnabled(records)) {
+      throw new Error('Capture records are turned off.');
+    }
+    if (typeof content !== 'string') {
+      throw new TypeError('A capture record must be a string.');
+    }
+    const file = resolveCaptureRecordPath(
+      diagnosticsDir,
+      storyDiagnosticsSegments(project, context),
+      path,
+    );
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, content);
+    return file;
   };
 
 /**
@@ -1072,12 +1161,14 @@ export default function vitestStorycapPluginOptions(
     options.diagnostics?.dir || DEFAULT_DIAGNOSTICS_DIR,
   );
   const diagnosticsFailures = options.diagnostics?.failures ?? true;
+  const diagnosticsRecords = options.diagnostics?.records ?? false;
 
   return {
     name: 'vitest:screenshot',
     config() {
       return {
         test: {
+          provide: { storycapRecords: recordsEnabled(diagnosticsRecords) },
           browser: {
             commands: {
               resolveScreenshotFilepath: createResolveScreenshotFilepath(
@@ -1110,6 +1201,14 @@ export default function vitestStorycapPluginOptions(
               ),
               __storycap_writeRepeatReport:
                 createWriteRepeatReport(diagnosticsDir),
+              __storycap_prepareRecord: createPrepareRecord(
+                diagnosticsDir,
+                diagnosticsRecords,
+              ),
+              __storycap_writeRecord: createWriteRecord(
+                diagnosticsDir,
+                diagnosticsRecords,
+              ),
             },
           },
         },
