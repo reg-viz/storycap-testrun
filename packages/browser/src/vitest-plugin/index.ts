@@ -112,11 +112,26 @@ const warnIfPathTaken = (filepath: string, owner: PathOwner): void => {
   }
 };
 
-// The output paths the remove command may delete. Unlike `owners`, it is not
-// cleared on a rerun, which may start while a capture of the previous run is
-// still going. Any code on the page can ask for a path, but only one inside
-// `output.dir` that the `output.file` template or function returns.
+// The paths a capture may end at, resolved: those `resolveScreenshotFilepath`
+// and `prepareRepeat` returned. Any code on the page can call a command, so
+// the take command writes only a temporary file beside one of them, the move
+// command moves only onto one and the remove command deletes only one. Any
+// code can ask for a path too, but only one inside `output.dir` or the repeat
+// directory. Unlike `owners`, it is not cleared on a rerun, which may start
+// while a capture of the previous run is still going.
 const resolvedScreenshots = new Set<string>();
+// The same paths by directory, for the take command to find the ones a
+// temporary file may be beside.
+const resolvedScreenshotsByDir = new Map<string, Set<string>>();
+
+const registerScreenshotPath = (filepath: string): void => {
+  const resolved = path.resolve(filepath);
+  resolvedScreenshots.add(resolved);
+  const dir = path.dirname(resolved);
+  const siblings = resolvedScreenshotsByDir.get(dir) ?? new Set<string>();
+  siblings.add(resolved);
+  resolvedScreenshotsByDir.set(dir, siblings);
+};
 
 export type ResolveScreenshotFilepathParams = [
   context: BrowserScreenshotContext,
@@ -133,7 +148,7 @@ const createResolveScreenshotFilepath =
     }
     const filepath = resolveScreenshotFilepath(output, context, path);
     warnIfPathTaken(filepath, { context, project: project.name });
-    resolvedScreenshots.add(path.resolve(filepath));
+    registerScreenshotPath(filepath);
     return filepath;
   };
 
@@ -623,12 +638,16 @@ const createPrepareRepeat =
     const extension = type === 'jpeg' ? 'jpg' : type;
     await fs.rm(dir, { recursive: true, force: true });
     const width = Math.max(2, String(count).length);
-    return Array.from({ length: count }, (_, index) =>
+    const filepaths = Array.from({ length: count }, (_, index) =>
       path.join(
         dir,
         `capture-${String(index + 1).padStart(width, '0')}.${extension}`,
       ),
     );
+    for (const filepath of filepaths) {
+      registerScreenshotPath(filepath);
+    }
+    return filepaths;
   };
 
 const REPEAT_REPORT_FILENAME = /^report\.(?:md|json)$/;
@@ -944,9 +963,8 @@ async function captureFullPage(
   return Buffer.from(stitchedB64, 'base64');
 }
 
-// Any code on the page can call a browser command, so moving is limited to
-// the temporary files the take command wrote rather than any path given, and
-// removing to those and the output paths in `resolvedScreenshots`.
+// The temporary files the take command wrote, resolved, and the only files
+// the move command moves.
 const writtenScreenshots = new Set<string>();
 
 const takesInFlight = new Set<Promise<unknown>>();
@@ -1007,6 +1025,23 @@ process.once('exit', () => {
 const createTakeScreenshot =
   (pluginViewport?: Size): BrowserCommand<TakeScreenshotParams> =>
   async (context, filepath, options): TakeScreenshotResult => {
+    // The checked string is the one written, for the same reason as in
+    // `removeScreenshot`.
+    const resolved = path.resolve(filepath);
+    // Matched against the resolved paths rather than by its name alone:
+    // `isTemporaryScreenshotFilepath` also splits at a backslash, which on
+    // POSIX is part of a file name, so `index.html\.storycap-1.tmp` would pass.
+    const siblings = resolvedScreenshotsByDir.get(path.dirname(resolved));
+    if (
+      siblings == null ||
+      ![...siblings].some((sibling) =>
+        isTemporaryScreenshotFilepath(resolved, sibling),
+      )
+    ) {
+      throw new Error(
+        `Cannot take a screenshot to "${filepath}": it is not a temporary file beside a screenshot path this plugin resolved.`,
+      );
+    }
     const viewport =
       captureStates.get(context.page)?.viewport ??
       resolveCaptureViewport({
@@ -1082,60 +1117,57 @@ const createTakeScreenshot =
       }
     }
 
-    await fs.mkdir(path.dirname(filepath), { recursive: true });
+    await fs.mkdir(path.dirname(resolved), { recursive: true });
     // Registered before writing, so that an exit during the write still
     // removes the partial file.
-    if (isTemporaryScreenshotFilepath(filepath)) {
-      writtenScreenshots.add(filepath);
-    }
-    await fs.writeFile(filepath, buffer);
+    writtenScreenshots.add(resolved);
+    await fs.writeFile(resolved, buffer);
 
     return Buffer.from(buffer).toString('base64');
   };
 
 /**
- * Moves a temporary screenshot the take command wrote to the output path `to`
- * in the same directory, replacing any file there.
+ * Moves a temporary screenshot the take command wrote onto the screenshot path
+ * `to` beside it, replacing any file there.
  */
 const moveScreenshot: BrowserCommand<MoveScreenshotParams> = async (
   _context,
   from,
   to,
 ): MoveScreenshotResult => {
-  if (!writtenScreenshots.has(from)) {
+  const resolvedFrom = path.resolve(from);
+  const resolvedTo = path.resolve(to);
+  if (!writtenScreenshots.has(resolvedFrom)) {
     throw new Error(
       `Cannot move "${from}": it is not a temporary screenshot written by this plugin.`,
     );
   }
-  // A path the take command wrote may since have been rewritten by another
-  // program, so it may not leave the directory it was taken in.
-  if (!isTemporaryScreenshotFilepath(from, to)) {
+  if (
+    !resolvedScreenshots.has(resolvedTo) ||
+    !isTemporaryScreenshotFilepath(resolvedFrom, resolvedTo)
+  ) {
     throw new Error(
       `Cannot move "${from}" to "${to}": it is not a temporary screenshot for that path.`,
     );
   }
-  await fs.rename(from, to);
-  writtenScreenshots.delete(from);
+  await fs.rename(resolvedFrom, resolvedTo);
+  writtenScreenshots.delete(resolvedFrom);
 };
 
 /**
- * Removes a temporary screenshot the take command wrote, or the image at an
- * output path `resolveScreenshotFilepath` returned. Any other path is left alone.
+ * Removes a temporary screenshot the take command wrote, or the image at a
+ * screenshot path in `resolvedScreenshots`. Any other path is left alone.
  */
 const removeScreenshot: BrowserCommand<RemoveScreenshotParams> = async (
   _context,
   filepath,
 ): RemoveScreenshotResult => {
-  if (writtenScreenshots.has(filepath)) {
-    await fs.rm(filepath, { force: true });
-    writtenScreenshots.delete(filepath);
-    return;
-  }
   // The checked string is the one removed: given `L/../X.png`, the file
   // system would follow a symbolic link `L` instead of dropping it.
   const resolved = path.resolve(filepath);
-  if (resolvedScreenshots.has(resolved)) {
+  if (writtenScreenshots.has(resolved) || resolvedScreenshots.has(resolved)) {
     await fs.rm(resolved, { force: true });
+    writtenScreenshots.delete(resolved);
   }
 };
 

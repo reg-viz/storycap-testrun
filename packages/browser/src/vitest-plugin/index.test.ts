@@ -986,8 +986,19 @@ describe('warnings', () => {
   });
 });
 
-describe('__storycap_moveScreenshot and __storycap_removeScreenshot', () => {
+describe('__storycap_takeScreenshot, __storycap_moveScreenshot and __storycap_removeScreenshot', () => {
   let dir: string;
+  const project = { name: '', config: { root: os.tmpdir() } };
+  const story = (name: string) => ({
+    id: `r--${name.toLowerCase()}`,
+    name,
+    file: 'r.stories.tsx',
+    testName: '',
+  });
+  const resolveOutput = async (outputDir: string, name: string) =>
+    getCommands({
+      output: { dir: outputDir, file: '[name].png' },
+    }).resolveScreenshotFilepath({ project }, story(name)) as Promise<string>;
 
   beforeEach(async () => {
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-move-'));
@@ -1016,8 +1027,8 @@ describe('__storycap_moveScreenshot and __storycap_removeScreenshot', () => {
   };
 
   test('moves a taken screenshot onto the output path, replacing the file there', async () => {
+    const output = await resolveOutput(dir, 'A');
     const temporary = path.join(dir, '.storycap-1.tmp');
-    const output = path.join(dir, 'A.png');
     await fs.writeFile(output, 'previous');
     await take(temporary, 'verified');
 
@@ -1031,21 +1042,83 @@ describe('__storycap_moveScreenshot and __storycap_removeScreenshot', () => {
     ).rejects.toThrow('is not a temporary screenshot written by this plugin');
   });
 
-  test('moves a taken screenshot only into the directory it was taken in', async () => {
-    const temporary = path.join(dir, '.storycap-2.tmp');
-    const elsewhere = path.join(dir, 'public', 'leak.txt');
+  test('takes a screenshot only into a temporary file beside a screenshot path the plugin resolved', async () => {
+    await resolveOutput(dir, 'A');
+    const refused = [
+      // Not a temporary file name, beside a resolved path.
+      path.join(dir, 'taken.png'),
+      // On POSIX a file name that only ends in a temporary file name after a
+      // backslash.
+      path.join(dir, 'index.html\\.storycap-2.tmp'),
+      // A temporary file name in a directory no resolved path is in.
+      path.join(dir, 'public', '.storycap-2.tmp'),
+      path.join(os.tmpdir(), '.storycap-2.tmp'),
+    ];
+
+    for (const filepath of refused) {
+      await expect(take(filepath, 'taken')).rejects.toThrow(
+        `Cannot take a screenshot to "${filepath}"`,
+      );
+      await expect(fs.access(filepath)).rejects.toThrow('ENOENT');
+    }
+    await expect(fs.readdir(dir)).resolves.toEqual([]);
+  });
+
+  test('takes and moves the temporary file of an output path with a backslash in its name', async () => {
+    // The temporary path is cut at the last slash or backslash, on POSIX
+    // inside the file name.
+    const output = await resolveOutput(dir, 'a\\b');
+    const temporary = `${output.slice(0, output.lastIndexOf('\\') + 1)}.storycap-8.tmp`;
+
+    await take(temporary, 'verified');
+    await getCommands().__storycap_moveScreenshot({}, temporary, output);
+
+    expect(await fs.readFile(output, 'utf8')).toBe('verified');
+  });
+
+  test('writes the resolved path itself when given one through a symbolic link and `..`', async () => {
+    const elsewhere = path.join(dir, 'elsewhere', 'inner');
+    await fs.mkdir(elsewhere, { recursive: true });
+    await fs.symlink(elsewhere, path.join(dir, 'link'));
+    await resolveOutput(dir, 'A');
+
+    // `link/..` names `dir` as a string, but `elsewhere` to the OS.
+    await take(`${dir}/link/../.storycap-3.tmp`, 'taken');
+
+    expect(await fs.readFile(path.join(dir, '.storycap-3.tmp'), 'utf8')).toBe(
+      'taken',
+    );
+    await expect(fs.readdir(path.join(dir, 'elsewhere'))).resolves.toEqual([
+      'inner',
+    ]);
+  });
+
+  test('moves a taken screenshot only onto a screenshot path the plugin resolved beside it', async () => {
+    const output = await resolveOutput(dir, 'A');
+    const otherDir = path.join(dir, 'public');
+    const otherOutput = await resolveOutput(otherDir, 'B');
+    const temporary = path.join(dir, '.storycap-4.tmp');
     await take(temporary, 'taken');
 
-    await expect(
-      getCommands().__storycap_moveScreenshot({}, temporary, elsewhere),
-    ).rejects.toThrow('it is not a temporary screenshot for that path');
+    for (const to of [
+      // Beside the taken file, but not a resolved path.
+      path.join(dir, 'Hijack.png'),
+      // A resolved path in another directory.
+      otherOutput,
+    ]) {
+      await expect(
+        getCommands().__storycap_moveScreenshot({}, temporary, to),
+      ).rejects.toThrow('it is not a temporary screenshot for that path');
+      await expect(fs.access(to)).rejects.toThrow('ENOENT');
+    }
 
     expect(await fs.readFile(temporary, 'utf8')).toBe('taken');
-    await expect(fs.access(elsewhere)).rejects.toThrow('ENOENT');
+    await expect(fs.access(output)).rejects.toThrow('ENOENT');
   });
 
   test('removes a taken screenshot', async () => {
-    const temporary = path.join(dir, '.storycap-3.tmp');
+    await resolveOutput(dir, 'A');
+    const temporary = path.join(dir, '.storycap-5.tmp');
     await take(temporary, 'unverified');
 
     await getCommands().__storycap_removeScreenshot({}, temporary);
@@ -1054,20 +1127,22 @@ describe('__storycap_moveScreenshot and __storycap_removeScreenshot', () => {
   });
 
   test('touches no file the take command did not write as a temporary file', async () => {
+    const output = await resolveOutput(dir, 'B');
     const other = path.join(dir, 'other.txt');
-    const taken = path.join(dir, 'taken.png');
-    const output = path.join(dir, 'B.png');
+    const neighbor = path.join(dir, '.storycap-6.tmp');
     await fs.writeFile(other, 'keep');
-    await take(taken, 'keep');
+    await fs.writeFile(neighbor, 'keep');
 
     await getCommands().__storycap_removeScreenshot({}, other);
-    await getCommands().__storycap_removeScreenshot({}, taken);
-    await expect(
-      getCommands().__storycap_moveScreenshot({}, other, output),
-    ).rejects.toThrow(`Cannot move "${other}"`);
+    await getCommands().__storycap_removeScreenshot({}, neighbor);
+    for (const from of [other, neighbor]) {
+      await expect(
+        getCommands().__storycap_moveScreenshot({}, from, output),
+      ).rejects.toThrow(`Cannot move "${from}"`);
+    }
 
     expect(await fs.readFile(other, 'utf8')).toBe('keep');
-    expect(await fs.readFile(taken, 'utf8')).toBe('keep');
+    expect(await fs.readFile(neighbor, 'utf8')).toBe('keep');
     await expect(fs.access(output)).rejects.toThrow('ENOENT');
   });
 
@@ -1133,7 +1208,7 @@ describe('__storycap_moveScreenshot and __storycap_removeScreenshot', () => {
     plugin.configureVitest({ vitest: stubVitest({ onClose }) });
     const left = path.join(dir, '.storycap-4.tmp');
     const inFlight = path.join(dir, '.storycap-5.tmp');
-    const kept = path.join(dir, 'C.png');
+    const kept = await resolveOutput(dir, 'C');
     await fs.writeFile(kept, 'previous');
     await take(left, 'never moved');
     let finishScreenshot = () => {};
@@ -1363,6 +1438,34 @@ describe('__storycap_prepareRepeat and __storycap_writeRepeatReport', () => {
       path.join(storyDir, 'capture-03.jpg'),
     ]);
     await expect(fs.readdir(output)).resolves.toEqual([]);
+  });
+
+  test('lets a capture be taken beside each path it resolves and moved onto it', async () => {
+    const commands = getCommands({ diagnostics: { dir } });
+    const [capture] = await commands.__storycap_prepareRepeat(
+      project(''),
+      story,
+      1,
+    );
+    const temporary = path.join(path.dirname(capture), '.storycap-1.tmp');
+
+    await commands.__storycap_takeScreenshot(
+      {
+        page: {
+          viewportSize: () => ({ width: 100, height: 100 }),
+          evaluate: async () => {},
+          locator: () => ({
+            boundingBox: async () => ({ x: 0, y: 0, width: 100, height: 100 }),
+          }),
+          screenshot: async () => Buffer.from('captured'),
+        },
+      },
+      temporary,
+      { fullPage: false },
+    );
+    await commands.__storycap_moveScreenshot({}, temporary, capture);
+
+    expect(await fs.readFile(capture, 'utf8')).toBe('captured');
   });
 
   test('pads the capture number to the width of the count', async () => {
