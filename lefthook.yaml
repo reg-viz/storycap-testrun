@@ -2,7 +2,10 @@ pre-commit:
   commands:
     oxfmt:
       glob: '*.{js,jsx,ts,tsx,json,css,scss,html,md,yml,yaml}'
-      run: pnpm oxfmt --write {staged_files}
+      # Files oxfmt ignores (pnpm-lock.yaml) still match the glob. Without the
+      # flag a commit of only such files fails, and an exclude list here would
+      # duplicate ignorePatterns in .oxfmtrc.json.
+      run: pnpm oxfmt --write --no-error-on-unmatched-pattern {staged_files}
       stage_fixed: true
     oxlint:
       glob: '*.{js,jsx,ts,tsx}'
