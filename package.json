@@ -40,5 +40,5 @@
     "vitest": "5.1.2",
     "zx": "8.8.5"
   },
-  "packageManager": "pnpm@12.24.0"
+  "packageManager": "pnpm@12.27.0"
 }
