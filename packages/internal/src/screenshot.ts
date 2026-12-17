@@ -712,6 +712,20 @@ export type ScreenshotAdapter<
   ) => Promise<void>;
 
   /**
+   * Grows the capture surface to fit the page content. Called once the page
+   * has settled and after `delay`, so that the content is measured after
+   * fonts and images reflow it, and before the wait for images and fonts
+   * still loading and the preCapture hooks, so that images the larger surface
+   * brings into view are waited for and masks are placed for the layout that
+   * is captured. Undone by `cleanupCapture`.
+   */
+  fitCaptureToContent?: (
+    page: Page,
+    context: SContext,
+    options: { fullPage: boolean },
+  ) => Promise<void>;
+
+  /**
    * Restores the capture environment after the full capture flow completes.
    * Always called in a finally block to guarantee cleanup even on errors.
    */
@@ -1795,6 +1809,12 @@ export const createScreenshotFunction = <
         await step(() => sleep(delay));
         recorder.time('delay', delayStart);
       }
+
+      await step(() =>
+        adapter.fitCaptureToContent?.(page, ctx, {
+          fullPage: (params.fullPage ?? opts.image.fullPage) !== false,
+        }),
+      );
 
       // Images and fonts still loading when the capture is taken, or `null`
       // when they are listed only right before it

@@ -1042,6 +1042,46 @@ describe('__storycap_takeScreenshot, __storycap_moveScreenshot and __storycap_re
     ).rejects.toThrow('is not a temporary screenshot written by this plugin');
   });
 
+  test('takes a frame the tester grew to its content as one screenshot of the iframe', async () => {
+    const output = await resolveOutput(dir, 'A');
+    const temporary = path.join(dir, '.storycap-1.tmp');
+    const pageScreenshot = vi.fn<() => Promise<Buffer>>(async () =>
+      Buffer.from('stitched'),
+    );
+    const elementScreenshot = vi.fn<(options: unknown) => Promise<Buffer>>(
+      async () => Buffer.from('grown'),
+    );
+    const locator = vi.fn<(selector: string) => unknown>(() => ({
+      screenshot: elementScreenshot,
+    }));
+    // No `iframe` locator: a stitched capture would scroll through it.
+    const context = {
+      page: {
+        viewportSize: () => ({ width: 100, height: 100 }),
+        locator,
+        screenshot: pageScreenshot,
+      },
+    };
+
+    await getCommands().__storycap_takeScreenshot(context, temporary, {
+      fullPage: true,
+      growFrame: true,
+      scale: 'css',
+      type: 'png',
+    });
+    await getCommands().__storycap_moveScreenshot({}, temporary, output);
+
+    expect(locator).toHaveBeenCalledWith('iframe[data-vitest]');
+    expect(elementScreenshot).toHaveBeenCalledWith({
+      animations: 'disabled',
+      caret: 'hide',
+      scale: 'css',
+      type: 'png',
+    });
+    expect(pageScreenshot).not.toHaveBeenCalled();
+    expect(await fs.readFile(output, 'utf8')).toBe('grown');
+  });
+
   test('takes a screenshot only into a temporary file beside a screenshot path the plugin resolved', async () => {
     await resolveOutput(dir, 'A');
     const refused = [
