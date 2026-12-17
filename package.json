@@ -24,7 +24,7 @@
   "devDependencies": {
     "@changesets/changelog-github": "2.0.0",
     "@changesets/cli": "3.1.0",
-    "@tsconfig/node22": "22.0.7",
+    "@tsconfig/node22": "22.0.8",
     "@tsconfig/strictest": "2.0.9",
     "@types/node": "22.20.7",
     "@vitest/ui": "5.1.2",
