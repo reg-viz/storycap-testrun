@@ -35,6 +35,12 @@ import type {
   Vitest,
 } from 'vitest/node';
 import type { BrowserScreenshotContext } from '../context';
+import {
+  applyPinnedInsets,
+  computeChunkInsets,
+  restorePinnedElements,
+  setupPinnedElements,
+} from './pinned';
 
 // Module scope, so a story captured by several projects (one plugin instance
 // each) or in several test files warns once.
@@ -835,60 +841,83 @@ async function captureFullPage(
   const chunks: string[] = [];
   const columns = Math.ceil(scrollSize.width / viewport.width);
 
-  for (
-    let scrollY = 0;
-    scrollY < scrollSize.height;
-    scrollY += viewport.height
-  ) {
+  // Elements pinned to the viewport would otherwise be painted into every chunk
+  // and appear once per chunk in the stitched image.
+  const pinned = await setupPinnedElements(
+    context.iframe,
+    viewport,
+    scrollSize,
+  );
+
+  try {
     for (
-      let scrollX = 0;
-      scrollX < scrollSize.width;
-      scrollX += viewport.width
+      let scrollY = 0;
+      scrollY < scrollSize.height;
+      scrollY += viewport.height
     ) {
-      // The browser clamps a scroll past the edge, so the requested offset is
-      // read back rather than assumed: the last chunk sits at the bottom/right
-      // edge of the viewport, not at its top/left.
-      const reached = await context.iframe.locator('body').evaluate(
-        (body, { x, y }) => {
-          const view = body.ownerDocument.defaultView;
-          // A story that sets `scroll-behavior: smooth` would otherwise leave the
-          // read-back on the pre-scroll position.
-          view?.scrollTo({ top: y, left: x, behavior: 'instant' });
-          return { x: view?.scrollX ?? 0, y: view?.scrollY ?? 0 };
-        },
-        { x: scrollX, y: scrollY },
-      );
-
-      const chunkW = Math.min(viewport.width, scrollSize.width - scrollX);
-      const chunkH = Math.min(viewport.height, scrollSize.height - scrollY);
-
-      const iframeBox = await context.page
-        .locator('iframe[data-vitest]')
-        .boundingBox();
-      if (!iframeBox) {
-        throw new Error(
-          'Could not determine iframe position for full-page screenshot',
+      for (
+        let scrollX = 0;
+        scrollX < scrollSize.width;
+        scrollX += viewport.width
+      ) {
+        // The browser clamps a scroll past the edge, so the requested offset is
+        // read back rather than assumed: the last chunk sits at the bottom/right
+        // edge of the viewport, not at its top/left.
+        const reached = await context.iframe.locator('body').evaluate(
+          (body, { x, y }) => {
+            const view = body.ownerDocument.defaultView;
+            // A story that sets `scroll-behavior: smooth` would otherwise leave the
+            // read-back on the pre-scroll position.
+            view?.scrollTo({ top: y, left: x, behavior: 'instant' });
+            return { x: view?.scrollX ?? 0, y: view?.scrollY ?? 0 };
+          },
+          { x: scrollX, y: scrollY },
         );
+
+        // Placement depends on where the page actually landed, so it happens
+        // after the scroll and before the clip is taken.
+        await applyPinnedInsets(
+          context.iframe,
+          pinned.facts.map((fact) =>
+            computeChunkInsets(fact, pinned.targets[fact.index]!, reached),
+          ),
+        );
+
+        const chunkW = Math.min(viewport.width, scrollSize.width - scrollX);
+        const chunkH = Math.min(viewport.height, scrollSize.height - scrollY);
+
+        const iframeBox = await context.page
+          .locator('iframe[data-vitest]')
+          .boundingBox();
+        if (!iframeBox) {
+          throw new Error(
+            'Could not determine iframe position for full-page screenshot',
+          );
+        }
+
+        const chunkBuf = await context.page.screenshot({
+          clip: {
+            x: iframeBox.x + (scrollX - reached.x),
+            y: iframeBox.y + (scrollY - reached.y),
+            width: chunkW,
+            height: chunkH,
+          },
+          animations: 'disabled',
+          caret: 'hide',
+          ...(options.omitBackground != null && {
+            omitBackground: options.omitBackground,
+          }),
+          ...(options.scale != null && { scale: options.scale }),
+          ...(options.type != null && { type: options.type }),
+        });
+
+        chunks.push(Buffer.from(chunkBuf).toString('base64'));
       }
-
-      const chunkBuf = await context.page.screenshot({
-        clip: {
-          x: iframeBox.x + (scrollX - reached.x),
-          y: iframeBox.y + (scrollY - reached.y),
-          width: chunkW,
-          height: chunkH,
-        },
-        animations: 'disabled',
-        caret: 'hide',
-        ...(options.omitBackground != null && {
-          omitBackground: options.omitBackground,
-        }),
-        ...(options.scale != null && { scale: options.scale }),
-        ...(options.type != null && { type: options.type }),
-      });
-
-      chunks.push(Buffer.from(chunkBuf).toString('base64'));
     }
+  } finally {
+    // A failed chunk must not leave the story rewritten for the assertions
+    // that run after the capture.
+    await restorePinnedElements(context.iframe);
   }
 
   // Stitch chunks using browser-native Canvas API (no external dependency)
