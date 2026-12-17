@@ -18,6 +18,14 @@ export type BrowserScreenshotOptions = ScreenshotOptions<
    * since it changes the images of existing stories.
    */
   layout?: boolean;
+  /**
+   * Experimental. Captures a story larger than the viewport in one shot, by
+   * growing its frame to the size of its content, rather than by scrolling
+   * and stitching viewport-sized tiles, which repeats `position: fixed` and
+   * `position: sticky` elements in every tile. Off by default, since the
+   * story then renders in a frame larger than the viewport.
+   */
+  growFrame?: boolean;
 };
 
 /**

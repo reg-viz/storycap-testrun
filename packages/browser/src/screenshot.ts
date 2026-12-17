@@ -375,9 +375,12 @@ export const getDefaultStabilityTimeout = (
  */
 export const createBrowserScreenshotAdapter = ({
   storybookViewport = null,
+  growFrame = false,
 }: {
   /** From `getStorybookViewport`, read before the capture resizes the frame. */
   storybookViewport?: { width: number; height: number } | null;
+  /** The experimental `growFrame` option */
+  growFrame?: boolean;
 } = {}): ScreenshotAdapter<
   BrowserPage,
   TestContextWithStory,
@@ -486,7 +489,7 @@ export const createBrowserScreenshotAdapter = ({
     fitCaptureToContent: async (_page, context, { fullPage }) => {
       // Without `fullPage` the frame is already sized to the viewport, which
       // is exactly the region to capture.
-      if (!fullPage) {
+      if (!growFrame || !fullPage) {
         return;
       }
       grower = createFrameGrower(getCaptureFrame());
@@ -494,7 +497,7 @@ export const createBrowserScreenshotAdapter = ({
       grown = result.status === 'grown';
       if (result.status === 'unstable') {
         await commands.__storycap_warn(
-          `[storycap-testrun] ${describeStory(context)} is captured by scrolling and stitching, not in one shot: its ${result.axes.join(' and ')} kept following the frame as it grew. Something the option cannot pin ties it to the viewport, such as a length computed from \`window.innerWidth\` or \`window.innerHeight\` in JavaScript, or a viewport unit in a cross-origin stylesheet. Give the story a fixed size to capture it in one shot.`,
+          `[storycap-testrun] ${describeStory(context)} is captured by scrolling and stitching, not in one shot as the \`growFrame\` option does: its ${result.axes.join(' and ')} kept following the frame as it grew. Something the option cannot pin ties it to the viewport, such as a length computed from \`window.innerWidth\` or \`window.innerHeight\` in JavaScript, or a viewport unit in a cross-origin stylesheet. Give the story a fixed size to capture it in one shot.`,
         );
       }
     },
@@ -576,9 +579,12 @@ export const screenshot = async (
   const signal = context.signal?.aborted ? undefined : context.signal;
 
   const storybookViewport = getStorybookViewport(context.story);
-  const { layout, ...screenshotOptions } = options;
+  const { layout, growFrame, ...screenshotOptions } = options;
   const createAdapter = () => {
-    const adapter = createBrowserScreenshotAdapter({ storybookViewport });
+    const adapter = createBrowserScreenshotAdapter({
+      storybookViewport,
+      growFrame: growFrame === true,
+    });
     return layout === true
       ? withStoryLayout(adapter, context.story.parameters['layout'])
       : adapter;

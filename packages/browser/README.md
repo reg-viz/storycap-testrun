@@ -70,8 +70,8 @@ This makes it ideal for teams who need more than basic screenshots - providing t
   - **Fallback**: Other browsers use hash verification only (still effective, but slower)
 - **Browser environment constraints**
   - Limited to capabilities available in browser context.
-- **Full-page screenshots of stories sized from JavaScript**
-  - A story whose size follows the viewport through JavaScript, or through a viewport unit in a cross-origin stylesheet, cannot be captured in one shot. It is captured by scrolling and stitching instead, which may repeat `position: fixed` and `position: sticky` elements, and a warning names it.
+- **Full-page screenshots with `position: fixed/sticky`**
+  - When capturing full-page screenshots of content larger than the viewport, elements with `position: fixed` or `position: sticky` may appear duplicated in the output image. The experimental [`growFrame`](#growframe) option avoids it, at the cost of rendering the story in a frame larger than the viewport.
 - **Incompatible with `browser.ui`**
   - The Vitest UI keeps mutating the page, so the CDP metrics never settle and every capture ends in `MetricsTimeoutError`. `browser.ui` is already off whenever `headless: true` is set.
 - **Incompatible with `sequence.concurrent`**
@@ -524,6 +524,35 @@ The default is read from the `hookTimeout` of the Vitest project when the captur
 
 Must be a number above `0`. Raise it, keeping it below the hook timeout, for a story that takes long to settle. The wait for in-flight requests ends by itself after `flakiness.network.timeout` with a warning, so a request that never finishes reaches this limit only when `flakiness.network.timeout` is not below it.
 
+### `growFrame`
+
+**Type:** `boolean`  
+**Default:** `false`
+
+> [!WARNING]
+> Experimental. Its behavior may change in a minor release, and whether it becomes the default in a later major release is not decided.
+
+Captures a story larger than the viewport in one shot, by growing the frame the story renders in to the size of its content, rather than by scrolling through it and stitching viewport-sized tiles. Stitching repeats `position: fixed` and `position: sticky` elements in every tile and paints them over the content behind; with this option they render once.
+
+```typescript
+await screenshot(page, context, {
+  growFrame: true,
+});
+```
+
+To turn it on only for some stories, read a parameter of your own in the setup file, such as `growFrame: context.story.parameters.growFrame === true`.
+
+It applies only to a [`fullPage`](#fullpage) capture of a story whose content overflows the viewport. A story that fits the viewport, and a capture with `fullPage: false`, is captured exactly as without the option. The image has the same size as the stitched one: the content size, and never smaller than the viewport on either axis.
+
+The story renders differently while it is captured, because its frame is larger than the viewport:
+
+- **Media and container queries see the grown frame.** A story whose content overflows horizontally gets a frame as wide as that content, so a `min-width` media query for a wider screen can apply. This shows most in a story with a narrow [`viewport`](#viewport-1) parameter, which can pick up its desktop styles.
+- **Scripts see the grown frame.** The story's window gets a `resize` event, and `window.innerWidth`, `window.innerHeight` and `matchMedia()` report the grown size. Every element is inside the viewport for an `IntersectionObserver`, so lazy-loaded images load and an infinite list can load more. A `resize` event fires again when the frame is put back after the capture.
+- **`position: fixed` elements are placed in the whole page.** A fixed element positioned with `bottom` sits at the bottom of the content rather than at the bottom of the first screen, and a fixed element centered in the viewport is centered in the content. A `position: sticky` element stays where it starts, since nothing scrolls.
+- **Viewport units keep their viewport length.** Without this, `100vh` would grow with the frame, so before growing it, storycap rewrites each viewport unit (`vh`, `vw`, `vi`, `vb`, `vmin`, `vmax`, and their `s`, `l` and `d` forms) in the page's style sheets and `style` attributes as the pixel length it resolves to, and puts the units back after the capture. A unit in a `url()` or in a string is left alone.
+
+Some lengths still follow the frame, and storycap cannot rewrite them: a viewport unit in a cross-origin style sheet, a length computed in JavaScript from `window.innerHeight` or `window.innerWidth`, and a container query unit (`cqh`, `cqw` and the like) without a container, which resolves against the viewport. When the content still grows with the frame, storycap puts the frame and the units back, captures the story by scrolling and stitching as without the option, and prints a warning that names the story.
+
 ### `hooks`
 
 **Type:** `BrowserScreenshotHook[]`  
@@ -726,7 +755,7 @@ export const ViewportOnly = {
 ```
 
 > [!NOTE]
-> When `fullPage` is `true` and content exceeds the viewport, the story's frame is grown to the size of its content and captured in one screenshot, so `position: fixed` and `position: sticky` elements render exactly once. Viewport-relative units are pinned to their current pixel lengths while this happens, so `100vh` does not grow with the frame. A length computed from `window.innerHeight` in JavaScript, or one in a cross-origin stylesheet, cannot be pinned: such a story is captured by scrolling and stitching instead, and a warning names it.
+> When `fullPage` is `true` and content exceeds the viewport height or width, screenshots are captured by scrolling through the content and stitching the results. Elements with `position: fixed` or `position: sticky` may appear duplicated across tiles. The experimental [`growFrame`](#growframe) option captures such a story in one shot instead.
 
 ### `omitBackground`
 
@@ -876,7 +905,7 @@ Images in the page (except `loading="lazy"` ones) and web fonts that are still l
 
 1. Resizes the page to the plugin's [`viewport`](#viewport) option, to the story's Storybook viewport with [`storybookViewport`](#storybookviewport), or to the story's [`viewport` parameter](#viewport-1). With the [`layout`](#layout) option, also lays the story out by its `layout` parameter.
 2. `setup`: the built-in hooks end CSS animations and remove the elements matching the `remove` parameter, then your hooks run in the order of `hooks`.
-3. Waits for the page to load and settle. In Chromium, it waits until the rendering metrics stop changing ([`flakiness.metrics`](#flakinessmetricsenabled)) and the requests in flight finish ([`flakiness.network`](#flakinessnetworkenabled)), both at the same time. Then it waits for the [`delay`](#delay) parameter. Then it grows the frame of a full-page story that overflows the viewport to the size of its content. Then, in Chromium with `flakiness.network.enabled`, it waits for the `<img>` elements and web fonts still loading, within what is left of [`flakiness.network.timeout`](#flakinessnetworktimeout). The story fails if the page has not settled within [`flakiness.timeout`](#flakinesstimeout).
+3. Waits for the page to load and settle. In Chromium, it waits until the rendering metrics stop changing ([`flakiness.metrics`](#flakinessmetricsenabled)) and the requests in flight finish ([`flakiness.network`](#flakinessnetworkenabled)), both at the same time. Then it waits for the [`delay`](#delay) parameter. With the [`growFrame`](#growframe) option, it then grows the frame of a full-page story that overflows the viewport to the size of its content. Then, in Chromium with `flakiness.network.enabled`, it waits for the `<img>` elements and web fonts still loading, within what is left of [`flakiness.network.timeout`](#flakinessnetworktimeout). The story fails if the page has not settled within [`flakiness.timeout`](#flakinesstimeout).
 4. `preCapture`: the built-in hook removes the `remove` elements again, your hooks run, and then the built-in hook places the [`mask`](#mask) boxes. Then the page is read, without changing it, for the [`emptyRender` and `unloadedResource` checks](#checks), for up to 1 s.
 5. Takes the screenshot, and takes it again until two consecutive images match ([`flakiness.retake`](#flakinessretakeenabled)). When it took a retake, two images that differed are compared in the page for the [`flakyCapture` check](#checks), for up to about 1.5 s and only within the time left before the test's timeout.
 6. `postCapture`: the built-in hooks take the mask boxes and the animation style off the page, then your hooks run with the path of the saved image.

@@ -1065,7 +1065,7 @@ describe('screenshot', () => {
     });
   });
 
-  describe('growing the frame to the content', () => {
+  describe('the growFrame option', () => {
     const growerFitting = (result: FitResult) => {
       const grower = {
         fit: vi.fn<FrameGrower['fit']>().mockResolvedValue(result),
@@ -1075,6 +1075,18 @@ describe('screenshot', () => {
       return grower;
     };
 
+    test('leaves the frame alone when off', async () => {
+      const { commands } = await import('vitest/browser');
+
+      await screenshot({} as BrowserPage, createStoryContext());
+
+      expect(createFrameGrower).not.toHaveBeenCalled();
+      expect(commands.__storycap_takeScreenshot).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.not.objectContaining({ growFrame: expect.anything() }),
+      );
+    });
+
     test('takes the grown frame in one shot and puts it back before the viewport', async () => {
       const { commands } = await import('vitest/browser');
       const grower = growerFitting({
@@ -1082,7 +1094,9 @@ describe('screenshot', () => {
         size: { width: 1280, height: 1440 },
       });
 
-      await screenshot({} as BrowserPage, createStoryContext());
+      await screenshot({} as BrowserPage, createStoryContext(), {
+        growFrame: true,
+      });
 
       expect(commands.__storycap_takeScreenshot).toHaveBeenCalledWith(
         expect.any(String),
@@ -1094,11 +1108,13 @@ describe('screenshot', () => {
       expect(restoreOrder).toBeLessThan(viewportOrder!);
     });
 
-    test('stitches a story that fits the viewport', async () => {
+    test('stitches a story that fits the viewport as without the option', async () => {
       const { commands } = await import('vitest/browser');
       growerFitting({ status: 'fits' });
 
-      await screenshot({} as BrowserPage, createStoryContext());
+      await screenshot({} as BrowserPage, createStoryContext(), {
+        growFrame: true,
+      });
 
       expect(commands.__storycap_takeScreenshot).toHaveBeenCalledWith(
         expect.any(String),
@@ -1110,11 +1126,13 @@ describe('screenshot', () => {
       const { commands } = await import('vitest/browser');
       growerFitting({ status: 'unstable', axes: ['height'] });
 
-      await screenshot({} as BrowserPage, createStoryContext());
+      await screenshot({} as BrowserPage, createStoryContext(), {
+        growFrame: true,
+      });
 
       expect(commands.__storycap_warn).toHaveBeenCalledWith(
         expect.stringContaining(
-          'story "B No Hover" (hover--b-no-hover) is captured by scrolling and stitching, not in one shot: its height kept following the frame as it grew.',
+          'story "B No Hover" (hover--b-no-hover) is captured by scrolling and stitching, not in one shot as the `growFrame` option does: its height kept following the frame as it grew.',
         ),
       );
       expect(commands.__storycap_takeScreenshot).toHaveBeenCalledWith(
@@ -1127,6 +1145,7 @@ describe('screenshot', () => {
       await screenshot(
         {} as BrowserPage,
         createStoryContext({ screenshot: { fullPage: false } }),
+        { growFrame: true },
       );
 
       expect(createFrameGrower).not.toHaveBeenCalled();
@@ -1143,7 +1162,9 @@ describe('screenshot', () => {
       );
 
       await expect(
-        screenshot({} as BrowserPage, createStoryContext()),
+        screenshot({} as BrowserPage, createStoryContext(), {
+          growFrame: true,
+        }),
       ).rejects.toThrow('capture failed');
       expect(grower.restore).toHaveBeenCalledTimes(1);
     });

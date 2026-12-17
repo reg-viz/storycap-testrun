@@ -1,7 +1,8 @@
-import { describe, test, expect, afterEach } from 'vitest';
+import { describe, test, expect, afterEach, vi } from 'vitest';
 import { freezeValue, freezeViewportUnits } from './viewport-units';
 
 const VIEWPORT = { width: 1280, height: 720 };
+const BASIS = { ...VIEWPORT, vertical: false };
 
 const addStyle = (css: string) => {
   const style = document.createElement('style');
@@ -16,7 +17,16 @@ const ruleOf = (style: HTMLStyleElement, index = 0) =>
 afterEach(() => {
   document.head.querySelectorAll('style').forEach((el) => el.remove());
   document.body.innerHTML = '';
+  vi.restoreAllMocks();
 });
+
+// happy-dom computes styles from every stylesheet, so a sheet whose rules
+// throw would throw here too, which a browser never does.
+const stubWritingMode = (writingMode: string) => {
+  vi.spyOn(window, 'getComputedStyle').mockReturnValue({
+    writingMode,
+  } as CSSStyleDeclaration);
+};
 
 describe('freezeValue', () => {
   test.each([
@@ -27,23 +37,54 @@ describe('freezeValue', () => {
     ['100dvh', '720px'],
     ['100svh', '720px'],
     ['100lvh', '720px'],
+    ['100dvw', '1280px'],
+    ['100dvmin', '720px'],
+    ['100svmin', '720px'],
+    ['100lvmin', '720px'],
+    ['100dvmax', '1280px'],
+    ['100svmax', '1280px'],
+    ['100lvmax', '1280px'],
+    ['50vi', '640px'],
+    ['50vb', '360px'],
+    ['50dvi', '640px'],
+    ['50svb', '360px'],
+    ['100VH', '720px'],
     ['-10vh', '-72px'],
     ['12.5vh', '90px'],
     ['.5vh', '3.6px'],
     ['calc(100% - 10vh)', 'calc(100% - 72px)'],
     ['10vh 5vw', '72px 64px'],
+    ['url(/100vw.png) 0 10vh', 'url(/100vw.png) 0 72px'],
+    ['10vh "100vh" 10vh', '72px "100vh" 72px'],
   ])('rewrites %s as %s', (input, expected) => {
-    expect(freezeValue(input, VIEWPORT)).toBe(expected);
+    expect(freezeValue(input, BASIS)).toBe(expected);
   });
 
   test.each([
     ['10px'],
     ['1fr'],
     ['url(logo100vh.png)'],
+    ['url(/100vw.png)'],
+    ['url("/100vw.png")'],
+    ["url('/a b/100vh.png')"],
+    ['url(/a\\)100vh.png)'],
+    ['image-set("/100vw.png" 1x, "/200vw.png" 2x)'],
+    ['"100vh"'],
+    ['/100vw.png'],
+    ['a100vh'],
+    ['100vhx'],
     ['var(--x)'],
     ['revert'],
   ])('leaves %s alone', (input) => {
-    expect(freezeValue(input, VIEWPORT)).toBe(input);
+    expect(freezeValue(input, BASIS)).toBe(input);
+  });
+
+  test('swaps the axes of vi and vb in a vertical writing mode', () => {
+    const vertical = { ...VIEWPORT, vertical: true };
+
+    expect(freezeValue('50vi', vertical)).toBe('360px');
+    expect(freezeValue('50vb', vertical)).toBe('640px');
+    expect(freezeValue('50vh 50vw', vertical)).toBe('360px 640px');
   });
 });
 
@@ -108,6 +149,31 @@ describe('freezeViewportUnits', () => {
     expect(ruleOf(style).getPropertyPriority('height')).toBe('important');
   });
 
+  test('leaves a background image whose path names a unit alone', () => {
+    const style = addStyle('.a { background: url(/100vw.png) }');
+    const before = ruleOf(style).cssText;
+
+    const unfreeze = freezeViewportUnits(document, VIEWPORT);
+    expect(ruleOf(style).cssText).toBe(before);
+
+    unfreeze();
+    expect(ruleOf(style).cssText).toBe(before);
+  });
+
+  test('reads the writing mode of the root element for vi and vb', () => {
+    stubWritingMode('vertical-rl');
+    // Custom properties, since happy-dom drops `vi` and `vb` as lengths.
+    const style = addStyle(':root { --inline: 50vi; --block: 50vb }');
+
+    freezeViewportUnits(document, VIEWPORT);
+
+    expect(ruleOf(style).getPropertyValue('--inline').trim()).toBe('360px');
+    expect(ruleOf(style).getPropertyValue('--block').trim()).toBe('640px');
+    expect(window.getComputedStyle).toHaveBeenCalledWith(
+      document.documentElement,
+    );
+  });
+
   test('is a no-op for a document with no viewport units', () => {
     const style = addStyle('.a { height: 400px }');
 
@@ -119,6 +185,7 @@ describe('freezeViewportUnits', () => {
   });
 
   test('skips a stylesheet whose rules cannot be read', () => {
+    stubWritingMode('horizontal-tb');
     const style = addStyle('.a { height: 100vh }');
     Object.defineProperty(style.sheet!, 'cssRules', {
       get() {

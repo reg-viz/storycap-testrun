@@ -15,24 +15,44 @@ type FrozenDeclaration = [
  */
 export type UnfreezeViewportUnits = () => void;
 
-// Matched against declaration values. The lookbehind keeps the match from
-// starting midway through an identifier, so `url(logo100vh.png)` is left
-// alone while `calc(100% - 10vh)` is not.
-const VIEWPORT_UNIT =
-  /(?<![\w.-])(-?(?:\d+\.?\d*|\.\d+))(dvh|svh|lvh|dvw|svw|lvw|vmin|vmax|vh|vw)\b/gi;
+/**
+ * The lengths viewport-relative units resolve against
+ */
+export type ViewportBasis = Size & {
+  /**
+   * Whether the root element's writing mode is vertical, which swaps the axes
+   * of `vi` and `vb`
+   */
+  vertical: boolean;
+};
 
-const basisOf = (unit: string, { width, height }: Size): number => {
-  switch (unit.toLowerCase()) {
+// Every viewport-relative unit: `vh`, `vw`, `vi`, `vb`, `vmin` and `vmax`,
+// each also with the `s`, `l` and `d` prefixes. The lookarounds keep a match
+// from starting or ending inside an identifier or a file name, so `a100vh`
+// and `100vw.png` are left alone while `calc(100% - 10vh)` is not.
+const VIEWPORT_UNIT =
+  /(?<![\w.-])(-?(?:\d+\.?\d*|\.\d+))([sld]?v(?:min|max|[hwib]))(?![\w.-])/gi;
+
+// The parts of a value no unit is read from: `url()` tokens, which may be
+// unquoted, and strings, such as a quoted `url()`, `content` or a font name.
+const VERBATIM =
+  /url\((?:[^()"'\\]|\\.|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')*\)|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/gi;
+
+const basisOf = (
+  unit: string,
+  { width, height, vertical }: ViewportBasis,
+): number => {
+  // The `s`, `l` and `d` variants differ only where browser UI can collapse,
+  // which an iframe has none of.
+  switch (unit.toLowerCase().replace(/^[sld]/, '')) {
     case 'vh':
-    case 'dvh':
-    case 'svh':
-    case 'lvh':
       return height;
     case 'vw':
-    case 'dvw':
-    case 'svw':
-    case 'lvw':
       return width;
+    case 'vi':
+      return vertical ? height : width;
+    case 'vb':
+      return vertical ? width : height;
     case 'vmin':
       return Math.min(width, height);
     default:
@@ -40,20 +60,30 @@ const basisOf = (unit: string, { width, height }: Size): number => {
   }
 };
 
-/**
- * Rewrites the viewport-relative lengths in a value as the pixel lengths they
- * currently resolve to.
- */
-export const freezeValue = (value: string, viewport: Size): string =>
-  value.replace(
+const freezeSegment = (segment: string, basis: ViewportBasis): string =>
+  segment.replace(
     VIEWPORT_UNIT,
     (_, amount: string, unit: string) =>
-      `${(Number.parseFloat(amount) * basisOf(unit, viewport)) / 100}px`,
+      `${(Number.parseFloat(amount) * basisOf(unit, basis)) / 100}px`,
   );
+
+/**
+ * Rewrites the viewport-relative lengths in a value as the pixel lengths they
+ * currently resolve to, leaving `url()` tokens and strings as they are.
+ */
+export const freezeValue = (value: string, basis: ViewportBasis): string => {
+  let result = '';
+  let last = 0;
+  for (const match of value.matchAll(VERBATIM)) {
+    result += freezeSegment(value.slice(last, match.index), basis) + match[0];
+    last = match.index + match[0].length;
+  }
+  return result + freezeSegment(value.slice(last), basis);
+};
 
 const freezeDeclaration = (
   style: CSSStyleDeclaration,
-  viewport: Size,
+  basis: ViewportBasis,
   frozen: FrozenDeclaration[],
 ): void => {
   // Indexed iteration reaches custom properties too, which is where a
@@ -64,31 +94,31 @@ const freezeDeclaration = (
       continue;
     }
     const value = style.getPropertyValue(property);
-    VIEWPORT_UNIT.lastIndex = 0;
-    if (!VIEWPORT_UNIT.test(value)) {
+    const frozenValue = freezeValue(value, basis);
+    if (frozenValue === value) {
       continue;
     }
     const priority = style.getPropertyPriority(property);
     frozen.push([style, property, value, priority]);
-    style.setProperty(property, freezeValue(value, viewport), priority);
+    style.setProperty(property, frozenValue, priority);
   }
 };
 
 const freezeRules = (
   rules: CSSRuleList,
-  viewport: Size,
+  basis: ViewportBasis,
   frozen: FrozenDeclaration[],
 ): void => {
   for (const rule of Array.from(rules)) {
     const style = (rule as CSSStyleRule).style;
     if (style != null) {
-      freezeDeclaration(style, viewport, frozen);
+      freezeDeclaration(style, basis, frozen);
     }
     // Covers the grouping rules — @media, @supports, @container, @layer and
     // keyframes all nest the declarations that matter.
     const nested = (rule as CSSGroupingRule).cssRules;
     if (nested != null) {
-      freezeRules(nested, viewport, frozen);
+      freezeRules(nested, basis, frozen);
     }
   }
 };
@@ -129,6 +159,13 @@ export const freezeViewportUnits = (
   viewport: Size,
 ): UnfreezeViewportUnits => {
   const frozen: FrozenDeclaration[] = [];
+  const writingMode =
+    document.defaultView?.getComputedStyle(document.documentElement)
+      .writingMode ?? '';
+  const basis: ViewportBasis = {
+    ...viewport,
+    vertical: /^(?:vertical|sideways)/.test(writingMode),
+  };
 
   for (const root of collectRoots(document)) {
     const sheets = [
@@ -143,10 +180,10 @@ export const freezeViewportUnits = (
         // A cross-origin stylesheet throws rather than exposing its rules.
         continue;
       }
-      freezeRules(rules, viewport, frozen);
+      freezeRules(rules, basis, frozen);
     }
     for (const element of Array.from(root.querySelectorAll('[style]'))) {
-      freezeDeclaration((element as HTMLElement).style, viewport, frozen);
+      freezeDeclaration((element as HTMLElement).style, basis, frozen);
     }
   }
 
