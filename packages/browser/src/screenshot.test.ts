@@ -1124,7 +1124,7 @@ describe('screenshot', () => {
 
     test('warns and stitches a story whose size follows the frame', async () => {
       const { commands } = await import('vitest/browser');
-      growerFitting({ status: 'unstable', axes: ['height'] });
+      growerFitting({ status: 'unstable', moved: 'div.app' });
 
       await screenshot({} as BrowserPage, createStoryContext(), {
         growFrame: true,
@@ -1132,7 +1132,7 @@ describe('screenshot', () => {
 
       expect(commands.__storycap_warn).toHaveBeenCalledWith(
         expect.stringContaining(
-          'story "B No Hover" (hover--b-no-hover) is captured by scrolling and stitching, not in one shot as the `growFrame` option does: its height kept following the frame as it grew.',
+          'story "B No Hover" (hover--b-no-hover) is captured by scrolling and stitching, not in one shot as the `growFrame` option does: its layout changed when its frame grew to the size of its content (`div.app` moved).',
         ),
       );
       expect(commands.__storycap_takeScreenshot).toHaveBeenCalledWith(

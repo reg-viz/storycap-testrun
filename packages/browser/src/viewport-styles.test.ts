@@ -1,5 +1,5 @@
 import { describe, test, expect, afterEach, vi } from 'vitest';
-import { freezeValue, freezeViewportUnits } from './viewport-units';
+import { freezeValue, freezeViewportStyles } from './viewport-styles';
 
 const VIEWPORT = { width: 1280, height: 720 };
 const BASIS = { ...VIEWPORT, vertical: false };
@@ -88,11 +88,11 @@ describe('freezeValue', () => {
   });
 });
 
-describe('freezeViewportUnits', () => {
+describe('freezeViewportStyles', () => {
   test('rewrites a stylesheet rule and restores it', () => {
     const style = addStyle('.a { height: 100vh; color: red }');
 
-    const unfreeze = freezeViewportUnits(document, VIEWPORT);
+    const unfreeze = freezeViewportStyles(document, VIEWPORT);
     expect(ruleOf(style).getPropertyValue('height')).toBe('720px');
     expect(ruleOf(style).getPropertyValue('color')).toBe('red');
 
@@ -105,7 +105,7 @@ describe('freezeViewportUnits', () => {
     el.setAttribute('style', 'width: 50vw');
     document.body.appendChild(el);
 
-    const unfreeze = freezeViewportUnits(document, VIEWPORT);
+    const unfreeze = freezeViewportStyles(document, VIEWPORT);
     expect(el.style.getPropertyValue('width')).toBe('640px');
 
     unfreeze();
@@ -115,7 +115,7 @@ describe('freezeViewportUnits', () => {
   test('rewrites custom properties, which is where frameworks stash lengths', () => {
     const style = addStyle(':root { --app-height: 100vh }');
 
-    const unfreeze = freezeViewportUnits(document, VIEWPORT);
+    const unfreeze = freezeViewportStyles(document, VIEWPORT);
     expect(ruleOf(style).getPropertyValue('--app-height').trim()).toBe('720px');
 
     unfreeze();
@@ -126,7 +126,7 @@ describe('freezeViewportUnits', () => {
     const style = addStyle('@media screen { .a { height: 100vh } }');
     const media = style.sheet!.cssRules[0] as CSSMediaRule;
 
-    const unfreeze = freezeViewportUnits(document, VIEWPORT);
+    const unfreeze = freezeViewportStyles(document, VIEWPORT);
     expect(
       (media.cssRules[0] as CSSStyleRule).style.getPropertyValue('height'),
     ).toBe('720px');
@@ -140,7 +140,7 @@ describe('freezeViewportUnits', () => {
   test('preserves !important', () => {
     const style = addStyle('.a { height: 100vh !important }');
 
-    const unfreeze = freezeViewportUnits(document, VIEWPORT);
+    const unfreeze = freezeViewportStyles(document, VIEWPORT);
     expect(ruleOf(style).getPropertyPriority('height')).toBe('important');
     expect(ruleOf(style).getPropertyValue('height')).toBe('720px');
 
@@ -153,7 +153,7 @@ describe('freezeViewportUnits', () => {
     const style = addStyle('.a { background: url(/100vw.png) }');
     const before = ruleOf(style).cssText;
 
-    const unfreeze = freezeViewportUnits(document, VIEWPORT);
+    const unfreeze = freezeViewportStyles(document, VIEWPORT);
     expect(ruleOf(style).cssText).toBe(before);
 
     unfreeze();
@@ -165,7 +165,7 @@ describe('freezeViewportUnits', () => {
     // Custom properties, since happy-dom drops `vi` and `vb` as lengths.
     const style = addStyle(':root { --inline: 50vi; --block: 50vb }');
 
-    freezeViewportUnits(document, VIEWPORT);
+    freezeViewportStyles(document, VIEWPORT);
 
     expect(ruleOf(style).getPropertyValue('--inline').trim()).toBe('360px');
     expect(ruleOf(style).getPropertyValue('--block').trim()).toBe('640px');
@@ -174,10 +174,39 @@ describe('freezeViewportUnits', () => {
     );
   });
 
+  test('pins each media query to whether it matches now', () => {
+    // happy-dom's window is 1024px wide.
+    const style = addStyle(
+      '@media (min-width: 600px) { .a { color: red } } @media (min-width: 5000px) { .b { color: red } }',
+    );
+    const media = (index: number) =>
+      (style.sheet!.cssRules[index] as CSSMediaRule).media.mediaText;
+
+    const unfreeze = freezeViewportStyles(document, VIEWPORT);
+    expect(media(0)).toBe('all');
+    expect(media(1)).toBe('not all');
+
+    unfreeze();
+    expect(media(0)).toBe('(min-width: 600px)');
+    expect(media(1)).toBe('(min-width: 5000px)');
+  });
+
+  test('pins the media of a picture source', () => {
+    document.body.innerHTML =
+      '<picture><source media="(min-width: 5000px)" srcset="wide.png"><img src="narrow.png"></picture>';
+    const source = document.querySelector('source')!;
+
+    const unfreeze = freezeViewportStyles(document, VIEWPORT);
+    expect(source.getAttribute('media')).toBe('not all');
+
+    unfreeze();
+    expect(source.getAttribute('media')).toBe('(min-width: 5000px)');
+  });
+
   test('is a no-op for a document with no viewport units', () => {
     const style = addStyle('.a { height: 400px }');
 
-    const unfreeze = freezeViewportUnits(document, VIEWPORT);
+    const unfreeze = freezeViewportStyles(document, VIEWPORT);
     expect(ruleOf(style).getPropertyValue('height')).toBe('400px');
 
     unfreeze();
@@ -194,6 +223,6 @@ describe('freezeViewportUnits', () => {
       configurable: true,
     });
 
-    expect(() => freezeViewportUnits(document, VIEWPORT)()).not.toThrow();
+    expect(() => freezeViewportStyles(document, VIEWPORT)()).not.toThrow();
   });
 });

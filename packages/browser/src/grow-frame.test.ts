@@ -1,4 +1,4 @@
-import { describe, test, expect, afterEach } from 'vitest';
+import { describe, test, expect, afterEach, vi } from 'vitest';
 import {
   createFrameGrower,
   getCaptureFrame,
@@ -69,7 +69,22 @@ const stubContent = (
   }
 };
 
+/**
+ * Makes an element report a layout box, by default an empty one at the origin
+ */
+const stubRect = (
+  element: Element,
+  rect: () => Partial<{ x: number; y: number; width: number; height: number }>,
+) => {
+  Object.defineProperty(element, 'getBoundingClientRect', {
+    value: () => ({ x: 0, y: 0, width: 0, height: 0, ...rect() }) as DOMRect,
+    configurable: true,
+  });
+};
+
 afterEach(() => {
+  Reflect.deleteProperty(document.documentElement, 'getBoundingClientRect');
+  document.documentElement.removeAttribute('style');
   document.body.innerHTML = '';
   document.head.querySelectorAll('style').forEach((el) => el.remove());
 });
@@ -223,34 +238,121 @@ describe('createFrameGrower', () => {
     expect(captureFrame.wrapper!.style.cssText).toBe(wrapperStyle);
   });
 
-  test('puts everything back when the height keeps following the frame', async () => {
+  test('puts everything back when an element moves as the frame grows', async () => {
     const captureFrame = createFrame();
     const frameStyle = captureFrame.frame.style.cssText;
     const wrapperStyle = captureFrame.wrapper!.style.cssText;
-    // Stands in for a height JavaScript recomputes from window.innerHeight,
-    // which freezing the CSS units cannot reach.
-    stubContent(captureFrame, (box) => ({
-      width: box.width,
-      height: box.height * 2,
-    }));
+    stubContent(captureFrame, () => ({ width: 1280, height: 1440 }));
+    // Stands in for a layout a `matchMedia()` listener changes, which
+    // nothing pins: the element and its parent follow the frame.
+    const parent = document.createElement('div');
+    const child = document.createElement('div');
+    child.className = 'follows';
+    parent.appendChild(child);
+    document.body.appendChild(parent);
+    stubRect(parent, () => ({ height: boxOf(captureFrame).height }));
+    stubRect(child, () => ({ height: boxOf(captureFrame).height / 2 }));
 
     const result = await createFrameGrower(captureFrame).fit();
 
-    expect(result).toEqual({ status: 'unstable', axes: ['height'] });
+    expect(result).toEqual({ status: 'unstable', moved: 'div.follows' });
     expect(captureFrame.frame.style.cssText).toBe(frameStyle);
     expect(captureFrame.wrapper!.style.cssText).toBe(wrapperStyle);
   });
 
-  test('names each axis that keeps following the frame', async () => {
+  test('keeps scripts reading the viewport size while the frame is grown', async () => {
     const captureFrame = createFrame();
-    stubContent(captureFrame, (box) => ({
-      width: box.width * 1.5,
-      height: box.height * 2,
+    stubContent(captureFrame, () => ({ width: 1920, height: 1440 }));
+    const grower = createFrameGrower(captureFrame);
+
+    await grower.fit();
+
+    expect(boxOf(captureFrame)).toEqual({ width: 1920, height: 1440 });
+    expect(window.innerWidth).toBe(1280);
+    expect(window.innerHeight).toBe(720);
+
+    grower.restore();
+    expect(window.innerWidth).toBe(boxOf(captureFrame).width);
+  });
+
+  test('keeps resize events from the story while the frame is grown', async () => {
+    const captureFrame = createFrame();
+    stubContent(captureFrame, () => ({ width: 1280, height: 1440 }));
+    const onResize = vi.fn<() => void>();
+    window.addEventListener('resize', onResize);
+    const grower = createFrameGrower(captureFrame);
+
+    try {
+      await grower.fit();
+      window.dispatchEvent(new Event('resize'));
+      expect(onResize).not.toHaveBeenCalled();
+      grower.restore();
+    } finally {
+      window.removeEventListener('resize', onResize);
+    }
+  });
+
+  test('keeps the root element at its size when it follows the frame', async () => {
+    const captureFrame = createFrame();
+    stubContent(captureFrame, () => ({ width: 1920, height: 1440 }));
+    const root = document.documentElement;
+    // An `auto` width, which follows the frame until it is pinned.
+    stubRect(root, () => ({
+      width: Number.parseFloat(root.style.width) || boxOf(captureFrame).width,
+    }));
+    const grower = createFrameGrower(captureFrame);
+
+    const result = await grower.fit();
+
+    expect(result.status).toBe('grown');
+    expect(root.style.width).toBe('1280px');
+    expect(root.style.getPropertyPriority('width')).toBe('important');
+
+    grower.restore();
+    expect(root.hasAttribute('style')).toBe(false);
+  });
+
+  test('puts a fixed element back on the first screen', async () => {
+    const captureFrame = createFrame();
+    stubContent(captureFrame, () => ({ width: 1280, height: 1440 }));
+    const footer = document.createElement('div');
+    footer.style.position = 'fixed';
+    document.body.appendChild(footer);
+    // At `bottom: 0`, shifted by whatever `translate` it is given.
+    stubRect(footer, () => ({
+      y:
+        boxOf(captureFrame).height -
+        30 +
+        Number.parseFloat(footer.style.translate.split(' ')[1] ?? '0'),
+      height: 30,
+    }));
+    const grower = createFrameGrower(captureFrame);
+
+    const result = await grower.fit();
+
+    expect(result.status).toBe('grown');
+    expect(footer.style.translate).toBe('0px -720px');
+
+    grower.restore();
+    expect(footer.style.translate).toBe('');
+    expect(footer.style.position).toBe('fixed');
+  });
+
+  test('leaves a fixed element that has a translate of its own to the layout check', async () => {
+    const captureFrame = createFrame();
+    stubContent(captureFrame, () => ({ width: 1280, height: 1440 }));
+    const footer = document.createElement('div');
+    footer.style.cssText = 'position: fixed; translate: 10px 0px;';
+    document.body.appendChild(footer);
+    stubRect(footer, () => ({
+      y: boxOf(captureFrame).height - 30,
+      height: 30,
     }));
 
     const result = await createFrameGrower(captureFrame).fit();
 
-    expect(result).toEqual({ status: 'unstable', axes: ['width', 'height'] });
+    expect(result).toEqual({ status: 'unstable', moved: 'div' });
+    expect(footer.style.translate).toBe('10px 0px');
   });
 
   test('freezes viewport units so `100vh` content can be grown into', async () => {

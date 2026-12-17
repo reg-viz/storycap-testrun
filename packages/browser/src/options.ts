@@ -22,8 +22,10 @@ export type BrowserScreenshotOptions = ScreenshotOptions<
    * Experimental. Captures a story larger than the viewport in one shot, by
    * growing its frame to the size of its content, rather than by scrolling
    * and stitching viewport-sized tiles, which repeats `position: fixed` and
-   * `position: sticky` elements in every tile. Off by default, since the
-   * story then renders in a frame larger than the viewport.
+   * `position: sticky` elements in every tile. The story keeps rendering as it
+   * does at the viewport size; one that does not is stitched with a warning.
+   * Off by default, since it changes the images of stories larger than the
+   * viewport.
    */
   growFrame?: boolean;
 };

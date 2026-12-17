@@ -497,7 +497,7 @@ export const createBrowserScreenshotAdapter = ({
       grown = result.status === 'grown';
       if (result.status === 'unstable') {
         await commands.__storycap_warn(
-          `[storycap-testrun] ${describeStory(context)} is captured by scrolling and stitching, not in one shot as the \`growFrame\` option does: its ${result.axes.join(' and ')} kept following the frame as it grew. Something the option cannot pin ties it to the viewport, such as a length computed from \`window.innerWidth\` or \`window.innerHeight\` in JavaScript, or a viewport unit in a cross-origin stylesheet. Give the story a fixed size to capture it in one shot.`,
+          `[storycap-testrun] ${describeStory(context)} is captured by scrolling and stitching, not in one shot as the \`growFrame\` option does: its layout changed when its frame grew to the size of its content (\`${result.moved}\` moved). Something the option cannot pin ties it to the viewport, such as a \`matchMedia()\` listener, or a viewport unit or media query in a cross-origin style sheet.`,
         );
       }
     },

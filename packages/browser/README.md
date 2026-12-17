@@ -71,7 +71,7 @@ This makes it ideal for teams who need more than basic screenshots - providing t
 - **Browser environment constraints**
   - Limited to capabilities available in browser context.
 - **Full-page screenshots with `position: fixed/sticky`**
-  - When capturing full-page screenshots of content larger than the viewport, elements with `position: fixed` or `position: sticky` may appear duplicated in the output image. The experimental [`growFrame`](#growframe) option avoids it, at the cost of rendering the story in a frame larger than the viewport.
+  - When capturing full-page screenshots of content larger than the viewport, elements with `position: fixed` or `position: sticky` may appear duplicated in the output image. The experimental [`growFrame`](#growframe) option avoids it.
 - **Incompatible with `browser.ui`**
   - The Vitest UI keeps mutating the page, so the CDP metrics never settle and every capture ends in `MetricsTimeoutError`. `browser.ui` is already off whenever `headless: true` is set.
 - **Incompatible with `sequence.concurrent`**
@@ -544,14 +544,21 @@ To turn it on only for some stories, read a parameter of your own in the setup f
 
 It applies only to a [`fullPage`](#fullpage) capture of a story whose content overflows the viewport. A story that fits the viewport, and a capture with `fullPage: false`, is captured exactly as without the option. The image has the same size as the stitched one: the content size, and never smaller than the viewport on either axis.
 
-The story renders differently while it is captured, because its frame is larger than the viewport:
+While the frame is grown, the story keeps rendering as it does at the viewport size:
 
-- **Media and container queries see the grown frame.** A story whose content overflows horizontally gets a frame as wide as that content, so a `min-width` media query for a wider screen can apply. This shows most in a story with a narrow [`viewport`](#viewport-1) parameter, which can pick up its desktop styles.
-- **Scripts see the grown frame.** The story's window gets a `resize` event, and `window.innerWidth`, `window.innerHeight` and `matchMedia()` report the grown size. Every element is inside the viewport for an `IntersectionObserver`, so lazy-loaded images load and an infinite list can load more. A `resize` event fires again when the frame is put back after the capture.
-- **`position: fixed` elements are placed in the whole page.** A fixed element positioned with `bottom` sits at the bottom of the content rather than at the bottom of the first screen, and a fixed element centered in the viewport is centered in the content. A `position: sticky` element stays where it starts, since nothing scrolls.
-- **Viewport units keep their viewport length.** Without this, `100vh` would grow with the frame, so before growing it, storycap rewrites each viewport unit (`vh`, `vw`, `vi`, `vb`, `vmin`, `vmax`, and their `s`, `l` and `d` forms) in the page's style sheets and `style` attributes as the pixel length it resolves to, and puts the units back after the capture. A unit in a `url()` or in a string is left alone.
+- **Styles:** viewport units (`vh`, `vw`, `vi`, `vb`, `vmin`, `vmax`, and their `s`, `l` and `d` forms) are rewritten as the pixel lengths they resolve to, and media queries as whether they match, in style rules, `style` attributes, the `media` of style sheets and `@import`s, and `<source media>`. A unit in a `url()` or a string is left alone.
+- **Layout:** the root element keeps its size, so `width: auto` blocks and percentage heights do not stretch with the frame. `position: fixed` and `position: absolute` elements placed against the viewport stay where they are on the first screen, and are captured once. A `position: sticky` element stays where it starts.
+- **Scripts:** `window.innerWidth`, `window.innerHeight`, `document.documentElement.clientWidth`, `document.documentElement.clientHeight` and `window.visualViewport` report the viewport size, and the story gets no `resize` event.
 
-Some lengths still follow the frame, and storycap cannot rewrite them: a viewport unit in a cross-origin style sheet, a length computed in JavaScript from `window.innerHeight` or `window.innerWidth`, and a container query unit (`cqh`, `cqw` and the like) without a container, which resolves against the viewport. When the content still grows with the frame, storycap puts the frame and the units back, captures the story by scrolling and stitching as without the option, and prints a warning that names the story.
+Everything is put back after the capture.
+
+storycap then compares the position and size of every element with where it was before the frame grew. When one moved, storycap puts the frame and the page back, captures the story by scrolling and stitching as without the option, and prints a warning that names the story and the element. This happens when the layout depends on the viewport through something the option does not reach:
+
+- A `matchMedia()` result or `change` listener, which sees the grown frame
+- A viewport unit or media query in a cross-origin style sheet, which cannot be read
+- A `position: fixed` element that has a `translate` of its own
+
+An `IntersectionObserver` sees the elements below the first screen as visible, as it does when stitching scrolls to them. Here it sees them before the capture, so the wait for images and fonts covers what they load.
 
 ### `hooks`
 

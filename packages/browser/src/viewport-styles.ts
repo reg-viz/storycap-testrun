@@ -1,19 +1,9 @@
 import type { Size } from './grow-frame';
 
 /**
- * A single declaration changed by a freeze, kept so it can be put back.
- */
-type FrozenDeclaration = [
-  style: CSSStyleDeclaration,
-  property: string,
-  value: string,
-  priority: string,
-];
-
-/**
  * Undoes a freeze
  */
-export type UnfreezeViewportUnits = () => void;
+export type UnfreezeViewportStyles = () => void;
 
 /**
  * The lengths viewport-relative units resolve against
@@ -81,10 +71,14 @@ export const freezeValue = (value: string, basis: ViewportBasis): string => {
   return result + freezeSegment(value.slice(last), basis);
 };
 
+type Undo = (() => void)[];
+
+type MatchMedia = ((query: string) => MediaQueryList) | null;
+
 const freezeDeclaration = (
   style: CSSStyleDeclaration,
   basis: ViewportBasis,
-  frozen: FrozenDeclaration[],
+  undo: Undo,
 ): void => {
   // Indexed iteration reaches custom properties too, which is where a
   // framework often stashes a viewport-derived length.
@@ -99,28 +93,71 @@ const freezeDeclaration = (
       continue;
     }
     const priority = style.getPropertyPriority(property);
-    frozen.push([style, property, value, priority]);
+    undo.push(() => style.setProperty(property, value, priority));
     style.setProperty(property, frozenValue, priority);
   }
+};
+
+/**
+ * Replaces a media query list with one that always evaluates the way it does
+ * now, so that growing the frame does not switch a `min-width` rule on.
+ */
+const freezeMedia = (
+  media: MediaList | null | undefined,
+  matchMedia: MatchMedia,
+  undo: Undo,
+): void => {
+  const text = media?.mediaText ?? '';
+  if (media == null || matchMedia == null || text === '') {
+    return;
+  }
+  media.mediaText = matchMedia(text).matches ? 'all' : 'not all';
+  undo.push(() => {
+    media.mediaText = text;
+  });
 };
 
 const freezeRules = (
   rules: CSSRuleList,
   basis: ViewportBasis,
-  frozen: FrozenDeclaration[],
+  matchMedia: MatchMedia,
+  undo: Undo,
 ): void => {
   for (const rule of Array.from(rules)) {
     const style = (rule as CSSStyleRule).style;
     if (style != null) {
-      freezeDeclaration(style, basis, frozen);
+      freezeDeclaration(style, basis, undo);
+    }
+    // `@media` and `@import` rules carry a media list.
+    freezeMedia((rule as CSSMediaRule).media, matchMedia, undo);
+    const imported = (rule as CSSImportRule).styleSheet;
+    if (imported != null) {
+      freezeSheet(imported, basis, matchMedia, undo);
     }
     // Covers the grouping rules — @media, @supports, @container, @layer and
     // keyframes all nest the declarations that matter.
     const nested = (rule as CSSGroupingRule).cssRules;
     if (nested != null) {
-      freezeRules(nested, basis, frozen);
+      freezeRules(nested, basis, matchMedia, undo);
     }
   }
+};
+
+// Called from `freezeRules` for an `@import`, which runs only once both exist.
+const freezeSheet = (
+  sheet: CSSStyleSheet,
+  basis: ViewportBasis,
+  matchMedia: MatchMedia,
+  undo: Undo,
+): void => {
+  let rules: CSSRuleList;
+  try {
+    rules = sheet.cssRules;
+  } catch {
+    // A cross-origin stylesheet throws rather than exposing its rules.
+    return;
+  }
+  freezeRules(rules, basis, matchMedia, undo);
 };
 
 /**
@@ -140,32 +177,36 @@ const collectRoots = (document: Document): (Document | ShadowRoot)[] => {
 };
 
 /**
- * Pins every viewport-relative length to the pixel length it currently
- * resolves to, and returns a function that puts them all back.
+ * Pins every style that depends on the viewport size to the value it has
+ * now, and returns a function that puts them all back.
  *
- * Capturing a full page means growing the iframe to the height of its
- * content, but `100vh` resolves against that same iframe, so the content
- * grows with it and the measurement is never reached. Rewriting the units
- * first breaks that dependency: the values written back are the ones the
- * browser already computed, so the page renders identically, and growing the
- * frame afterwards no longer moves the layout.
+ * Capturing a full page means growing the iframe to the size of its content,
+ * but `100vh` and `@media (min-width: …)` resolve against that same iframe,
+ * so the story would render differently in it. Each viewport-relative length
+ * is rewritten as the pixel length it resolves to, and each media query as
+ * `all` or `not all` by whether it matches, so the page renders identically
+ * and growing the frame afterwards no longer changes the styles. That covers
+ * style rules, `style` attributes, the `media` of a style sheet, an `@import`
+ * or a `<source>`.
  *
- * Stylesheets the tester cannot read, and units applied from JavaScript
- * rather than CSS, are out of reach here — `fitFrameToContent` re-measures
- * afterwards rather than assuming this worked.
+ * Stylesheets the tester cannot read, and styles set from JavaScript, are out
+ * of reach here — the grower compares the layout before and after instead of
+ * assuming this worked.
  */
-export const freezeViewportUnits = (
+export const freezeViewportStyles = (
   document: Document,
   viewport: Size,
-): UnfreezeViewportUnits => {
-  const frozen: FrozenDeclaration[] = [];
+): UnfreezeViewportStyles => {
+  const undo: Undo = [];
+  const view = document.defaultView;
   const writingMode =
-    document.defaultView?.getComputedStyle(document.documentElement)
-      .writingMode ?? '';
+    view?.getComputedStyle(document.documentElement).writingMode ?? '';
   const basis: ViewportBasis = {
     ...viewport,
     vertical: /^(?:vertical|sideways)/.test(writingMode),
   };
+  const matchMedia: MatchMedia =
+    view == null ? null : (query) => view.matchMedia(query);
 
   for (const root of collectRoots(document)) {
     const sheets = [
@@ -173,25 +214,30 @@ export const freezeViewportUnits = (
       ...Array.from(root.adoptedStyleSheets ?? []),
     ];
     for (const sheet of sheets) {
-      let rules: CSSRuleList;
-      try {
-        rules = sheet.cssRules;
-      } catch {
-        // A cross-origin stylesheet throws rather than exposing its rules.
-        continue;
-      }
-      freezeRules(rules, basis, frozen);
+      freezeMedia(sheet.media, matchMedia, undo);
+      freezeSheet(sheet, basis, matchMedia, undo);
     }
     for (const element of Array.from(root.querySelectorAll('[style]'))) {
-      freezeDeclaration((element as HTMLElement).style, basis, frozen);
+      freezeDeclaration((element as HTMLElement).style, basis, undo);
+    }
+    for (const source of Array.from(root.querySelectorAll('source[media]'))) {
+      const media = source.getAttribute('media') ?? '';
+      if (matchMedia == null || media === '') {
+        continue;
+      }
+      source.setAttribute(
+        'media',
+        matchMedia(media).matches ? 'all' : 'not all',
+      );
+      undo.push(() => source.setAttribute('media', media));
     }
   }
 
   return () => {
     // Reversed so a property written twice ends up with its original value.
-    for (const [style, property, value, priority] of frozen.reverse()) {
-      style.setProperty(property, value, priority);
+    for (const restore of undo.reverse()) {
+      restore();
     }
-    frozen.length = 0;
+    undo.length = 0;
   };
 };
