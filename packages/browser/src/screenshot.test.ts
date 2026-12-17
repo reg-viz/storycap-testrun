@@ -2,6 +2,8 @@ import { resolveScreenshotFilename } from '@storycap-testrun/internal';
 import { afterEach, describe, test, expect, vi, beforeEach } from 'vitest';
 import type { TestContext } from 'vitest';
 import type { BrowserPage, commands } from 'vitest/browser';
+import { createFrameGrower } from './grow-frame';
+import type { FitResult, FrameGrower, getCaptureFrame } from './grow-frame';
 import type { createAnimationsHook } from './hooks/animation';
 import type { createMaskingHook } from './hooks/masking';
 import type { createRemovalHook } from './hooks/removal';
@@ -97,6 +99,15 @@ vi.mock('./hooks/masking', () => ({
   createMaskingHook: vi
     .fn<typeof createMaskingHook>()
     .mockReturnValue({ setup: vi.fn<SetupHook>() }),
+}));
+
+// The frame the story renders in exists only in a real browser.
+vi.mock('./grow-frame', () => ({
+  getCaptureFrame: vi.fn<typeof getCaptureFrame>(() => null),
+  createFrameGrower: vi.fn<typeof createFrameGrower>(() => ({
+    fit: vi.fn<FrameGrower['fit']>().mockResolvedValue({ status: 'fits' }),
+    restore: vi.fn<FrameGrower['restore']>(),
+  })),
 }));
 
 vi.mock('./wait-for-stable', () => ({
@@ -1051,6 +1062,90 @@ describe('screenshot', () => {
         screenshot({} as BrowserPage, createStoryContext(), { layout: true }),
       ).rejects.toThrow('capture failed');
       expect(document.body.className).toBe('');
+    });
+  });
+
+  describe('growing the frame to the content', () => {
+    const growerFitting = (result: FitResult) => {
+      const grower = {
+        fit: vi.fn<FrameGrower['fit']>().mockResolvedValue(result),
+        restore: vi.fn<FrameGrower['restore']>(),
+      };
+      vi.mocked(createFrameGrower).mockReturnValueOnce(grower);
+      return grower;
+    };
+
+    test('takes the grown frame in one shot and puts it back before the viewport', async () => {
+      const { commands } = await import('vitest/browser');
+      const grower = growerFitting({
+        status: 'grown',
+        size: { width: 1280, height: 1440 },
+      });
+
+      await screenshot({} as BrowserPage, createStoryContext());
+
+      expect(commands.__storycap_takeScreenshot).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ fullPage: true, growFrame: true }),
+      );
+      const [restoreOrder] = grower.restore.mock.invocationCallOrder;
+      const [viewportOrder] = vi.mocked(commands.__storycap_restoreViewport)
+        .mock.invocationCallOrder;
+      expect(restoreOrder).toBeLessThan(viewportOrder!);
+    });
+
+    test('stitches a story that fits the viewport', async () => {
+      const { commands } = await import('vitest/browser');
+      growerFitting({ status: 'fits' });
+
+      await screenshot({} as BrowserPage, createStoryContext());
+
+      expect(commands.__storycap_takeScreenshot).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.not.objectContaining({ growFrame: expect.anything() }),
+      );
+    });
+
+    test('warns and stitches a story whose size follows the frame', async () => {
+      const { commands } = await import('vitest/browser');
+      growerFitting({ status: 'unstable', axes: ['height'] });
+
+      await screenshot({} as BrowserPage, createStoryContext());
+
+      expect(commands.__storycap_warn).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'story "B No Hover" (hover--b-no-hover) is captured by scrolling and stitching, not in one shot: its height kept following the frame as it grew.',
+        ),
+      );
+      expect(commands.__storycap_takeScreenshot).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.not.objectContaining({ growFrame: expect.anything() }),
+      );
+    });
+
+    test('does not grow the frame of a story captured without fullPage', async () => {
+      await screenshot(
+        {} as BrowserPage,
+        createStoryContext({ screenshot: { fullPage: false } }),
+      );
+
+      expect(createFrameGrower).not.toHaveBeenCalled();
+    });
+
+    test('puts the frame back when the capture fails', async () => {
+      const { commands } = await import('vitest/browser');
+      const grower = growerFitting({
+        status: 'grown',
+        size: { width: 1280, height: 1440 },
+      });
+      vi.mocked(commands.__storycap_takeScreenshot).mockRejectedValueOnce(
+        new Error('capture failed'),
+      );
+
+      await expect(
+        screenshot({} as BrowserPage, createStoryContext()),
+      ).rejects.toThrow('capture failed');
+      expect(grower.restore).toHaveBeenCalledTimes(1);
     });
   });
 

@@ -539,6 +539,67 @@ describe('createScreenshotFunction', () => {
     expect(mockAdapter.takeScreenshot).not.toHaveBeenCalled();
   });
 
+  test('should fit the capture to the content once the page settles, before the wait for images and preCapture', async () => {
+    const fitCaptureToContent = vi
+      .fn<NonNullable<Adapter['fitCaptureToContent']>>()
+      .mockResolvedValue(undefined);
+    const waitForLoadingResources = vi
+      .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+      .mockResolvedValue([]);
+    const preCapture = vi.fn<NonNullable<Hook['preCapture']>>();
+    mockAdapter.fitCaptureToContent = fitCaptureToContent;
+    mockAdapter.waitForLoadingResources = waitForLoadingResources;
+
+    await createScreenshotFunction(mockAdapter)(
+      { id: 'page-1' },
+      { testId: 'test-1' },
+      { hooks: [{ preCapture }] },
+    );
+
+    expect(fitCaptureToContent).toHaveBeenCalledWith(
+      { id: 'page-1' },
+      expect.objectContaining({ id: 'test-id' }),
+      { fullPage: true },
+    );
+    const [stable] = vi.mocked(mockAdapter.waitForStable).mock
+      .invocationCallOrder;
+    const [fit] = fitCaptureToContent.mock.invocationCallOrder;
+    const [wait] = waitForLoadingResources.mock.invocationCallOrder;
+    const [pre] = preCapture.mock.invocationCallOrder;
+    expect(fit).toBeGreaterThan(stable ?? 0);
+    expect(fit).toBeLessThan(wait ?? 0);
+    expect(fit).toBeLessThan(pre ?? 0);
+  });
+
+  test.each([
+    { image: { fullPage: false }, parameter: undefined, fullPage: false },
+    { image: { fullPage: true }, parameter: false, fullPage: false },
+    { image: { fullPage: false }, parameter: true, fullPage: true },
+  ])(
+    'should tell fitCaptureToContent whether the capture is full-page (option $image.fullPage, parameter $parameter)',
+    async ({ image, parameter, fullPage }) => {
+      const fitCaptureToContent = vi
+        .fn<NonNullable<Adapter['fitCaptureToContent']>>()
+        .mockResolvedValue(undefined);
+      mockAdapter.fitCaptureToContent = fitCaptureToContent;
+      mockAdapter.getParameters = vi
+        .fn<NonNullable<Adapter['getParameters']>>()
+        .mockResolvedValue(parameter == null ? {} : { fullPage: parameter });
+
+      await createScreenshotFunction(mockAdapter)(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        { image },
+      );
+
+      expect(fitCaptureToContent).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        { fullPage },
+      );
+    },
+  );
+
   test.each([
     {
       flakiness: { retake: { retries: 0 } },

@@ -70,8 +70,8 @@ This makes it ideal for teams who need more than basic screenshots - providing t
   - **Fallback**: Other browsers use hash verification only (still effective, but slower)
 - **Browser environment constraints**
   - Limited to capabilities available in browser context.
-- **Full-page screenshots with `position: fixed/sticky`**
-  - When capturing full-page screenshots of content larger than the viewport, elements with `position: fixed` or `position: sticky` may appear duplicated in the output image.
+- **Full-page screenshots of stories sized from JavaScript**
+  - A story whose size follows the viewport through JavaScript, or through a viewport unit in a cross-origin stylesheet, cannot be captured in one shot. It is captured by scrolling and stitching instead, which may repeat `position: fixed` and `position: sticky` elements, and a warning names it.
 - **Incompatible with `browser.ui`**
   - The Vitest UI keeps mutating the page, so the CDP metrics never settle and every capture ends in `MetricsTimeoutError`. `browser.ui` is already off whenever `headless: true` is set.
 - **Incompatible with `sequence.concurrent`**
@@ -726,7 +726,7 @@ export const ViewportOnly = {
 ```
 
 > [!NOTE]
-> When `fullPage` is `true` and content exceeds the viewport height or width, screenshots are captured by scrolling through the content and stitching the results. Elements with `position: fixed` or `position: sticky` may appear duplicated across tiles.
+> When `fullPage` is `true` and content exceeds the viewport, the story's frame is grown to the size of its content and captured in one screenshot, so `position: fixed` and `position: sticky` elements render exactly once. Viewport-relative units are pinned to their current pixel lengths while this happens, so `100vh` does not grow with the frame. A length computed from `window.innerHeight` in JavaScript, or one in a cross-origin stylesheet, cannot be pinned: such a story is captured by scrolling and stitching instead, and a warning names it.
 
 ### `omitBackground`
 
@@ -876,7 +876,7 @@ Images in the page (except `loading="lazy"` ones) and web fonts that are still l
 
 1. Resizes the page to the plugin's [`viewport`](#viewport) option, to the story's Storybook viewport with [`storybookViewport`](#storybookviewport), or to the story's [`viewport` parameter](#viewport-1). With the [`layout`](#layout) option, also lays the story out by its `layout` parameter.
 2. `setup`: the built-in hooks end CSS animations and remove the elements matching the `remove` parameter, then your hooks run in the order of `hooks`.
-3. Waits for the page to load and settle. In Chromium, it waits until the rendering metrics stop changing ([`flakiness.metrics`](#flakinessmetricsenabled)) and the requests in flight finish ([`flakiness.network`](#flakinessnetworkenabled)), both at the same time. Then it waits for the [`delay`](#delay) parameter, and then, in Chromium with `flakiness.network.enabled`, for the `<img>` elements and web fonts still loading, within what is left of [`flakiness.network.timeout`](#flakinessnetworktimeout). The story fails if the page has not settled within [`flakiness.timeout`](#flakinesstimeout).
+3. Waits for the page to load and settle. In Chromium, it waits until the rendering metrics stop changing ([`flakiness.metrics`](#flakinessmetricsenabled)) and the requests in flight finish ([`flakiness.network`](#flakinessnetworkenabled)), both at the same time. Then it waits for the [`delay`](#delay) parameter. Then it grows the frame of a full-page story that overflows the viewport to the size of its content. Then, in Chromium with `flakiness.network.enabled`, it waits for the `<img>` elements and web fonts still loading, within what is left of [`flakiness.network.timeout`](#flakinessnetworktimeout). The story fails if the page has not settled within [`flakiness.timeout`](#flakinesstimeout).
 4. `preCapture`: the built-in hook removes the `remove` elements again, your hooks run, and then the built-in hook places the [`mask`](#mask) boxes. Then the page is read, without changing it, for the [`emptyRender` and `unloadedResource` checks](#checks), for up to 1 s.
 5. Takes the screenshot, and takes it again until two consecutive images match ([`flakiness.retake`](#flakinessretakeenabled)). When it took a retake, two images that differed are compared in the page for the [`flakyCapture` check](#checks), for up to about 1.5 s and only within the time left before the test's timeout.
 6. `postCapture`: the built-in hooks take the mask boxes and the animation style off the page, then your hooks run with the path of the saved image.

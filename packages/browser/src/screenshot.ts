@@ -13,6 +13,8 @@ import { inject } from 'vitest';
 import type { BrowserPage } from 'vitest/browser';
 import { commands, server } from 'vitest/browser';
 import type { BrowserScreenshotContext } from './context';
+import { createFrameGrower, getCaptureFrame } from './grow-frame';
+import type { FrameGrower } from './grow-frame';
 import { createAnimationsHook } from './hooks/animation';
 import { createMaskingHook } from './hooks/masking';
 import { createRemovalHook } from './hooks/removal';
@@ -384,6 +386,10 @@ export const createBrowserScreenshotAdapter = ({
   // The adapter is created for each capture, so this never carries over
   // between stories.
   let pendingRequests: string[] | null = null;
+  let grower: FrameGrower | null = null;
+  // Whether the frame was grown to the content, and so is captured as a
+  // whole rather than stitched.
+  let grown = false;
   return {
     createContext: (context) => {
       const testName = toSafeFilename(getChildTestName(context));
@@ -455,6 +461,7 @@ export const createBrowserScreenshotAdapter = ({
         scale: options.scale,
         type: options.type,
         viewport: options.viewport,
+        ...(grown && { growFrame: true }),
       });
     },
 
@@ -476,7 +483,28 @@ export const createBrowserScreenshotAdapter = ({
       });
     },
 
+    fitCaptureToContent: async (_page, context, { fullPage }) => {
+      // Without `fullPage` the frame is already sized to the viewport, which
+      // is exactly the region to capture.
+      if (!fullPage) {
+        return;
+      }
+      grower = createFrameGrower(getCaptureFrame());
+      const result = await grower.fit();
+      grown = result.status === 'grown';
+      if (result.status === 'unstable') {
+        await commands.__storycap_warn(
+          `[storycap-testrun] ${describeStory(context)} is captured by scrolling and stitching, not in one shot: its ${result.axes.join(' and ')} kept following the frame as it grew. Something the option cannot pin ties it to the viewport, such as a length computed from \`window.innerWidth\` or \`window.innerHeight\` in JavaScript, or a viewport unit in a cross-origin stylesheet. Give the story a fixed size to capture it in one shot.`,
+        );
+      }
+    },
+
     cleanupCapture: async () => {
+      // Put back before the command restores the frame that `prepareCapture`
+      // sized, so that it restores the styles Vitest set.
+      grower?.restore();
+      grower = null;
+      grown = false;
       await commands.__storycap_restoreViewport();
     },
 
