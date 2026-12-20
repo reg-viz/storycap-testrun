@@ -340,9 +340,9 @@ export const setupPinnedElements = async (
       // Each element a pseudo-element belongs to is marked, and one rule per
       // pseudo-element places it. The rule lives in the stylesheet list of the
       // element's own tree, so that it matches inside a shadow root. The
-      // selector repeats a never-matching id so that it outweighs an author
-      // `!important` rule with up to three ids; one in a cascade layer wins
-      // regardless.
+      // selector adds ids through `:not()`, which matches every element, so
+      // that it outweighs an author `!important` rule with up to three ids;
+      // one in a cascade layer wins regardless.
       const marked: HTMLElement[] = [];
       const sheets: { root: Document | ShadowRoot; sheet: CSSStyleSheet }[] =
         [];
@@ -357,7 +357,7 @@ export const setupPinnedElements = async (
           sheets.push(entry);
         }
         entry.sheet.insertRule(
-          `${`:is(#storycap-pinned, [data-storycap-pinned~="${id}"])`.repeat(4)}${pseudo} {}`,
+          `[data-storycap-pinned~="${id}"]${':not(#storycap-pinned)'.repeat(4)}${pseudo} {}`,
           entry.sheet.cssRules.length,
         );
         const rule = entry.sheet.cssRules[
