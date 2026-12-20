@@ -5,6 +5,7 @@ import {
   parseDeclaration,
   parseRegFiles,
   parseRegTarget,
+  pickCiRun,
 } from './check-screenshot-changes.js';
 
 const listing = [
@@ -102,6 +103,22 @@ describe('parseDeclaration', () => {
     ].join('\n');
     expect(parseDeclaration(fences).entries).toEqual([
       { file: 'a.png', reason: 'ok' },
+    ]);
+  });
+
+  test('does not close a fence on a line with an info string', () => {
+    const body = [
+      '```',
+      '```js',
+      '## Screenshot changes',
+      '- `a.png`: x',
+      '```',
+      '```foo``` is inline code, not a fence',
+      '## Screenshot changes',
+      '- `b.png`: y',
+    ].join('\n');
+    expect(parseDeclaration(body).entries).toEqual([
+      { file: 'b.png', reason: 'y' },
     ]);
   });
 
@@ -224,5 +241,26 @@ describe('parseRegTarget', () => {
   test('reads the PR and the merge base', () => {
     expect(parseRegTarget('pr=7\nbase=abc1234\n')).toEqual(compared);
     expect(parseRegTarget('')).toEqual({ pr: '', base: '' });
+  });
+});
+
+describe('pickCiRun', () => {
+  const run = (id, conclusion) => ({
+    id,
+    status: 'completed',
+    conclusion,
+    html_url: `u${id}`,
+  });
+
+  test('takes the newest run that was not cancelled', () => {
+    expect(
+      pickCiRun([run(1, 'success'), run(3, 'cancelled'), run(2, 'success')])
+        ?.id,
+    ).toBe(2);
+  });
+
+  test('falls back to the newest run when every run was cancelled', () => {
+    expect(pickCiRun([run(1, 'cancelled'), run(2, 'cancelled')])?.id).toBe(2);
+    expect(pickCiRun([])).toBeNull();
   });
 });

@@ -92,22 +92,24 @@ export const parseDeclaration = (body) => {
   let inComment = false;
   // Line by line as GitHub renders them: a comment block runs from a line
   // starting with `<!--` to the line holding `-->` (or the end), and a fence
-  // closes only on the same character repeated at least as often. Removing
+  // closes only on a bare run of the same character at least as long. Removing
   // every `<!--...-->` span instead would also cut from a `<!--` in code.
   for (const line of body.split(/\r?\n/)) {
     if (inComment) {
       inComment = !line.includes('-->');
       continue;
     }
-    const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
     if (fence !== null) {
-      if (marker?.[0] === fence[0] && marker.length >= fence.length) {
+      const close = /^\s{0,3}(`{3,}|~{3,})\s*$/.exec(line)?.[1];
+      if (close?.[0] === fence[0] && close.length >= fence.length) {
         fence = null;
       }
       continue;
     }
-    if (marker !== undefined) {
-      fence = marker;
+    // A backtick fence's info string cannot hold a backtick.
+    const open = /^\s{0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(line)?.[1];
+    if (open !== undefined) {
+      fence = open;
       continue;
     }
     if (/^\s{0,3}<!--/.test(line)) {
@@ -320,22 +322,31 @@ const gh = (args) => {
 /** @param {string[]} args */
 const ghJson = (args) => JSON.parse(gh(args));
 
+/** @typedef {{ id: number, status: string, conclusion: string | null, html_url: string }} CiRun */
+
 /**
- * @param {{ repo: string, sha: string, event?: string }} input
- * @returns {{ id: number, status: string, conclusion: string | null, html_url: string, created_at: string } | null}
+ * Picks the CI run to read among those of one head. Two events at once (a
+ * push and a base change) start two runs in the same second, and CI's
+ * concurrency cancels one, so a cancelled run is used only when it is all
+ * there is; run ids grow, timestamps can tie.
+ *
+ * @param {CiRun[]} runs
+ * @returns {CiRun | null}
  */
+export const pickCiRun = (runs) => {
+  const newest = [...runs].sort((a, b) => b.id - a.id);
+  return newest.find((r) => r.conclusion !== 'cancelled') ?? newest[0] ?? null;
+};
+
+/** @param {{ repo: string, sha: string, event?: string }} input */
 const findCiRun = ({ repo, sha, event }) => {
   const query = `head_sha=${sha}${event ? `&event=${event}` : ''}&per_page=20`;
-  /** @type {{ workflow_runs: { id: number, status: string, conclusion: string | null, html_url: string, created_at: string }[] }} */
+  /** @type {{ workflow_runs: CiRun[] }} */
   const { workflow_runs } = ghJson([
     'api',
     `repos/${repo}/actions/workflows/${CI_WORKFLOW}/runs?${query}`,
   ]);
-  return (
-    [...workflow_runs].sort((a, b) =>
-      b.created_at.localeCompare(a.created_at),
-    )[0] ?? null
-  );
+  return pickCiRun(workflow_runs);
 };
 
 /** @param {{ ok: boolean, title: string, markdown: string }} report */
@@ -429,8 +440,11 @@ const main = async () => {
   publish(
     evaluate({
       files,
+      // Without the file the comparison cannot be tied to this PR and base.
       compared: parseRegTarget(
-        fs.readFileSync(path.join(dir, TARGET_NAME), 'utf8'),
+        fs.existsSync(path.join(dir, TARGET_NAME))
+          ? fs.readFileSync(path.join(dir, TARGET_NAME), 'utf8')
+          : '',
       ),
       pull: {
         number: prNumber,
