@@ -128,6 +128,64 @@ export const waitForLoadingResources = async ({
   }
 };
 
+// Smooth scrolling dispatches a scroll event on every frame, so a gap this
+// long means the scroll ended.
+const SCROLL_QUIET_PERIOD = 150;
+// A page that scrolls without end (a marquee driven by `scrollLeft`) never
+// goes quiet. The retakes decide what such a page looks like.
+const SCROLL_WAIT_LIMIT = 3000;
+
+type ScrollSettleOptions = {
+  quietPeriod?: number;
+  limit?: number;
+  signal?: AbortSignal | undefined;
+};
+
+/**
+ * Records when the document, or anything scrolling inside it, last dispatched
+ * a scroll event. Scroll events do not bubble, so a capture-phase listener is
+ * the only way to see a nested scroll container too. Neither the CDP metrics
+ * nor the retake settle a scroll that is still moving, and a scroll started
+ * by a play function is in flight before this runs.
+ */
+export const trackScroll = (
+  doc: Document = document,
+): {
+  settled: (options?: ScrollSettleOptions) => Promise<void>;
+  dispose: () => void;
+} => {
+  // Starts at the time of listening: a scroll in flight dispatches its first
+  // event on the next frame, which a wait that ends in the same task misses.
+  let lastScrollAt = performance.now();
+  const onScroll = () => {
+    lastScrollAt = performance.now();
+  };
+  doc.addEventListener('scroll', onScroll, { capture: true, passive: true });
+  return {
+    settled: async ({
+      quietPeriod = SCROLL_QUIET_PERIOD,
+      limit = SCROLL_WAIT_LIMIT,
+      signal,
+    }: ScrollSettleOptions = {}) => {
+      const deadline = performance.now() + limit;
+      for (;;) {
+        signal?.throwIfAborted();
+        const now = performance.now();
+        const wait = lastScrollAt + quietPeriod - now;
+        if (wait <= 0 || now >= deadline) {
+          return;
+        }
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.min(wait, deadline - now)),
+        );
+      }
+    },
+    dispose: () => {
+      doc.removeEventListener('scroll', onScroll, { capture: true });
+    },
+  };
+};
+
 /**
  * Reads the page metrics by name, or `null` outside Chromium
  */
@@ -136,7 +194,7 @@ export const readMetrics = async (): Promise<Record<string, number> | null> =>
 
 /**
  * Waits for the page to be ready, then for in-flight requests and metrics
- * monitoring (Chromium only). `recordPendingRequests` receives the requests
+ * monitoring (Chromium only), then for scrolling to end (every browser). `recordPendingRequests` receives the requests
  * still in flight when tracking stops, for the diagnostics of a failure.
  */
 export const waitForStable = async (
@@ -160,6 +218,9 @@ export const waitForStable = async (
   // channel that closes with the test file, and an event arriving after that
   // crashes the run.
   const tracker = waitsForRequests ? await trackRequests(session, warn) : null;
+  // Listening from the start, so that the wait at the end is usually already
+  // over: the other waits take longer than a scroll does.
+  const scroll = trackScroll();
   // An abort (the hook or the `flakiness.timeout` limit timed out) moves on
   // without waiting for this step, and after the last story of a file the
   // channel closes soon after, so tracking stops at once rather than when the
@@ -169,6 +230,7 @@ export const waitForStable = async (
       recordPendingRequests?.(tracker.getPendingRequests());
     }
     void tracker?.dispose().catch(() => {});
+    scroll.dispose();
   };
   signal?.addEventListener('abort', stopTracking, { once: true });
 
@@ -199,7 +261,9 @@ export const waitForStable = async (
         warn,
       });
     }
+    await scroll.settled({ signal });
   } finally {
+    scroll.dispose();
     signal?.removeEventListener('abort', stopTracking);
     // After an abort, `stopTracking` recorded them when tracking stopped.
     if (tracker != null && !signal?.aborted) {
