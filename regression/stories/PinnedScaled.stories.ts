@@ -110,3 +110,9 @@ export const ZoomUpOddTall: Fixture = {
   render: () => `<div style="zoom:1.333">${farBottom}</div>`,
   parameters: unscaled,
 };
+
+// #499: a zoom of 0.75: a band edge of the background falls on half a px
+export const ZoomThreeQuartersSticky: Fixture = {
+  render: () => `<div style="zoom:0.75">${content}</div>`,
+  parameters: unscaled,
+};

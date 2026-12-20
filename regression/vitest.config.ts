@@ -62,7 +62,14 @@ const config: UserConfig = defineConfig({
     globalSetup: ['./src/global-setup.ts'],
     projects: [
       // Stories tagged for another project are left to it.
-      project({ name: 'chromium', tags: { exclude: [] } }),
+      project({ name: 'chromium', tags: { exclude: ['dpr-1.5'] } }),
+      // Device pixel ratio 1.5. The native screenshot takes the ratio from
+      // the page.
+      project({
+        name: 'dpr-1.5',
+        tags: { include: ['dpr-1.5'] },
+        deviceScaleFactor: 1.5,
+      }),
     ],
   },
 });
