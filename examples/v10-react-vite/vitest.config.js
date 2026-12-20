@@ -11,6 +11,10 @@ const dirname =
     ? __dirname
     : path.dirname(fileURLToPath(import.meta.url));
 
+// Set only by scripts/check-cross-browser.js, so the images scripts/e2e.js
+// sends to the visual regression test stay Chromium's.
+const browser = process.env.E2E_BROWSER ?? 'chromium';
+
 const screenshotFile = (context) =>
   path.join(
     context.file
@@ -51,7 +55,7 @@ const project = ({ name, viewport, storybookViewport, dir, contextOptions }) =>
           contextOptions == null ? undefined : { contextOptions },
         ),
         headless: true,
-        instances: [{ browser: 'chromium' }],
+        instances: [{ browser }],
       },
       setupFiles: ['./.storybook/vitest.setup.ts'],
     },

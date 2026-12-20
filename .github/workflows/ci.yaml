@@ -73,6 +73,54 @@ jobs:
           path: __screenshots__/
           retention-days: 90
 
+  # Only checks that Firefox and WebKit pass and write images with Chromium's
+  # dimensions; their images never reach the visual regression test, since
+  # font rendering differs between browsers and changes with every Playwright.
+  cross-browser:
+    name: Cross-browser capture
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # checkout
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup-node
+        with:
+          node-version: 22
+
+      - run: pnpm build
+
+      - run: pnpm install
+        working-directory: examples/v10-react-vite
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-cross-browser-${{ hashFiles('examples/v10-react-vite/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-cross-browser-
+
+      # Runs on a cache hit too: the cache holds the browsers but not the
+      # system packages WebKit and Firefox need, which --with-deps installs.
+      - run: pnpm exec playwright install --with-deps chromium firefox webkit
+        working-directory: examples/v10-react-vite
+
+      - run: node scripts/check-cross-browser.js
+
+      - name: Upload Screenshots
+        uses: actions/upload-artifact@v7.0.1
+        if: failure()
+        with:
+          name: cross-browser-screenshots
+          path: |
+            __screenshots__/
+            __storycap_diagnostics__/
+          retention-days: 14
+
   # Kept apart from test so that example installs and Storybook builds never
   # run in a job holding a write token.
   vrt:
