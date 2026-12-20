@@ -1288,7 +1288,7 @@ describe('__storycap_takeScreenshot full page', () => {
           { fullPage: true },
         ),
       ).rejects.toThrow(
-        'The page did not scroll to 0,100 for a chunk of the full-page screenshot; it is at 0,0.',
+        'The page did not scroll to 0,100 for a chunk of the full-page screenshot; it is at 0,0. When the capture started, the window could scroll from 0,0 to 0,400, and the page measured 100x500 in a 100x100 viewport.',
       );
       // The pinned elements and the scroll handling are both restored.
       expect(restored).toHaveLength(2);

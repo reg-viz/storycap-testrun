@@ -941,7 +941,7 @@ async function captureFullPage(
             (part?.height ?? 0) < (expected?.height ?? 0) - 0.5
           ) {
             throw new Error(
-              `The page did not scroll to ${target.x},${target.y} for a chunk of the full-page screenshot; it is at ${reached.x},${reached.y}.`,
+              `The page did not scroll to ${target.x},${target.y} for a chunk of the full-page screenshot; it is at ${reached.x},${reached.y}. When the capture started, the window could scroll from ${range.min.x},${range.min.y} to ${range.max.x},${range.max.y}, and the page measured ${scrollSize.width}x${scrollSize.height} in a ${viewport.width}x${viewport.height} viewport.`,
             );
           }
           if (part == null) {
