@@ -23,7 +23,7 @@ export default {
 export const Primary = {
   args: {
     primary: true,
-    label: 'Button',
+    label: 'Button changed',
   },
 };
 
@@ -40,7 +40,7 @@ export const Large = {
   },
 };
 
-export const Small = {
+export const Tiny = {
   args: {
     size: 'small',
     label: 'Button',
