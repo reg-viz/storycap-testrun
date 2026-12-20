@@ -2,22 +2,7 @@ import type { BrowserCommandContext } from 'vitest/node';
 
 type Frame = BrowserCommandContext['iframe'];
 
-/**
- * The scroll offsets the window can take. `min` is where the image of a
- * full-page capture starts: `0` unless the document scrolls from its end, as
- * a right-to-left one does horizontally, where it is negative.
- */
-export type ScrollRange = {
-  min: { x: number; y: number };
-  max: { x: number; y: number };
-};
-
 export type PreparedScroll = {
-  /**
-   * How far the window scrolls before pinned elements are held, which can
-   * change it; `measureScrollRange` measures it again after.
-   */
-  range: ScrollRange;
   /**
    * The background color the browser paints beyond the end of the page: the
    * root element's, or `<body>`'s when it is propagated. The parts of a
@@ -27,8 +12,7 @@ export type PreparedScroll = {
 };
 
 /**
- * Gets the window ready to be scrolled chunk by chunk, and measures how far
- * it can scroll.
+ * Gets the window ready to be scrolled chunk by chunk.
  *
  * Playwright's own full-page screenshot paints the page without scrolling it,
  * so the page never sees a scroll event. Here the window has to move, so
@@ -49,12 +33,7 @@ export const prepareScroll = async (
   frame.locator('body').evaluate((body, token): PreparedScroll => {
     const doc = body.ownerDocument;
     const view = doc.defaultView;
-    if (view == null) {
-      return {
-        range: { min: { x: 0, y: 0 }, max: { x: 0, y: 0 } },
-        background: 'transparent',
-      };
-    }
+    if (view == null) return { background: 'transparent' };
     const state = view as unknown as {
       __storycapScroll?: { token: string; undo: () => void };
     };
@@ -85,14 +64,6 @@ export const prepareScroll = async (
       },
     };
 
-    const start = { x: view.scrollX, y: view.scrollY };
-    const far = 1e7;
-    view.scrollTo({ left: -far, top: -far, behavior: 'instant' });
-    const min = { x: view.scrollX, y: view.scrollY };
-    view.scrollTo({ left: far, top: far, behavior: 'instant' });
-    const max = { x: view.scrollX, y: view.scrollY };
-    view.scrollTo({ left: start.x, top: start.y, behavior: 'instant' });
-
     const rootStyle = view.getComputedStyle(root);
     const propagated =
       ['transparent', 'rgba(0, 0, 0, 0)'].includes(rootStyle.backgroundColor) &&
@@ -102,25 +73,8 @@ export const prepareScroll = async (
         ? view.getComputedStyle(doc.body).backgroundColor
         : rootStyle.backgroundColor;
 
-    return { range: { min, max }, background };
+    return { background };
   }, token);
-
-/**
- * Measures how far the window can scroll now, and scrolls it back.
- */
-export const measureScrollRange = async (frame: Frame): Promise<ScrollRange> =>
-  frame.locator('body').evaluate((body): ScrollRange => {
-    const view = body.ownerDocument.defaultView;
-    if (view == null) return { min: { x: 0, y: 0 }, max: { x: 0, y: 0 } };
-    const start = { x: view.scrollX, y: view.scrollY };
-    const far = 1e7;
-    view.scrollTo({ left: -far, top: -far, behavior: 'instant' });
-    const min = { x: view.scrollX, y: view.scrollY };
-    view.scrollTo({ left: far, top: far, behavior: 'instant' });
-    const max = { x: view.scrollX, y: view.scrollY };
-    view.scrollTo({ left: start.x, top: start.y, behavior: 'instant' });
-    return { min, max };
-  });
 
 /**
  * Gives scroll events back to the page and its scroll snapping, unless a

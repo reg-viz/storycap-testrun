@@ -1,5 +1,4 @@
 import type { BrowserCommandContext } from 'vitest/node';
-import type { ScrollRange } from './scroll';
 
 type Frame = BrowserCommandContext['iframe'];
 
@@ -36,6 +35,13 @@ export type PinnedFact = {
 };
 
 /**
+ * The scroll offsets the window can take. `min` is where the image of a
+ * full-page capture starts: `0` unless the document scrolls from its end, as
+ * a right-to-left one does horizontally, where it is negative.
+ */
+export type ScrollRange = { min: Offset; max: Offset };
+
+/**
  * What `setupPinnedElements` found, and the token that `applyPinnedInsets` and
  * `restorePinnedElements` need to act on it.
  */
@@ -53,6 +59,13 @@ export type PinnedElements = {
    */
   start: Offset;
   facts: PinnedFact[];
+  /**
+   * How far the window scrolls with the sticky elements held. Held, a sticky
+   * element no longer draws its overflow where it would be stuck at the end
+   * of the page. Scrolling there while it is still sticky would extend the
+   * page by that overflow, and Firefox and WebKit keep that size afterwards.
+   */
+  range: ScrollRange;
 };
 
 /** Inline insets to apply for one chunk. `null` leaves that inset as it is. */
@@ -151,18 +164,31 @@ export const computeChunkInsets = (
  */
 export const setupPinnedElements = async (
   frame: Frame,
-  {
-    viewport,
-    range,
-    token,
-  }: { viewport: Size; range: ScrollRange; token: string },
+  { viewport, token }: { viewport: Size; token: string },
 ): Promise<PinnedElements> =>
   frame.locator('body').evaluate(
-    (body, { vw, vh, range, token }): PinnedElements => {
+    (body, { vw, vh, token }): PinnedElements => {
       const doc = body.ownerDocument;
       const view = doc.defaultView;
-      if (view == null) return { token, start: { x: 0, y: 0 }, facts: [] };
+      if (view == null) {
+        const none = { x: 0, y: 0 };
+        return {
+          token,
+          start: none,
+          facts: [],
+          range: { min: none, max: none },
+        };
+      }
       const start = { x: view.scrollX, y: view.scrollY };
+      const measureRange = (): ScrollRange => {
+        const far = 1e7;
+        view.scrollTo({ left: -far, top: -far, behavior: 'instant' });
+        const min = { x: view.scrollX, y: view.scrollY };
+        view.scrollTo({ left: far, top: far, behavior: 'instant' });
+        const max = { x: view.scrollX, y: view.scrollY };
+        view.scrollTo({ left: start.x, top: start.y, behavior: 'instant' });
+        return { min, max };
+      };
 
       // The element a node is drawn inside of, through slots and shadow hosts.
       const composedParent = (el: Element): Element | null => {
@@ -269,7 +295,7 @@ export const setupPinnedElements = async (
           marked: [],
           sheets: [],
         };
-        return { token, start, facts: [] };
+        return { token, start, facts: [], range: measureRange() };
       }
 
       // The whole `style` attribute is snapshotted so restoring cannot leak a
@@ -291,6 +317,7 @@ export const setupPinnedElements = async (
         el.style.setProperty('top', `${at.top - flow.top}px`, 'important');
         el.style.setProperty('left', `${at.left - flow.left}px`, 'important');
       });
+      const range = measureRange();
 
       // The probe only tells anything when the page moves, and a page the
       // story left at its end can only move back.
@@ -421,9 +448,9 @@ export const setupPinnedElements = async (
         marked,
         sheets,
       };
-      return { token, start, facts: collected };
+      return { token, start, facts: collected, range };
     },
-    { vw: viewport.width, vh: viewport.height, range, token },
+    { vw: viewport.width, vh: viewport.height, token },
   );
 
 /** Places every pinned element for the chunk the page is currently scrolled to. */

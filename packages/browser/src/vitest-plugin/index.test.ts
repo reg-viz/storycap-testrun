@@ -1255,17 +1255,17 @@ describe('__storycap_takeScreenshot full page', () => {
       const restored: string[] = [];
       const locator = () => ({
         evaluate: async (fn: unknown, arg?: any) => {
-          if (arg == null && String(fn).includes('-far')) {
-            return { min: { x: 0, y: 0 }, max: { x: 0, y: 400 } };
-          }
           if (arg == null) return { width: 100, height: 500 };
-          if (arg.vw != null) return { start: { x: 0, y: 0 }, facts: [] };
+          if (arg.vw != null) {
+            return {
+              start: { x: 0, y: 0 },
+              facts: [],
+              range: { min: { x: 0, y: 0 }, max: { x: 0, y: 400 } },
+            };
+          }
           if (typeof arg === 'string') {
             if (String(fn).includes('stopImmediatePropagation')) {
-              return {
-                range: { min: { x: 0, y: 0 }, max: { x: 0, y: 400 } },
-                background: 'transparent',
-              };
+              return { background: 'transparent' };
             }
             restored.push(arg);
             return undefined;
@@ -1325,19 +1325,19 @@ describe('__storycap_abortScreenshot', () => {
       });
       const locator = () => ({
         evaluate: async (fn: unknown, arg?: any) => {
-          if (arg == null && String(fn).includes('-far')) {
-            return { min: { x: 0, y: 0 }, max: { x: 0, y: 400 } };
-          }
           if (arg == null) return { width: 100, height: 500 };
-          if (arg.vw != null) return { start: { x: 0, y: 0 }, facts: [] };
+          if (arg.vw != null) {
+            return {
+              start: { x: 0, y: 0 },
+              facts: [],
+              range: { min: { x: 0, y: 0 }, max: { x: 0, y: 400 } },
+            };
+          }
           if (typeof arg === 'string') {
             const source = String(fn);
             if (source.includes('stopImmediatePropagation')) {
               tokens.push(arg);
-              return {
-                range: { min: { x: 0, y: 0 }, max: { x: 0, y: 400 } },
-                background: 'transparent',
-              };
+              return { background: 'transparent' };
             }
             restored.push(
               `${source.includes('__storycapScroll') ? 'scroll' : 'pinned'} ${arg}`,
