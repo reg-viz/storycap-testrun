@@ -41,6 +41,7 @@ import {
   restorePinnedElements,
   setupPinnedElements,
 } from './pinned';
+import { prepareScroll, restoreScroll } from './scroll';
 
 // Module scope, so a story captured by several projects (one plugin instance
 // each) or in several test files warns once.
@@ -830,10 +831,36 @@ const createWarningsReporter = (vitest: Vitest): Reporter => {
   return reporter;
 };
 
+type Rect = { x: number; y: number; width: number; height: number };
+
+/**
+ * One tile of a full-page image, in CSS px of the image. `part` is the piece
+ * of it the window could scroll into view, and `image` that piece; the rest
+ * lies beyond the end of the page.
+ */
+type Chunk = { tile: Rect; part: Rect | null; image: string | null };
+
+const intersect = (a: Rect, b: Rect): Rect | null => {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  const width = Math.min(a.x + a.width, b.x + b.width) - x;
+  const height = Math.min(a.y + a.height, b.y + b.height) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : null;
+};
+
+const clamp = (value: number, min: number, max: number): number =>
+  Math.min(Math.max(value, min), max);
+
 /**
  * Captures a full-page screenshot by scrolling through the iframe and stitching
  * viewport-sized clips using the browser's Canvas API. Content wider than the
  * viewport is covered by scrolling horizontally as well, tiling row by row.
+ *
+ * The image has the size and the coordinates of Playwright's own full-page
+ * screenshot: it starts at the scroll origin, and its size can count content
+ * the window cannot scroll to (a body that scrolls itself, `zoom` on the root,
+ * a negative margin). That part is painted as the browser paints the canvas
+ * beyond the page, in the background color.
  */
 async function captureFullPage(
   context: Parameters<BrowserCommand<TakeScreenshotParams>>[0],
@@ -843,135 +870,209 @@ async function captureFullPage(
   signal: AbortSignal,
 ): Promise<Buffer> {
   signal.throwIfAborted();
-  const chunks: string[] = [];
+  const chunks: Chunk[] = [];
   const columns = Math.ceil(scrollSize.width / viewport.width);
 
-  // Elements pinned to the viewport would otherwise be painted into every chunk
-  // and appear once per chunk in the stitched image. They are held where the
-  // screen the story left shows them, as Playwright's own full-page
-  // screenshot does.
-  const { token, start, facts } = await setupPinnedElements(
-    context.iframe,
-    viewport,
-    scrollSize,
-  );
-
+  const token = crypto.randomUUID();
+  const { background } = await prepareScroll(context.iframe, token);
   try {
-    for (
-      let scrollY = 0;
-      scrollY < scrollSize.height;
-      scrollY += viewport.height
-    ) {
+    // Elements pinned to the viewport would otherwise be painted into every
+    // chunk and appear once per chunk in the stitched image. They are held
+    // where the screen the story left shows them, as Playwright's own
+    // full-page screenshot does.
+    const { start, facts, range } = await setupPinnedElements(context.iframe, {
+      viewport,
+      token,
+    });
+
+    try {
       for (
-        let scrollX = 0;
-        scrollX < scrollSize.width;
-        scrollX += viewport.width
+        let scrollY = 0;
+        scrollY < scrollSize.height;
+        scrollY += viewport.height
       ) {
-        // A capture that the test gave up on (its hook timed out) must not
-        // scroll the page of the story that renders next.
-        signal.throwIfAborted();
-        // The browser clamps a scroll past the edge, so the requested offset is
-        // read back rather than assumed: the last chunk sits at the bottom/right
-        // edge of the viewport, not at its top/left.
-        const reached = await context.iframe.locator('body').evaluate(
-          (body, { x, y }) => {
-            const view = body.ownerDocument.defaultView;
-            // A story that sets `scroll-behavior: smooth` would otherwise leave the
-            // read-back on the pre-scroll position.
-            view?.scrollTo({ top: y, left: x, behavior: 'instant' });
-            return { x: view?.scrollX ?? 0, y: view?.scrollY ?? 0 };
-          },
-          { x: scrollX, y: scrollY },
-        );
-
-        // Placement depends on where the page actually landed, so it happens
-        // after the scroll and before the clip is taken.
-        await applyPinnedInsets(
-          context.iframe,
-          token,
-          facts.map((fact) => computeChunkInsets(fact, { start, reached })),
-        );
-
-        const chunkW = Math.min(viewport.width, scrollSize.width - scrollX);
-        const chunkH = Math.min(viewport.height, scrollSize.height - scrollY);
-
-        const iframeBox = await context.page
-          .locator('iframe[data-vitest]')
-          .boundingBox();
-        if (!iframeBox) {
-          throw new Error(
-            'Could not determine iframe position for full-page screenshot',
+        for (
+          let scrollX = 0;
+          scrollX < scrollSize.width;
+          scrollX += viewport.width
+        ) {
+          // A capture that the test gave up on (its hook timed out) must not
+          // scroll the page of the story that renders next.
+          signal.throwIfAborted();
+          const tile = {
+            x: scrollX,
+            y: scrollY,
+            width: Math.min(viewport.width, scrollSize.width - scrollX),
+            height: Math.min(viewport.height, scrollSize.height - scrollY),
+          };
+          const target = { x: range.min.x + scrollX, y: range.min.y + scrollY };
+          // The browser clamps a scroll past the edge, so the requested offset
+          // is read back rather than assumed: the last chunk sits at the
+          // bottom/right edge of the viewport, not at its top/left.
+          const reached = await context.iframe
+            .locator('body')
+            .evaluate((body, { x, y }) => {
+              const view = body.ownerDocument.defaultView;
+              // A story that sets `scroll-behavior: smooth` would otherwise
+              // leave the read-back on the pre-scroll position.
+              view?.scrollTo({ top: y, left: x, behavior: 'instant' });
+              return { x: view?.scrollX ?? 0, y: view?.scrollY ?? 0 };
+            }, target);
+          const visibleAt = (offset: { x: number; y: number }): Rect => ({
+            x: offset.x - range.min.x,
+            y: offset.y - range.min.y,
+            width: viewport.width,
+            height: viewport.height,
+          });
+          const visible = visibleAt(reached);
+          const part = intersect(tile, visible);
+          const expected = intersect(
+            tile,
+            visibleAt({
+              x: clamp(target.x, range.min.x, range.max.x),
+              y: clamp(target.y, range.min.y, range.max.y),
+            }),
           );
+          // What the window shows short of what it could show would be
+          // painted as the background, a silently wrong image.
+          if (
+            (part?.width ?? 0) < (expected?.width ?? 0) - 0.5 ||
+            (part?.height ?? 0) < (expected?.height ?? 0) - 0.5
+          ) {
+            throw new Error(
+              `The page did not scroll to ${target.x},${target.y} for a chunk of the full-page screenshot; it is at ${reached.x},${reached.y}. With its fixed and sticky elements held, the window could scroll from ${range.min.x},${range.min.y} to ${range.max.x},${range.max.y}, and the page measured ${scrollSize.width}x${scrollSize.height} in a ${viewport.width}x${viewport.height} viewport.`,
+            );
+          }
+          if (part == null) {
+            chunks.push({ tile, part: null, image: null });
+            continue;
+          }
+
+          // Placement depends on where the page actually landed, so it happens
+          // after the scroll and before the clip is taken.
+          await applyPinnedInsets(
+            context.iframe,
+            token,
+            facts.map((fact) => computeChunkInsets(fact, { start, reached })),
+          );
+
+          const iframeBox = await context.page
+            .locator('iframe[data-vitest]')
+            .boundingBox();
+          if (!iframeBox) {
+            throw new Error(
+              'Could not determine iframe position for full-page screenshot',
+            );
+          }
+
+          const chunkBuf = await context.page.screenshot({
+            clip: {
+              x: iframeBox.x + (part.x - visible.x),
+              y: iframeBox.y + (part.y - visible.y),
+              width: part.width,
+              height: part.height,
+            },
+            animations: 'disabled',
+            caret: 'hide',
+            ...(options.omitBackground != null && {
+              omitBackground: options.omitBackground,
+            }),
+            ...(options.scale != null && { scale: options.scale }),
+            ...(options.type != null && { type: options.type }),
+          });
+
+          chunks.push({
+            tile,
+            part,
+            image: Buffer.from(chunkBuf).toString('base64'),
+          });
         }
-
-        const chunkBuf = await context.page.screenshot({
-          clip: {
-            x: iframeBox.x + (scrollX - reached.x),
-            y: iframeBox.y + (scrollY - reached.y),
-            width: chunkW,
-            height: chunkH,
-          },
-          animations: 'disabled',
-          caret: 'hide',
-          ...(options.omitBackground != null && {
-            omitBackground: options.omitBackground,
-          }),
-          ...(options.scale != null && { scale: options.scale }),
-          ...(options.type != null && { type: options.type }),
-        });
-
-        chunks.push(Buffer.from(chunkBuf).toString('base64'));
       }
+    } finally {
+      // A failed chunk must not leave the story rewritten for the assertions
+      // that run after the capture.
+      await restorePinnedElements(context.iframe, token);
     }
   } finally {
-    // A failed chunk must not leave the story rewritten for the assertions
-    // that run after the capture.
-    await restorePinnedElements(context.iframe, token);
+    await restoreScroll(context.iframe, token);
   }
   signal.throwIfAborted();
 
   // Stitch chunks using browser-native Canvas API (no external dependency)
   const mimeType = `image/${options.type ?? 'png'}`;
   const stitchedB64 = await context.page.evaluate(
-    async ({ images, columns: cols, mime }) => {
+    async ({ chunks: tiles, columns: cols, mime, fill }) => {
       // Sizing the canvas from the decoded chunks rather than the CSS-pixel
       // viewport keeps the stitched image correct under a `deviceScaleFactor`
       // other than 1, where each chunk comes back scaled.
       const decoded = await Promise.all(
-        images.map(
-          (src, index) =>
-            new Promise<HTMLImageElement>((resolve, reject) => {
-              const img = new Image();
-              img.onload = () => resolve(img);
-              img.onerror = () =>
-                reject(
-                  new Error(`Failed to decode screenshot chunk ${index}.`),
-                );
-              img.src = `data:${mime};base64,${src}`;
-            }),
+        tiles.map(({ image }, index) =>
+          image == null
+            ? Promise.resolve(null)
+            : new Promise<HTMLImageElement>((resolve, reject) => {
+                const img = new Image();
+                img.onload = () => resolve(img);
+                img.onerror = () =>
+                  reject(
+                    new Error(`Failed to decode screenshot chunk ${index}.`),
+                  );
+                img.src = `data:${mime};base64,${image}`;
+              }),
         ),
       );
 
-      const firstRow = decoded.slice(0, cols);
-      const firstColumn = decoded.filter((_, index) => index % cols === 0);
+      // The first tile starts at the scroll origin, so it is always taken.
+      const first = decoded[0]!;
+      const ratio = first.naturalWidth / tiles[0]!.part!.width;
+      const isWhole = (index: number): boolean => {
+        const { tile, part } = tiles[index]!;
+        return part?.width === tile.width && part.height === tile.height;
+      };
+      const sizeOf = (index: number) => {
+        const img = decoded[index];
+        if (img != null && isWhole(index)) {
+          return { width: img.naturalWidth, height: img.naturalHeight };
+        }
+        const { tile } = tiles[index]!;
+        return {
+          width: Math.round(tile.width * ratio),
+          height: Math.round(tile.height * ratio),
+        };
+      };
+      const widths = tiles.slice(0, cols).map((_, col) => sizeOf(col).width);
+      const heights: number[] = [];
+      for (let index = 0; index < tiles.length; index += cols) {
+        heights.push(sizeOf(index).height);
+      }
+
       const canvas = document.createElement('canvas');
-      canvas.width = firstRow.reduce((sum, img) => sum + img.naturalWidth, 0);
-      canvas.height = firstColumn.reduce(
-        (sum, img) => sum + img.naturalHeight,
-        0,
-      );
+      canvas.width = widths.reduce((sum, width) => sum + width, 0);
+      canvas.height = heights.reduce((sum, height) => sum + height, 0);
       const ctx = canvas.getContext('2d')!;
 
       let y = 0;
-      for (let row = 0; row * cols < decoded.length; row += 1) {
-        const rowImages = decoded.slice(row * cols, (row + 1) * cols);
+      heights.forEach((height, row) => {
         let x = 0;
-        for (const img of rowImages) {
-          ctx.drawImage(img, x, y);
-          x += img.naturalWidth;
-        }
-        y += rowImages[0]!.naturalHeight;
-      }
+        widths.forEach((width, col) => {
+          const index = row * cols + col;
+          const img = decoded[index];
+          if (!isWhole(index)) {
+            for (const color of fill) {
+              ctx.fillStyle = color;
+              ctx.fillRect(x, y, width, height);
+            }
+          }
+          if (img != null) {
+            const { tile, part } = tiles[index]!;
+            const left = x + Math.round((part!.x - tile.x) * ratio);
+            const top = y + Math.round((part!.y - tile.y) * ratio);
+            ctx.clearRect(left, top, img.naturalWidth, img.naturalHeight);
+            ctx.drawImage(img, left, top);
+          }
+          x += width;
+        });
+        y += height;
+      });
 
       // A canvas past the browser's maximum dimensions yields an empty data URL,
       // which would otherwise be written out as a zero-byte screenshot.
@@ -987,7 +1088,17 @@ async function captureFullPage(
       }
       return encoded;
     },
-    { images: chunks, columns, mime: mimeType },
+    {
+      chunks,
+      columns,
+      mime: mimeType,
+      // The page is drawn over the browser's own white unless the background
+      // is left out.
+      fill: [
+        ...(options.omitBackground === true ? [] : ['#ffffff']),
+        background,
+      ],
+    },
   );
 
   return Buffer.from(stitchedB64, 'base64');
@@ -1120,14 +1231,31 @@ const createTakeScreenshot =
           }),
         );
       } else {
-        // Full-page capture: stitch if content exceeds viewport in either axis
+        // Full-page capture: stitch if content exceeds viewport in either
+        // axis. Measured as Playwright's own full-page screenshot measures
+        // the page, so that both give an image of the same size.
         const scrollSize = await context.iframe
           .locator('body')
           .evaluate((body) => {
-            const documentElement = body.ownerDocument.documentElement;
+            const elements = [
+              body as HTMLElement,
+              body.ownerDocument.documentElement,
+            ];
             return {
-              width: Math.max(body.scrollWidth, documentElement.scrollWidth),
-              height: Math.max(body.scrollHeight, documentElement.scrollHeight),
+              width: Math.max(
+                ...elements.flatMap((el) => [
+                  el.scrollWidth,
+                  el.offsetWidth,
+                  el.clientWidth,
+                ]),
+              ),
+              height: Math.max(
+                ...elements.flatMap((el) => [
+                  el.scrollHeight,
+                  el.offsetHeight,
+                  el.clientHeight,
+                ]),
+              ),
             };
           });
 

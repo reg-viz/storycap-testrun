@@ -19,6 +19,7 @@ const fact = ({
   vertical = 'lead',
   horizontal = 'lead',
   typedOM = true,
+  zoom = 1,
 }: {
   top: number;
   height: number;
@@ -27,6 +28,7 @@ const fact = ({
   vertical?: Anchor;
   horizontal?: Anchor;
   typedOM?: boolean;
+  zoom?: number;
 }): PinnedFact => {
   const autoOf = (anchor: Anchor) => ({
     lead: anchor === 'trail' || anchor === 'none',
@@ -45,6 +47,7 @@ const fact = ({
     auto: typedOM
       ? { top: v.lead, bottom: v.trail, left: h.lead, right: h.trail }
       : null,
+    zoom,
   };
 };
 
@@ -185,5 +188,16 @@ describe('computeChunkInsets', () => {
       left: -880,
       right: 880,
     });
+  });
+
+  test('moves a zoomed element by the scroll offset in its own CSS px', () => {
+    // Under `zoom: 0.8` on the root, a scroll of 464 viewport px is 580 of
+    // the bar's own px.
+    const insets = computeChunkInsets(
+      fact({ top: 670, height: 50, vertical: 'trail', zoom: 0.8 }),
+      { start: TOP, reached: { x: 0, y: 464 } },
+    );
+    expect(insets.bottom).toBe(580);
+    expect(insets.top).toBeNull();
   });
 });

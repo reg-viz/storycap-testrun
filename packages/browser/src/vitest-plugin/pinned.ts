@@ -27,7 +27,19 @@ export type PinnedFact = {
    * Typed OM is unavailable.
    */
   auto: { top: boolean; bottom: boolean; left: boolean; right: boolean } | null;
+  /**
+   * The element's effective `zoom`. Its insets are CSS px scaled by it, while
+   * scroll offsets are px of the viewport.
+   */
+  zoom: number;
 };
+
+/**
+ * The scroll offsets the window can take. `min` is where the image of a
+ * full-page capture starts: `0` unless the document scrolls from its end, as
+ * a right-to-left one does horizontally, where it is negative.
+ */
+export type ScrollRange = { min: Offset; max: Offset };
 
 /**
  * What `setupPinnedElements` found, and the token that `applyPinnedInsets` and
@@ -47,6 +59,13 @@ export type PinnedElements = {
    */
   start: Offset;
   facts: PinnedFact[];
+  /**
+   * How far the window scrolls with the sticky elements held. Held, a sticky
+   * element no longer draws its overflow where it would be stuck at the end
+   * of the page. Scrolling there while it is still sticky would extend the
+   * page by that overflow, and Firefox and WebKit keep that size afterwards.
+   */
+  range: ScrollRange;
 };
 
 /** Inline insets to apply for one chunk. `null` leaves that inset as it is. */
@@ -105,12 +124,12 @@ export const computeChunkInsets = (
   const vertical = shiftAxis(
     { lead: fact.used.top, trail: fact.used.bottom },
     fact.auto == null ? null : { lead: fact.auto.top, trail: fact.auto.bottom },
-    reached.y - start.y,
+    (reached.y - start.y) / fact.zoom,
   );
   const horizontal = shiftAxis(
     { lead: fact.used.left, trail: fact.used.right },
     fact.auto == null ? null : { lead: fact.auto.left, trail: fact.auto.right },
-    reached.x - start.x,
+    (reached.x - start.x) / fact.zoom,
   );
   return {
     index: fact.index,
@@ -145,15 +164,31 @@ export const computeChunkInsets = (
  */
 export const setupPinnedElements = async (
   frame: Frame,
-  viewport: Size,
-  scrollSize: Size,
+  { viewport, token }: { viewport: Size; token: string },
 ): Promise<PinnedElements> =>
   frame.locator('body').evaluate(
-    (body, { vw, vh, sw, sh, token }): PinnedElements => {
+    (body, { vw, vh, token }): PinnedElements => {
       const doc = body.ownerDocument;
       const view = doc.defaultView;
-      if (view == null) return { token, start: { x: 0, y: 0 }, facts: [] };
+      if (view == null) {
+        const none = { x: 0, y: 0 };
+        return {
+          token,
+          start: none,
+          facts: [],
+          range: { min: none, max: none },
+        };
+      }
       const start = { x: view.scrollX, y: view.scrollY };
+      const measureRange = (): ScrollRange => {
+        const far = 1e7;
+        view.scrollTo({ left: -far, top: -far, behavior: 'instant' });
+        const min = { x: view.scrollX, y: view.scrollY };
+        view.scrollTo({ left: far, top: far, behavior: 'instant' });
+        const max = { x: view.scrollX, y: view.scrollY };
+        view.scrollTo({ left: start.x, top: start.y, behavior: 'instant' });
+        return { min, max };
+      };
 
       // The element a node is drawn inside of, through slots and shadow hosts.
       const composedParent = (el: Element): Element | null => {
@@ -260,7 +295,7 @@ export const setupPinnedElements = async (
           marked: [],
           sheets: [],
         };
-        return { token, start, facts: [] };
+        return { token, start, facts: [], range: measureRange() };
       }
 
       // The whole `style` attribute is snapshotted so restoring cannot leak a
@@ -282,25 +317,24 @@ export const setupPinnedElements = async (
         el.style.setProperty('top', `${at.top - flow.top}px`, 'important');
         el.style.setProperty('left', `${at.left - flow.left}px`, 'important');
       });
+      const range = measureRange();
 
       // The probe only tells anything when the page moves, and a page the
       // story left at its end can only move back.
-      const probeTo = (from: number, size: number, scroll: number): number => {
-        const end = Math.max(0, scroll - size);
-        return from < end
-          ? Math.min(from + size, end)
-          : Math.max(0, from - size);
-      };
+      const probeTo = (from: number, size: number, min: number, max: number) =>
+        from < max ? Math.min(from + size, max) : Math.max(min, from - size);
       const base = fixed.map((el) => el.getBoundingClientRect());
       view.scrollTo({
-        top: probeTo(start.y, vh, sh),
-        left: probeTo(start.x, vw, sw),
+        top: probeTo(start.y, vh, range.min.y, range.max.y),
+        left: probeTo(start.x, vw, range.min.x, range.max.x),
         behavior: 'instant',
       });
       const probe = { x: view.scrollX - start.x, y: view.scrollY - start.y };
       const probed = fixed.map((el) => el.getBoundingClientRect());
       view.scrollTo({ top: start.y, left: start.x, behavior: 'instant' });
 
+      const zoomOf = (el: Element): number =>
+        (el as Element & { currentCSSZoom?: number }).currentCSSZoom ?? 1;
       const inset = (value: string, fallback: number): number => {
         const parsed = Number.parseFloat(value);
         return Number.isFinite(parsed) ? parsed : fallback;
@@ -331,14 +365,15 @@ export const setupPinnedElements = async (
             : null;
         const isAuto = (property: string): boolean =>
           map?.get(property)?.toString() === 'auto';
+        const zoom = zoomOf(el);
 
         collected.push({
           index: pinned.length,
           used: {
-            top: inset(style.top, rect.top),
-            bottom: inset(style.bottom, vh - rect.bottom),
-            left: inset(style.left, rect.left),
-            right: inset(style.right, vw - rect.right),
+            top: inset(style.top, rect.top / zoom),
+            bottom: inset(style.bottom, (vh - rect.bottom) / zoom),
+            left: inset(style.left, rect.left / zoom),
+            right: inset(style.right, (vw - rect.right) / zoom),
           },
           auto:
             map == null
@@ -349,6 +384,7 @@ export const setupPinnedElements = async (
                   left: isAuto('left'),
                   right: isAuto('right'),
                 },
+          zoom,
         });
         pinned.push({ el, pseudo: null, rule: null });
       });
@@ -395,6 +431,7 @@ export const setupPinnedElements = async (
             right: inset(style.right, 0),
           },
           auto: null,
+          zoom: zoomOf(el) * (Number.parseFloat(style.zoom) || 1),
         });
         pinned.push({ el, pseudo, rule });
       }
@@ -411,15 +448,9 @@ export const setupPinnedElements = async (
         marked,
         sheets,
       };
-      return { token, start, facts: collected };
+      return { token, start, facts: collected, range };
     },
-    {
-      vw: viewport.width,
-      vh: viewport.height,
-      sw: scrollSize.width,
-      sh: scrollSize.height,
-      token: crypto.randomUUID(),
-    },
+    { vw: viewport.width, vh: viewport.height, token },
   );
 
 /** Places every pinned element for the chunk the page is currently scrolled to. */
