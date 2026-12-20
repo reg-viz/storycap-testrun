@@ -886,12 +886,12 @@ async function captureFullPage(
       range: prepared.range,
       token,
     });
-    // Holding a sticky element in place moves the overflow it draws, which
-    // can change how far the window scrolls: a `bottom: 0` bar whose text
-    // overflows it at the end of the page no longer extends the page.
-    const range = await measureScrollRange(context.iframe);
 
     try {
+      // Holding a sticky element in place moves the overflow it draws, which
+      // can change how far the window scrolls: a `bottom: 0` bar whose text
+      // overflows it at the end of the page no longer extends the page.
+      const range = await measureScrollRange(context.iframe);
       for (
         let scrollY = 0;
         scrollY < scrollSize.height;
@@ -946,7 +946,7 @@ async function captureFullPage(
             (part?.height ?? 0) < (expected?.height ?? 0) - 0.5
           ) {
             throw new Error(
-              `The page did not scroll to ${target.x},${target.y} for a chunk of the full-page screenshot; it is at ${reached.x},${reached.y}. When the capture started, the window could scroll from ${range.min.x},${range.min.y} to ${range.max.x},${range.max.y}, and the page measured ${scrollSize.width}x${scrollSize.height} in a ${viewport.width}x${viewport.height} viewport.`,
+              `The page did not scroll to ${target.x},${target.y} for a chunk of the full-page screenshot; it is at ${reached.x},${reached.y}. With its fixed and sticky elements held, the window could scroll from ${range.min.x},${range.min.y} to ${range.max.x},${range.max.y}, and the page measured ${scrollSize.width}x${scrollSize.height} in a ${viewport.width}x${viewport.height} viewport.`,
             );
           }
           if (part == null) {
