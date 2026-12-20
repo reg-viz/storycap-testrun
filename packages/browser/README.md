@@ -307,6 +307,8 @@ export const Mobile = {
 
 A story has a Storybook viewport when `@storybook/addon-vitest` applies one to it: the `viewport` global (`globals.viewport.value`), or else `parameters.viewport.defaultViewport` on Storybook 9 and 10, unless `parameters.viewport.disable` is set. The image takes the size of the frame addon-vitest set. A viewport that addon-vitest does not apply, such as a name it does not know, leaves the frame at its 1200x900 default, and the story is captured at the plugin's `viewport`; so is a story whose viewport is exactly 1200x900. The frame is read as `screenshot()` starts, so in a story that has a Storybook viewport, a `page.viewport()` call in its play function decides the image size too.
 
+`@storybook/addon-vitest` does not apply `isRotated`: it sizes the frame from the width and height the viewport defines, so `globals: { viewport: { value: 'mobile1', isRotated: true } }` gives a 320x568 image, not 568x320. To capture it in landscape, set the width and height with the story's [`viewport` parameter](#viewport-1) (`parameters.screenshot.viewport`), which takes precedence; the story still runs in the portrait frame. To run the story in landscape too, define a landscape viewport in `parameters.viewport.options` and select it with the `viewport` global.
+
 > [!WARNING]
 > The same one-way caveat as the plugin's `viewport` option applies: when the Playwright context has no viewport of its own (`contextOptions: { viewport: null }`), the first story captured at a Storybook viewport turns on viewport emulation, and the page keeps that size for the rest of the run, so later stories without a viewport option of their own are captured at it. Set the plugin's `viewport`, or give the context a viewport, to avoid it.
 
