@@ -314,8 +314,56 @@ export const setupPinnedElements = async (
       sticky.forEach((el, i) => {
         const at = stuck[i]!;
         const flow = el.getBoundingClientRect();
-        el.style.setProperty('top', `${at.top - flow.top}px`, 'important');
-        el.style.setProperty('left', `${at.left - flow.left}px`, 'important');
+        // `top` and `left` are in the element's own px, while the rects are in
+        // the viewport's: `zoom` and the `transform` of an ancestor map one to
+        // the other. How far one px of each moves the box is read by moving it.
+        // Back to `auto` and not `0px` after each probe, and the probe moves
+        // up and left: a transition does not run from `auto`, and a
+        // left-to-right page does not grow where it cannot scroll.
+        const step = -100;
+        const displacement = (property: 'top' | 'left') => {
+          el.style.setProperty(property, `${step}px`, 'important');
+          const moved = el.getBoundingClientRect();
+          el.style.setProperty(property, 'auto', 'important');
+          return {
+            x: (moved.left - flow.left) / step,
+            y: (moved.top - flow.top) / step,
+          };
+        };
+        const alongTop = displacement('top');
+        const alongLeft = displacement('left');
+        const det = alongLeft.x * alongTop.y - alongTop.x * alongLeft.y;
+        // A singular map (`scale(0)`) draws nothing wherever it is placed.
+        if (Math.abs(det) < 1e-9) {
+          el.style.setProperty('top', '0px', 'important');
+          el.style.setProperty('left', '0px', 'important');
+          return;
+        }
+        const solve = (want: { x: number; y: number }) => ({
+          left: (want.x * alongTop.y - alongTop.x * want.y) / det,
+          top: (alongLeft.x * want.y - want.x * alongLeft.y) / det,
+        });
+        // The last probe left `left` at `auto` with no style flush since.
+        el.getBoundingClientRect();
+        let place = solve({ x: at.left - flow.left, y: at.top - flow.top });
+        el.style.setProperty('top', `${place.top}px`, 'important');
+        el.style.setProperty('left', `${place.left}px`, 'important');
+        // Layout keeps 1/64 px, so the probe reads the map a little off
+        // (100 px under `zoom: 0.333` is 33.296875), and the error grows with
+        // the distance. What is left over is moved once more, through `auto`
+        // so that no transition runs between two lengths.
+        for (let round = 0; round < 3; round++) {
+          const now = el.getBoundingClientRect();
+          const rest = { x: at.left - now.left, y: at.top - now.top };
+          if (Math.abs(rest.x) < 0.01 && Math.abs(rest.y) < 0.01) break;
+          const more = solve(rest);
+          place = { left: place.left + more.left, top: place.top + more.top };
+          el.style.setProperty('top', 'auto', 'important');
+          el.style.setProperty('left', 'auto', 'important');
+          el.getBoundingClientRect();
+          el.style.setProperty('top', `${place.top}px`, 'important');
+          el.style.setProperty('left', `${place.left}px`, 'important');
+        }
       });
       const range = measureRange();
 
