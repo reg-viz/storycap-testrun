@@ -1,0 +1,21 @@
+{
+  "name": "@storycap-testrun/regression",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@storybook/addon-vitest": "10.5.10",
+    "@storybook/html-vite": "10.5.10",
+    "@storycap-testrun/browser": "workspace:*",
+    "@types/pngjs": "6.0.5",
+    "@vitest/browser-playwright": "4.1.11",
+    "@vitest/ui": "4.1.11",
+    "playwright": "catalog:",
+    "pngjs": "7.0.0",
+    "storybook": "10.5.10",
+    "vite": "7.1.10",
+    "vitest": "4.1.11"
+  }
+}

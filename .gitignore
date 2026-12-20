@@ -1,6 +1,8 @@
 storybook-static
 __screenshots__
 __storycap_diagnostics__
+# Vitest browser mode writes failure screenshots here
+.vitest
 .npmrc
 
 # Created by https://www.toptal.com/developers/gitignore/api/osx,windows,node

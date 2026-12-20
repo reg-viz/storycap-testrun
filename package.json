@@ -17,8 +17,9 @@
     "lint:script": "oxlint --type-aware --type-check --tsconfig=./tsconfig.base.json",
     "prepare": "lefthook install",
     "release": "changeset publish",
-    "test": "pnpm test:unit && pnpm test:e2e",
+    "test": "pnpm test:unit && pnpm test:regression && pnpm test:e2e",
     "test:e2e": "zx scripts/e2e.js",
+    "test:regression": "pnpm --filter @storycap-testrun/regression test",
     "test:unit": "vitest run"
   },
   "devDependencies": {
