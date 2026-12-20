@@ -43,6 +43,47 @@ const describeError = (error: unknown): string =>
   error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 
 /**
+ * Lets the capture run until it has scrolled the page, then aborts the test's
+ * signal, which is what Vitest does when the hook that calls `screenshot()`
+ * times out. Returns what is wrong with the way the capture ended.
+ */
+const captureUntilAborted = async (
+  context: StoryContext,
+): Promise<string[]> => {
+  const reason = new Error('the capture was aborted by the regression setup');
+  const controller = new AbortController();
+  // The context is a function object in Vitest, and a proxy keeps what it
+  // has apart from the signal.
+  const aborted = new Proxy(context, {
+    get: (target, key) =>
+      key === 'signal' ? controller.signal : Reflect.get(target, key),
+  });
+  const watch = setInterval(() => {
+    if (window.scrollY > 0) {
+      controller.abort(reason);
+    }
+  }, 5);
+  try {
+    const error = await capture(aborted).then(
+      () => null,
+      (rejected: unknown) => rejected,
+    );
+    if (error == null) {
+      return [
+        'screenshot() resolved before the page was scrolled for the capture',
+      ];
+    }
+    return error === reason
+      ? []
+      : [
+          `screenshot() rejected with ${describeError(error)}, expected the abort`,
+        ];
+  } finally {
+    clearInterval(watch);
+  }
+};
+
+/**
  * Captures the story and returns what its expectations found wrong. A
  * rejected capture is one of those, so that a bug that makes it throw can be
  * marked with `fails`; an error of the checks themselves is thrown.
@@ -50,6 +91,9 @@ const describeError = (error: unknown): string =>
 const check = async (context: StoryContext): Promise<string[]> => {
   const { story } = context;
   const expectations = story.parameters.regression ?? {};
+  if (expectations.abortCapture === true) {
+    return captureUntilAborted(context);
+  }
   const captureError = await capture(context).then(
     () => null,
     (error: unknown) => describeError(error),

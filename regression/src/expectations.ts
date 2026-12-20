@@ -40,6 +40,14 @@ export type RegressionExpectations = {
    */
   captureError?: string;
   /**
+   * The test ends the capture the way a Vitest `hookTimeout` does: it aborts
+   * the test's signal once the capture has scrolled the page. `screenshot()`
+   * must reject with the abort. No image is checked, and the story after it
+   * must find its page as if the capture had never run. A real hook timeout
+   * would fail the run, so the signal is aborted by hand.
+   */
+  abortCapture?: boolean;
+  /**
    * Marks the story as expected to fail, with the reason and the issue that
    * tracks it. The run fails when the story passes, so that the fix removes
    * the mark. A rejected `screenshot()` counts as a failure of the story; an

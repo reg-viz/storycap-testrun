@@ -1239,6 +1239,73 @@ describe('__storycap_takeScreenshot, __storycap_moveScreenshot and __storycap_re
   });
 });
 
+describe('__storycap_abortScreenshot', () => {
+  test('stops a full-page take after the chunk in flight and restores the page', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-abort-'));
+    try {
+      const filepath = path.join(dir, '.storycap-1.tmp');
+      // Taking beside a path this plugin resolved is the only take allowed.
+      const resolved = getCommands({
+        output: { dir, file: '[name].png' },
+      });
+      await resolved.resolveScreenshotFilepath(
+        { project: { name: '', config: { root: os.tmpdir() } } },
+        { id: 'r--a', name: 'A', file: 'r.stories.tsx', testName: '' },
+      );
+
+      const scrolled: number[] = [];
+      const restored: unknown[] = [];
+      const screenshot = vi.fn<() => Promise<Buffer>>(async () => {
+        // The page asks to stop while the first chunk is being taken.
+        await resolved.__storycap_abortScreenshot({}, filepath);
+        return Buffer.from('chunk');
+      });
+      const locator = () => ({
+        evaluate: async (_fn: unknown, arg?: any) => {
+          if (arg == null) return { width: 100, height: 500 };
+          if (arg.vw != null) return { token: 'capture', facts: [] };
+          if (typeof arg === 'string') {
+            restored.push(arg);
+            return undefined;
+          }
+          scrolled.push(arg.y);
+          return { x: arg.x, y: arg.y };
+        },
+        boundingBox: async () => ({ x: 0, y: 0, width: 100, height: 100 }),
+      });
+
+      await expect(
+        resolved.__storycap_takeScreenshot(
+          {
+            page: {
+              viewportSize: () => ({ width: 100, height: 100 }),
+              evaluate: async () => {},
+              locator,
+              screenshot,
+            },
+            iframe: { locator },
+          },
+          filepath,
+          { fullPage: true },
+        ),
+      ).rejects.toThrow('The capture was aborted.');
+
+      expect(screenshot).toHaveBeenCalledTimes(1);
+      expect(scrolled).toEqual([0]);
+      expect(restored).toEqual(['capture']);
+      await expect(fs.access(filepath)).rejects.toThrow('ENOENT');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('ignores a path no take is running for', async () => {
+    await expect(
+      getCommands().__storycap_abortScreenshot({}, '/nowhere/.storycap-9.tmp'),
+    ).resolves.toBeUndefined();
+  });
+});
+
 describe('__storycap_readStrictEnvironment', () => {
   afterEach(() => {
     vi.unstubAllEnvs();

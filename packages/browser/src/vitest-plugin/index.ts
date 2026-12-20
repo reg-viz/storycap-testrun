@@ -170,6 +170,9 @@ export type TakeScreenshotParams = [
 ];
 export type TakeScreenshotResult = Promise<string>;
 
+export type AbortScreenshotParams = [filepath: string];
+export type AbortScreenshotResult = Promise<void>;
+
 type Size = { width: number; height: number };
 
 export type MoveScreenshotParams = [from: string, to: string];
@@ -837,14 +840,16 @@ async function captureFullPage(
   viewport: { width: number; height: number },
   scrollSize: { width: number; height: number },
   options: TakeScreenshotParams[1],
+  signal: AbortSignal,
 ): Promise<Buffer> {
+  signal.throwIfAborted();
   const chunks: string[] = [];
   const columns = Math.ceil(scrollSize.width / viewport.width);
 
   // Elements pinned to the viewport would otherwise be painted into every chunk
   // and appear once per chunk in the stitched image. They are held where the
   // first screen shows them, as Playwright's own full-page screenshot does.
-  const pinned = await setupPinnedElements(
+  const { token, facts } = await setupPinnedElements(
     context.iframe,
     viewport,
     scrollSize,
@@ -861,6 +866,9 @@ async function captureFullPage(
         scrollX < scrollSize.width;
         scrollX += viewport.width
       ) {
+        // A capture that the test gave up on (its hook timed out) must not
+        // scroll the page of the story that renders next.
+        signal.throwIfAborted();
         // The browser clamps a scroll past the edge, so the requested offset is
         // read back rather than assumed: the last chunk sits at the bottom/right
         // edge of the viewport, not at its top/left.
@@ -879,7 +887,8 @@ async function captureFullPage(
         // after the scroll and before the clip is taken.
         await applyPinnedInsets(
           context.iframe,
-          pinned.map((fact) => computeChunkInsets(fact, reached)),
+          token,
+          facts.map((fact) => computeChunkInsets(fact, reached)),
         );
 
         const chunkW = Math.min(viewport.width, scrollSize.width - scrollX);
@@ -916,8 +925,9 @@ async function captureFullPage(
   } finally {
     // A failed chunk must not leave the story rewritten for the assertions
     // that run after the capture.
-    await restorePinnedElements(context.iframe);
+    await restorePinnedElements(context.iframe, token);
   }
+  signal.throwIfAborted();
 
   // Stitch chunks using browser-native Canvas API (no external dependency)
   const mimeType = `image/${options.type ?? 'png'}`;
@@ -979,15 +989,6 @@ async function captureFullPage(
     { images: chunks, columns, mime: mimeType },
   );
 
-  // Restore scroll position
-  await context.iframe.locator('body').evaluate((body) =>
-    body.ownerDocument.defaultView?.scrollTo({
-      top: 0,
-      left: 0,
-      behavior: 'instant',
-    }),
-  );
-
   return Buffer.from(stitchedB64, 'base64');
 }
 
@@ -996,6 +997,9 @@ async function captureFullPage(
 const writtenScreenshots = new Set<string>();
 
 const takesInFlight = new Set<Promise<unknown>>();
+
+// The takes that the page can still stop, by resolved temporary file.
+const abortableTakes = new Map<string, AbortController>();
 
 /**
  * Wraps the take command so that `removeLeftoverScreenshots` can wait for the
@@ -1070,88 +1074,102 @@ const createTakeScreenshot =
         `Cannot take a screenshot to "${filepath}": it is not a temporary file beside a screenshot path this plugin resolved.`,
       );
     }
-    const viewport =
-      captureStates.get(context.page)?.viewport ??
-      resolveCaptureViewport({
-        override: options.viewport,
-        storybookViewport: null,
-        pluginViewport,
-        pageViewport: context.page.viewportSize(),
-      });
-
-    let buffer: Buffer;
-
-    if (options.fullPage === false) {
-      // Viewport-only capture via clip on the orchestrator page
-      await context.page.evaluate(() => window.scrollTo(0, 0));
-
-      const iframeBox = await context.page
-        .locator('iframe[data-vitest]')
-        .boundingBox();
-      if (!iframeBox) {
-        throw new Error(
-          'Could not determine iframe position for viewport screenshot',
-        );
-      }
-
-      buffer = Buffer.from(
-        await context.page.screenshot({
-          animations: 'disabled',
-          caret: 'hide',
-          clip: {
-            x: iframeBox.x,
-            y: iframeBox.y,
-            width: iframeBox.width,
-            height: iframeBox.height,
-          },
-          ...(options.omitBackground != null && {
-            omitBackground: options.omitBackground,
-          }),
-          ...(options.scale != null && { scale: options.scale }),
-          ...(options.type != null && { type: options.type }),
-        }),
-      );
-    } else {
-      // Full-page capture: stitch if content exceeds viewport in either axis
-      const scrollSize = await context.iframe
-        .locator('body')
-        .evaluate((body) => {
-          const documentElement = body.ownerDocument.documentElement;
-          return {
-            width: Math.max(body.scrollWidth, documentElement.scrollWidth),
-            height: Math.max(body.scrollHeight, documentElement.scrollHeight),
-          };
+    const controller = new AbortController();
+    abortableTakes.set(resolved, controller);
+    try {
+      const viewport =
+        captureStates.get(context.page)?.viewport ??
+        resolveCaptureViewport({
+          override: options.viewport,
+          storybookViewport: null,
+          pluginViewport,
+          pageViewport: context.page.viewportSize(),
         });
 
-      if (
-        scrollSize.height > viewport.height ||
-        scrollSize.width > viewport.width
-      ) {
-        buffer = await captureFullPage(context, viewport, scrollSize, options);
+      let buffer: Buffer;
+
+      if (options.fullPage === false) {
+        // Viewport-only capture via clip on the orchestrator page
+        await context.page.evaluate(() => window.scrollTo(0, 0));
+
+        const iframeBox = await context.page
+          .locator('iframe[data-vitest]')
+          .boundingBox();
+        if (!iframeBox) {
+          throw new Error(
+            'Could not determine iframe position for viewport screenshot',
+          );
+        }
+
+        buffer = Buffer.from(
+          await context.page.screenshot({
+            animations: 'disabled',
+            caret: 'hide',
+            clip: {
+              x: iframeBox.x,
+              y: iframeBox.y,
+              width: iframeBox.width,
+              height: iframeBox.height,
+            },
+            ...(options.omitBackground != null && {
+              omitBackground: options.omitBackground,
+            }),
+            ...(options.scale != null && { scale: options.scale }),
+            ...(options.type != null && { type: options.type }),
+          }),
+        );
       } else {
-        const screenshotOptions: Parameters<
-          ReturnType<typeof context.iframe.locator>['screenshot']
-        >[0] = {
-          animations: 'disabled',
-          caret: 'hide',
-        };
-        if (options.omitBackground != null)
-          screenshotOptions.omitBackground = options.omitBackground;
-        if (options.scale != null) screenshotOptions.scale = options.scale;
-        if (options.type != null) screenshotOptions.type = options.type;
-        buffer = await context.iframe
+        // Full-page capture: stitch if content exceeds viewport in either axis
+        const scrollSize = await context.iframe
           .locator('body')
-          .screenshot(screenshotOptions);
+          .evaluate((body) => {
+            const documentElement = body.ownerDocument.documentElement;
+            return {
+              width: Math.max(body.scrollWidth, documentElement.scrollWidth),
+              height: Math.max(body.scrollHeight, documentElement.scrollHeight),
+            };
+          });
+
+        if (
+          scrollSize.height > viewport.height ||
+          scrollSize.width > viewport.width
+        ) {
+          buffer = await captureFullPage(
+            context,
+            viewport,
+            scrollSize,
+            options,
+            controller.signal,
+          );
+        } else {
+          const screenshotOptions: Parameters<
+            ReturnType<typeof context.iframe.locator>['screenshot']
+          >[0] = {
+            animations: 'disabled',
+            caret: 'hide',
+          };
+          if (options.omitBackground != null)
+            screenshotOptions.omitBackground = options.omitBackground;
+          if (options.scale != null) screenshotOptions.scale = options.scale;
+          if (options.type != null) screenshotOptions.type = options.type;
+          buffer = await context.iframe
+            .locator('body')
+            .screenshot(screenshotOptions);
+        }
+      }
+
+      await fs.mkdir(path.dirname(resolved), { recursive: true });
+      // Registered before writing, so that an exit during the write still
+      // removes the partial file.
+      writtenScreenshots.add(resolved);
+      await fs.writeFile(resolved, buffer);
+
+      return Buffer.from(buffer).toString('base64');
+    } finally {
+      if (abortableTakes.get(resolved) === controller) {
+        abortableTakes.delete(resolved);
       }
     }
-
-    await fs.mkdir(path.dirname(resolved), { recursive: true });
-    // Registered before writing, so that an exit during the write still
-    // removes the partial file.
-    writtenScreenshots.add(resolved);
-    await fs.writeFile(resolved, buffer);
-
-    return Buffer.from(buffer).toString('base64');
   };
 
 /**
@@ -1180,6 +1198,19 @@ const moveScreenshot: BrowserCommand<MoveScreenshotParams> = async (
   }
   await fs.rename(resolvedFrom, resolvedTo);
   writtenScreenshots.delete(resolvedFrom);
+};
+
+/**
+ * Stops the take running for a temporary screenshot path, at its next check.
+ * Does nothing when no take is running for it.
+ */
+const abortScreenshot: BrowserCommand<AbortScreenshotParams> = async (
+  _context,
+  filepath,
+): AbortScreenshotResult => {
+  abortableTakes
+    .get(path.resolve(filepath))
+    ?.abort(new DOMException('The capture was aborted.', 'AbortError'));
 };
 
 /**
@@ -1256,6 +1287,7 @@ export default function vitestStorycapPluginOptions(
               ),
               __storycap_moveScreenshot: moveScreenshot,
               __storycap_removeScreenshot: removeScreenshot,
+              __storycap_abortScreenshot: abortScreenshot,
               __storycap_prepareViewport: createPrepareViewport(opts),
               __storycap_restoreViewport: restoreViewport,
               __storycap_resetPointer: resetPointer,

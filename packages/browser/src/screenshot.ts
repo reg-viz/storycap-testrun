@@ -20,6 +20,8 @@ import { withStoryLayout } from './layout';
 import type { BrowserScreenshotOptions } from './options';
 import { readRepeatSettings, repeatScreenshot } from './repeat';
 import type {
+  AbortScreenshotParams,
+  AbortScreenshotResult,
   MoveScreenshotParams,
   MoveScreenshotResult,
   RemoveScreenshotParams,
@@ -78,6 +80,9 @@ declare module 'vitest/browser' {
     __storycap_takeScreenshot: (
       ...params: TakeScreenshotParams
     ) => TakeScreenshotResult;
+    __storycap_abortScreenshot: (
+      ...params: AbortScreenshotParams
+    ) => AbortScreenshotResult;
     __storycap_moveScreenshot: (
       ...params: MoveScreenshotParams
     ) => MoveScreenshotResult;
@@ -247,6 +252,7 @@ const PLUGIN_COMMANDS = [
   'resolveScreenshotFilepath',
   '__storycap_takeScreenshot',
   '__storycap_moveScreenshot',
+  '__storycap_abortScreenshot',
   '__storycap_removeScreenshot',
   '__storycap_prepareViewport',
   '__storycap_restoreViewport',
@@ -449,13 +455,26 @@ export const createBrowserScreenshotAdapter = ({
     inspectCapture: () => inspectCapture(),
 
     takeScreenshot: async (_page, filepath, options) => {
-      return commands.__storycap_takeScreenshot(filepath, {
-        fullPage: options.fullPage,
-        omitBackground: options.omitBackground,
-        scale: options.scale,
-        type: options.type,
-        viewport: options.viewport,
-      });
+      const { signal } = options;
+      signal?.throwIfAborted();
+      // The command runs in Node and cannot see the signal, and a full-page
+      // take that goes on after the hook timed out keeps scrolling the page of
+      // the next story.
+      const stop = () => {
+        commands.__storycap_abortScreenshot(filepath).catch(() => {});
+      };
+      signal?.addEventListener('abort', stop, { once: true });
+      try {
+        return await commands.__storycap_takeScreenshot(filepath, {
+          fullPage: options.fullPage,
+          omitBackground: options.omitBackground,
+          scale: options.scale,
+          type: options.type,
+          viewport: options.viewport,
+        });
+      } finally {
+        signal?.removeEventListener('abort', stop);
+      }
     },
 
     moveScreenshot: async (_page, from, to) => {

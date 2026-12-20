@@ -574,7 +574,9 @@ export type ScreenshotAdapter<
    * Takes actual screenshot with specified options and writes it to `filepath`.
    * `type` is the format named by the output path's extension, which
    * `filepath` does not carry when it is a temporary path (see `moveScreenshot`).
-   * `viewport` carries the per-story viewport override, if any.
+   * `viewport` carries the per-story viewport override, if any. `signal`
+   * aborts when the test framework gives up on the capture; a take that goes
+   * on after that changes the page of the next story, so it should stop.
    */
   takeScreenshot: (
     page: Page,
@@ -582,6 +584,7 @@ export type ScreenshotAdapter<
     options: RequiredDeep<ScreenshotImageOptions> & {
       type: ScreenshotImageType;
       viewport: ScreenshotViewportConfig | null;
+      signal?: AbortSignal | undefined;
     },
   ) => Promise<any>;
 
@@ -1881,6 +1884,7 @@ export const createScreenshotFunction = <
               ...imageOptions,
               type,
               viewport: params.viewport,
+              signal,
             });
             recorder.countCapture(takeStart);
             frames = [...frames.slice(-2), data];
