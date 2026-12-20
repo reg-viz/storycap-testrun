@@ -113,6 +113,10 @@ jobs:
           enable-antialias: true
           retention-days: 90
           threshold-pixel: 40
+          # A fork PR's token cannot push the report images to reg_actions, and
+          # with a base found that push would fail the job; the comparison and
+          # its artifact need no push.
+          disable-branch: ${{ github.event.pull_request.head.repo.fork == true }}
 
       # reg-actions only reports a diff in a comment and writes no result
       # file, so the automerge-gate workflow decides from this listing of its
