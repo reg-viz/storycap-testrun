@@ -1398,8 +1398,9 @@ describe('__storycap_takeScreenshot full page', () => {
       page.context.iframe.locator = () => ({
         ...locator(),
         evaluate: async (fn: unknown, arg?: any) => {
-          // The hook times out while the window is read back at the end
-          if (String(fn).includes('1e7')) {
+          // The hook times out while the capture reads how far the window
+          // can scroll after it fell short of a chunk
+          if (String(fn).includes('1e7') && arg?.vw == null) {
             await resolved.__storycap_abortScreenshot({}, filepath);
           }
           // Measured again, the page fits the viewport
