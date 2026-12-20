@@ -1,0 +1,5 @@
+---
+'@storycap-testrun/browser': patch
+---
+
+Capture full pages that the window cannot scroll all the way through (issues #494, #503 and #497). A stitched full-page capture failed with `Clipped area is either empty or outside the resulting image` when the page's size counted content the window cannot scroll to (`zoom` below 1 or a `transform` on `<html>`, a negative top margin, a `<body>` that scrolls itself) or when the page scrolled from its right edge (`dir="rtl"`). It drew a wrong image when the document snapped its scrolling or scrolled itself back on scroll. The image now has the size and the content of Playwright's own full-page screenshot, which `@storycap-testrun/node` takes: what the window cannot scroll to is drawn in the page's background color. While the capture scrolls, the page gets no `scroll` or `scrollend` events and the document's scroll snapping is off. Fixed elements under `zoom` below 1 are no longer drawn again in later chunks. Images of other pages do not change.

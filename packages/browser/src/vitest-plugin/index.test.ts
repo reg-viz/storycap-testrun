@@ -1239,6 +1239,65 @@ describe('__storycap_takeScreenshot, __storycap_moveScreenshot and __storycap_re
   });
 });
 
+describe('__storycap_takeScreenshot full page', () => {
+  test('fails when the page does not stay at the offset of a chunk it can scroll to', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-reach-'));
+    try {
+      const filepath = path.join(dir, '.storycap-1.tmp');
+      const resolved = getCommands({
+        output: { dir, file: '[name].png' },
+      });
+      await resolved.resolveScreenshotFilepath(
+        { project: { name: '', config: { root: os.tmpdir() } } },
+        { id: 'r--a', name: 'A', file: 'r.stories.tsx', testName: '' },
+      );
+
+      const restored: string[] = [];
+      const locator = () => ({
+        evaluate: async (fn: unknown, arg?: any) => {
+          if (arg == null) return { width: 100, height: 500 };
+          if (arg.vw != null) return { start: { x: 0, y: 0 }, facts: [] };
+          if (typeof arg === 'string') {
+            if (String(fn).includes('stopImmediatePropagation')) {
+              return {
+                range: { min: { x: 0, y: 0 }, max: { x: 0, y: 400 } },
+                background: 'transparent',
+              };
+            }
+            restored.push(arg);
+            return undefined;
+          }
+          // A page that keeps the window at the top
+          return { x: 0, y: 0 };
+        },
+        boundingBox: async () => ({ x: 0, y: 0, width: 100, height: 100 }),
+      });
+
+      await expect(
+        resolved.__storycap_takeScreenshot(
+          {
+            page: {
+              viewportSize: () => ({ width: 100, height: 100 }),
+              evaluate: async () => {},
+              locator,
+              screenshot: async () => Buffer.from('chunk'),
+            },
+            iframe: { locator },
+          },
+          filepath,
+          { fullPage: true },
+        ),
+      ).rejects.toThrow(
+        'The page did not scroll to 0,100 for a chunk of the full-page screenshot; it is at 0,0.',
+      );
+      // The pinned elements and the scroll handling are both restored.
+      expect(restored).toHaveLength(2);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('__storycap_abortScreenshot', () => {
   test('stops a full-page take after the chunk in flight and restores the page', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-abort-'));
@@ -1254,18 +1313,29 @@ describe('__storycap_abortScreenshot', () => {
       );
 
       const scrolled: number[] = [];
-      const restored: unknown[] = [];
+      const tokens: string[] = [];
+      const restored: string[] = [];
       const screenshot = vi.fn<() => Promise<Buffer>>(async () => {
         // The page asks to stop while the first chunk is being taken.
         await resolved.__storycap_abortScreenshot({}, filepath);
         return Buffer.from('chunk');
       });
       const locator = () => ({
-        evaluate: async (_fn: unknown, arg?: any) => {
+        evaluate: async (fn: unknown, arg?: any) => {
           if (arg == null) return { width: 100, height: 500 };
-          if (arg.vw != null) return { token: 'capture', facts: [] };
+          if (arg.vw != null) return { start: { x: 0, y: 0 }, facts: [] };
           if (typeof arg === 'string') {
-            restored.push(arg);
+            const source = String(fn);
+            if (source.includes('stopImmediatePropagation')) {
+              tokens.push(arg);
+              return {
+                range: { min: { x: 0, y: 0 }, max: { x: 0, y: 400 } },
+                background: 'transparent',
+              };
+            }
+            restored.push(
+              `${source.includes('__storycapScroll') ? 'scroll' : 'pinned'} ${arg}`,
+            );
             return undefined;
           }
           scrolled.push(arg.y);
@@ -1292,7 +1362,7 @@ describe('__storycap_abortScreenshot', () => {
 
       expect(screenshot).toHaveBeenCalledTimes(1);
       expect(scrolled).toEqual([0]);
-      expect(restored).toEqual(['capture']);
+      expect(restored).toEqual([`pinned ${tokens[0]}`, `scroll ${tokens[0]}`]);
       await expect(fs.access(filepath)).rejects.toThrow('ENOENT');
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
