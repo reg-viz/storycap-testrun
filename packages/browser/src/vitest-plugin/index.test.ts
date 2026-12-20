@@ -36,6 +36,10 @@ const startNewRun = () => {
   onTestsRerun.mock.calls[0]![0]();
 };
 
+// What `readLoadingInView` evaluates: the images and fonts still loading
+// where the window is
+const isLoadingRead = (fn: unknown): boolean => String(fn).includes('.fonts');
+
 const createMockContext = (initialViewport: Viewport | null) => {
   let current = initialViewport;
   const page = {
@@ -1255,6 +1259,7 @@ describe('__storycap_takeScreenshot full page', () => {
       const restored: string[] = [];
       const locator = () => ({
         evaluate: async (fn: unknown, arg?: any) => {
+          if (isLoadingRead(fn)) return [];
           if (arg == null) return { width: 100, height: 500 };
           if (arg.vw != null) {
             return {
@@ -1311,6 +1316,7 @@ describe('__storycap_takeScreenshot full page', () => {
     const screenshots: unknown[] = [];
     const locator = () => ({
       evaluate: async (fn: unknown, arg?: any) => {
+        if (isLoadingRead(fn)) return [];
         if (arg == null) return { width: 100, height };
         if (arg.vw != null) {
           captures += 1;
@@ -1382,6 +1388,127 @@ describe('__storycap_takeScreenshot full page', () => {
     }
   });
 
+  test('lists the images still loading where each chunk was taken, once', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-loading-'));
+    try {
+      const filepath = path.join(dir, '.storycap-1.tmp');
+      const resolved = getCommands({ output: { dir, file: '[name].png' } });
+      await resolved.resolveScreenshotFilepath(
+        { project: { name: '', config: { root: os.tmpdir() } } },
+        { id: 's--a', name: 'A', file: 's.stories.tsx', testName: '' },
+      );
+      const page = shrinkingPage({ shrinks: 0 });
+      const locator = page.context.iframe.locator;
+      // What the window shows still loads after each of the 5 chunks
+      const loading = [
+        [],
+        ['/a.png'],
+        ['/a.png', 'font "Late"'],
+        [],
+        ['/b.png'],
+      ];
+      page.context.iframe.locator = () => ({
+        ...locator(),
+        evaluate: async (fn: unknown, arg?: any): Promise<any> =>
+          isLoadingRead(fn)
+            ? (loading.shift() ?? [])
+            : locator().evaluate(fn, arg),
+      });
+
+      await resolved.__storycap_takeScreenshot(page.context, filepath, {
+        fullPage: true,
+      });
+
+      await expect(
+        resolved.__storycap_readLoadingDuringTake({}, filepath),
+      ).resolves.toEqual(['/a.png', 'font "Late"', '/b.png']);
+      await expect(
+        resolved.__storycap_readLoadingDuringTake({}, filepath),
+      ).resolves.toEqual([]);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('reads what is loading after each chunk is taken, and goes on when a read fails', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-loading-'));
+    try {
+      const filepath = path.join(dir, '.storycap-1.tmp');
+      const resolved = getCommands({ output: { dir, file: '[name].png' } });
+      await resolved.resolveScreenshotFilepath(
+        { project: { name: '', config: { root: os.tmpdir() } } },
+        { id: 's--a', name: 'A', file: 's.stories.tsx', testName: '' },
+      );
+      const page = shrinkingPage({ shrinks: 0 });
+      const locator = page.context.iframe.locator;
+      const order: string[] = [];
+      page.context.iframe.locator = () => ({
+        ...locator(),
+        evaluate: async (fn: unknown, arg?: any): Promise<any> => {
+          if (!isLoadingRead(fn)) return locator().evaluate(fn, arg);
+          order.push('read');
+          throw new Error('Execution context destroyed');
+        },
+      });
+      const shoot = page.context.page.screenshot;
+      page.context.page.screenshot = async (...args: unknown[]) => {
+        order.push('shot');
+        return (shoot as any)(...args);
+      };
+
+      await resolved.__storycap_takeScreenshot(page.context, filepath, {
+        fullPage: true,
+      });
+
+      expect(order).toEqual(
+        Array.from({ length: 5 }, () => ['shot', 'read']).flat(),
+      );
+      await expect(
+        resolved.__storycap_readLoadingDuringTake({}, filepath),
+      ).resolves.toEqual([]);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('lists nothing for a take that does not scroll the page', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-loading-'));
+    try {
+      const filepath = path.join(dir, '.storycap-1.tmp');
+      const resolved = getCommands({ output: { dir, file: '[name].png' } });
+      await resolved.resolveScreenshotFilepath(
+        { project: { name: '', config: { root: os.tmpdir() } } },
+        { id: 's--a', name: 'A', file: 's.stories.tsx', testName: '' },
+      );
+
+      await resolved.__storycap_takeScreenshot(
+        {
+          page: {
+            viewportSize: () => ({ width: 100, height: 100 }),
+            evaluate: async () => {},
+            locator: () => ({
+              boundingBox: async () => ({
+                x: 0,
+                y: 0,
+                width: 100,
+                height: 100,
+              }),
+            }),
+            screenshot: async () => Buffer.from('viewport'),
+          },
+        },
+        filepath,
+        { fullPage: false },
+      );
+
+      await expect(
+        resolved.__storycap_readLoadingDuringTake({}, filepath),
+      ).resolves.toEqual([]);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test('stops a take cut off while it scrolled a page that got smaller', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-shrink-'));
     try {
@@ -1404,6 +1531,7 @@ describe('__storycap_takeScreenshot full page', () => {
             await resolved.__storycap_abortScreenshot({}, filepath);
           }
           // Measured again, the page fits the viewport
+          if (isLoadingRead(fn)) return [];
           if (arg == null && measures++ > 0) return { width: 100, height: 90 };
           return locator().evaluate(fn, arg);
         },
@@ -1515,7 +1643,7 @@ describe('__storycap_takeScreenshot full page', () => {
       page.context.iframe.locator = () => ({
         ...page.context.page.locator(),
         evaluate: async (fn: unknown, arg?: any) => {
-          if (arg == null) page.reset();
+          if (arg == null && !isLoadingRead(fn)) page.reset();
           return evaluate(fn, arg);
         },
       });
@@ -1558,6 +1686,7 @@ describe('__storycap_abortScreenshot', () => {
       });
       const locator = () => ({
         evaluate: async (fn: unknown, arg?: any) => {
+          if (isLoadingRead(fn)) return [];
           if (arg == null) return { width: 100, height: 500 };
           if (arg.vw != null) {
             return {

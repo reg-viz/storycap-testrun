@@ -31,6 +31,8 @@ import type {
   PrepareDiagnosticsResult,
   PrepareRepeatParams,
   PrepareRepeatResult,
+  ReadLoadingDuringTakeParams,
+  ReadLoadingDuringTakeResult,
   ReadRepeatEnvironmentParams,
   ReadRepeatEnvironmentResult,
   PrepareRecordParams,
@@ -94,6 +96,9 @@ declare module 'vitest/browser' {
     __storycap_removeScreenshot: (
       ...params: RemoveScreenshotParams
     ) => RemoveScreenshotResult;
+    __storycap_readLoadingDuringTake: (
+      ...params: ReadLoadingDuringTakeParams
+    ) => ReadLoadingDuringTakeResult;
     __storycap_prepareViewport: (
       ...params: PrepareViewportParams
     ) => PrepareViewportResult;
@@ -259,6 +264,7 @@ const PLUGIN_COMMANDS = [
   '__storycap_moveScreenshot',
   '__storycap_abortScreenshot',
   '__storycap_removeScreenshot',
+  '__storycap_readLoadingDuringTake',
   '__storycap_prepareViewport',
   '__storycap_restoreViewport',
   '__storycap_resetPointer',
@@ -400,6 +406,7 @@ export const createBrowserScreenshotAdapter = ({
   // between stories.
   let pendingRequests: string[] | null = null;
   let taking: Promise<unknown> | null = null;
+  let lastTakePath: string | null = null;
   return {
     createContext: (context) => {
       const testName = toSafeFilename(getChildTestName(context));
@@ -474,6 +481,7 @@ export const createBrowserScreenshotAdapter = ({
         commands.__storycap_abortScreenshot(filepath).catch(() => {});
       };
       signal?.addEventListener('abort', stop, { once: true });
+      lastTakePath = filepath;
       const take = commands.__storycap_takeScreenshot(filepath, {
         fullPage: options.fullPage,
         pointer: getPointer(),
@@ -492,6 +500,11 @@ export const createBrowserScreenshotAdapter = ({
         }
       }
     },
+
+    readLoadingDuringTake: async () =>
+      lastTakePath == null
+        ? []
+        : commands.__storycap_readLoadingDuringTake(lastTakePath),
 
     settleTake: async () => {
       if (taking == null) {
