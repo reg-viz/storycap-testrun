@@ -1,7 +1,8 @@
+import type { BrowserScreenshotHook } from '@storycap-testrun/browser';
 import { screenshot } from '@storycap-testrun/browser';
 import type { TestContext } from 'vitest';
 import { afterEach, beforeEach } from 'vitest';
-import { commands, page } from 'vitest/browser';
+import { commands, page, userEvent } from 'vitest/browser';
 import type {
   CheckImageParams,
   CheckImageResult,
@@ -108,6 +109,31 @@ const captureUntilAborted = async (
 };
 
 /**
+ * A hook that puts the real mouse over the element `expectations.hover`
+ * names, as a play function's `userEvent.hover` does. It runs in `setup`,
+ * after the capture has resized the viewport, so that the pointer stays where
+ * the capture finds the page, and again for every capture, since the capture
+ * moves the mouse off the page when it ends.
+ */
+const hoverHook = (
+  expectations: RegressionExpectations,
+): BrowserScreenshotHook[] => {
+  const { hover } = expectations;
+  if (hover == null) return [];
+  return [
+    {
+      setup: async () => {
+        const element = document.querySelector<HTMLElement>(hover);
+        if (element == null) {
+          throw new Error(`The story rendered no ${hover} to hover`);
+        }
+        await userEvent.hover(element);
+      },
+    },
+  ];
+};
+
+/**
  * Captures the story and returns what its expectations found wrong. A
  * rejected capture is one of those, so that a bug that makes it throw can be
  * marked with `fails`; an error of the checks themselves is thrown.
@@ -118,7 +144,9 @@ const check = async (context: StoryContext): Promise<string[]> => {
   if (expectations.abortCapture === true) {
     return captureUntilAborted(context);
   }
-  const captureError = await capture(context).then(
+  const captureError = await capture(context, {
+    hooks: hoverHook(expectations),
+  }).then(
     () => null,
     (error: unknown) => describeError(error),
   );
@@ -166,7 +194,9 @@ const check = async (context: StoryContext): Promise<string[]> => {
       );
     }
     await story.run();
-    const againError = await capture(context).then(
+    const againError = await capture(context, {
+      hooks: hoverHook(expectations),
+    }).then(
       () => null,
       (error: unknown) => describeError(error),
     );

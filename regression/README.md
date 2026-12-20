@@ -30,6 +30,8 @@ After a story renders, `.storybook/vitest.setup.ts` captures it with `screenshot
 | `abortCapture`  | `screenshot()` does not reject when the test aborts its own signal once the capture has scrolled the page, the way a Vitest `hookTimeout` does. A real timeout fails the run, so this is how a story checks what a cut-off capture leaves behind for the story after it (`stories/HookTimeout.stories.ts`). No image is checked |
 | `fails`         | the story passes. Set it to the reason and the issue for a bug that is not fixed yet: the test passes while the bug is there, and fails once a fix lands, so the fix removes the mark. A rejected `screenshot()` counts as the bug; an error in the checks themselves still fails the test                                      |
 
+`hover` is a setup rather than a check: it puts the real mouse over the first element its selector matches, in a `setup` hook of each capture, as a play function's `userEvent.hover` does. A play function that imports `vitest/browser` cannot be built for the `native` screenshot, so a hover case states its expectation with `regions` (`stories/Hover.stories.ts`).
+
 Stories in one file render one after another in one page, so a story can check what the one before it left behind (`stories/Cleanup.stories.ts`). `stories/Checks.stories.ts` breaks each check on purpose, so that a check that stops catching anything fails the run.
 
 ## Add a case
