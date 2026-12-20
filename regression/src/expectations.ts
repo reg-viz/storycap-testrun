@@ -53,6 +53,12 @@ export type RegressionExpectations = {
    */
   abortCapture?: boolean;
   /**
+   * Runs in the page once `screenshot()` resolved and returns what the page
+   * got wrong, for a story whose capture must leave the DOM as the story's
+   * own code last rendered it
+   */
+  afterCapture?: () => string[];
+  /**
    * Marks the story as expected to fail, with the reason and the issue that
    * tracks it. The run fails when the story passes, so that the fix removes
    * the mark. A rejected `screenshot()` counts as a failure of the story; an
