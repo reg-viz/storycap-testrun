@@ -55,3 +55,31 @@ export const AfterFailedCapture: Fixture = {
     },
   },
 };
+
+// #493: the stylesheet that holds a pseudo-element in place
+export const PinnedPseudoElementsCapture: Fixture = {
+  render: () => `
+    <style>
+      .pf::before { content: ''; position: fixed; top: 120px; left: 100px; width: 200px; height: 60px; background: #c0392b; }
+      #dd::backdrop { background: rgba(0, 0, 128, .3); }
+    </style>
+    <div style="height:1480px"><div class="pf"></div><dialog id="dd"></dialog></div>`,
+  play: ({ canvasElement }) => {
+    find<HTMLDialogElement>(canvasElement, '#dd').showModal();
+  },
+  parameters: {
+    regression: { size: { width: 1280, height: 1480 }, native: true },
+  },
+};
+
+export const AfterPinnedPseudoElementsCapture: Fixture = {
+  render: () => '<div></div>',
+  play: () => {
+    if (document.adoptedStyleSheets.length > 0) {
+      throw new Error('the capture left a stylesheet in the page');
+    }
+  },
+  parameters: {
+    screenshot: { checks: { emptyRender: false } },
+  },
+};
