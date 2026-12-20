@@ -137,6 +137,11 @@ export const parseDeclaration = (body) => {
       errors.push(`\`${file}\` needs a reason after the path.`);
       continue;
     }
+    // The block this check prints to paste holds `<why it changed>`.
+    if (/^<[^>]*>$/.test(reason)) {
+      errors.push(`\`${file}\` needs a reason in place of \`${reason}\`.`);
+      continue;
+    }
     entries.set(file, reason);
   }
   return {
@@ -199,16 +204,32 @@ export const parseRegTarget = (text) => {
  *   files: { actual: string[], expected: string[], diff: string[] },
  *   compared: { pr: string, base: string },
  *   pull: { number: string, state: string, body: string, mergeBase: string },
+ *   otherPulls: number[],
  *   baselineRunUrl: string | null,
  * }} input
  * @returns {{ ok: boolean, title: string, markdown: string }}
  */
-export const evaluate = ({ files, compared, pull, baselineRunUrl }) => {
+export const evaluate = ({
+  files,
+  compared,
+  pull,
+  otherPulls,
+  baselineRunUrl,
+}) => {
   if (pull.state !== 'open') {
     return {
       ok: false,
       title: 'The pull request is not open',
       markdown: `PR #${pull.number} is ${pull.state}; its declaration cannot cover the head any more.`,
+    };
+  }
+  // The required check belongs to the head commit, so another PR's result on
+  // the same head would stand for this one.
+  if (otherPulls.length > 0) {
+    return {
+      ok: false,
+      title: 'Another open pull request has the same head',
+      markdown: `${otherPulls.map((n) => `PR #${n}`).join(', ')} also has this commit as its head, and the required check on a commit cannot tell the PRs apart. Close the other PR, then re-run the automerge-gate workflow.`,
     };
   }
   if (compared.pr !== pull.number || compared.base !== pull.mergeBase) {
@@ -429,6 +450,8 @@ const main = async () => {
 
   /** @type {{ state: string, body: string | null, base: { sha: string } }} */
   const pull = ghJson(['api', `repos/${repo}/pulls/${prNumber}`]);
+  /** @type {{ number: number, state: string, head: { sha: string } }[]} */
+  const headPulls = ghJson(['api', `repos/${repo}/commits/${headSha}/pulls`]);
   // reg-actions compares with the merge base of the PR's base and head.
   const mergeBase = gh([
     'api',
@@ -452,6 +475,14 @@ const main = async () => {
         body: pull.body ?? '',
         mergeBase,
       },
+      otherPulls: headPulls
+        .filter(
+          (p) =>
+            p.state === 'open' &&
+            p.head.sha === headSha &&
+            String(p.number) !== prNumber,
+        )
+        .map((p) => p.number),
       baselineRunUrl:
         files.expected.length === 0
           ? (findCiRun({ repo, sha: mergeBase })?.html_url ?? null)
