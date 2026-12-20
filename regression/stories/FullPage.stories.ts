@@ -150,3 +150,32 @@ export const PseudoElementInContainer: Fixture = {
     regression: { size: { width: 1280, height: 1480 }, native: true },
   },
 };
+
+// #493: the backdrop of a modal dialog inside a shadow root
+export const ShadowRootModalDialogBackdrop: Fixture = {
+  render: () => '<div style="height:1480px"><div class="host"></div></div>',
+  play: ({ canvasElement }) => {
+    const root = find(canvasElement, '.host').attachShadow({ mode: 'open' });
+    root.innerHTML = `
+      <style>dialog::backdrop { background: rgba(0, 0, 128, .3); }</style>
+      <dialog style="width:300px;height:150px">modal dialog</dialog>`;
+    root.querySelector('dialog')!.showModal();
+  },
+  parameters: {
+    screenshot: { checks: { emptyRender: false } },
+    regression: { size: { width: 1280, height: 1480 }, native: true },
+  },
+};
+
+// #493: an author rule with an id and `!important` is more specific than
+// the rule that holds the pseudo-element in place
+export const PseudoElementImportantWithId: Fixture = {
+  render: () => `
+    <style>
+      #wrap .pf::before { content: ''; position: fixed !important; top: 120px !important; left: 100px; width: 200px; height: 60px; background: #c0392b; }
+    </style>
+    <div id="wrap" style="height:1480px"><div class="pf" style="height:300px"></div></div>`,
+  parameters: {
+    regression: { size: { width: 1280, height: 1480 }, native: true },
+  },
+};
