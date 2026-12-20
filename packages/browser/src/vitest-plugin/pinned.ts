@@ -314,8 +314,37 @@ export const setupPinnedElements = async (
       sticky.forEach((el, i) => {
         const at = stuck[i]!;
         const flow = el.getBoundingClientRect();
-        el.style.setProperty('top', `${at.top - flow.top}px`, 'important');
-        el.style.setProperty('left', `${at.left - flow.left}px`, 'important');
+        // `top` and `left` are in the element's own px, while the rects are in
+        // the viewport's: `zoom` and the `transform` of an ancestor map one to
+        // the other. How far one px of each moves the box is read by moving it.
+        // Back to `auto` and not `0px` after each probe, and the probe moves
+        // up and left: a transition does not run from `auto`, and the page
+        // does not grow where it cannot scroll.
+        const step = -100;
+        const displacement = (property: 'top' | 'left') => {
+          el.style.setProperty(property, `${step}px`, 'important');
+          const moved = el.getBoundingClientRect();
+          el.style.setProperty(property, 'auto', 'important');
+          return {
+            x: (moved.left - flow.left) / step,
+            y: (moved.top - flow.top) / step,
+          };
+        };
+        const alongTop = displacement('top');
+        const alongLeft = displacement('left');
+        const want = { x: at.left - flow.left, y: at.top - flow.top };
+        const det = alongLeft.x * alongTop.y - alongTop.x * alongLeft.y;
+        // A singular map (`scale(0)`) draws nothing wherever it is placed.
+        const left =
+          Math.abs(det) < 1e-9
+            ? 0
+            : (want.x * alongTop.y - alongTop.x * want.y) / det;
+        const top =
+          Math.abs(det) < 1e-9
+            ? 0
+            : (alongLeft.x * want.y - want.x * alongLeft.y) / det;
+        el.style.setProperty('top', `${top}px`, 'important');
+        el.style.setProperty('left', `${left}px`, 'important');
       });
       const range = measureRange();
 
