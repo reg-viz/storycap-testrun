@@ -218,6 +218,9 @@ export const waitForStable = async (
   // channel that closes with the test file, and an event arriving after that
   // crashes the run.
   const tracker = waitsForRequests ? await trackRequests(session, warn) : null;
+  // Listening from the start, so that the wait at the end is usually already
+  // over: the other waits take longer than a scroll does.
+  const scroll = trackScroll();
   // An abort (the hook or the `flakiness.timeout` limit timed out) moves on
   // without waiting for this step, and after the last story of a file the
   // channel closes soon after, so tracking stops at once rather than when the
@@ -227,11 +230,9 @@ export const waitForStable = async (
       recordPendingRequests?.(tracker.getPendingRequests());
     }
     void tracker?.dispose().catch(() => {});
+    scroll.dispose();
   };
   signal?.addEventListener('abort', stopTracking, { once: true });
-  // Listening from the start, so that the wait at the end is usually already
-  // over: the other waits take longer than a scroll does.
-  const scroll = trackScroll();
 
   try {
     // An abort during `Network.enable` fires no listener added after it, so
