@@ -162,3 +162,22 @@ export const ScrollLockSticky: Fixture = {
   },
   parameters: { regression: { native: true } },
 };
+
+// #497: the scroll events of the capture do not reach the page after it,
+// here a listener that would send the window to 500
+export const ScrollListenerAfterCapture: Fixture = {
+  render: () => `<div style="height:3000px;${STRIPES}"></div>`,
+  play: ({ canvasElement }) => {
+    const jump = () => {
+      if (!canvasElement.isConnected) {
+        window.removeEventListener('scroll', jump);
+        return;
+      }
+      if (window.scrollY !== 500) {
+        window.scrollTo({ top: 500, behavior: 'instant' });
+      }
+    };
+    window.addEventListener('scroll', jump);
+  },
+  parameters: { regression: { native: true, scroll: { x: 0, y: 0 } } },
+};

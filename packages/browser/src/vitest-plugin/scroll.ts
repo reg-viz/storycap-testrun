@@ -1,5 +1,4 @@
 import type { BrowserCommandContext } from 'vitest/node';
-import type { Offset } from './pinned';
 
 type Frame = BrowserCommandContext['iframe'];
 
@@ -8,7 +7,10 @@ type Frame = BrowserCommandContext['iframe'];
  * full-page capture starts: `0` unless the document scrolls from its end, as
  * a right-to-left one does horizontally, where it is negative.
  */
-export type ScrollRange = { min: Offset; max: Offset };
+export type ScrollRange = {
+  min: { x: number; y: number };
+  max: { x: number; y: number };
+};
 
 export type PreparedScroll = {
   range: ScrollRange;
@@ -28,7 +30,8 @@ export type PreparedScroll = {
  * so the page never sees a scroll event. Here the window has to move, so
  * scroll events are kept from the page until `restoreScroll`: a page that
  * scrolls itself back on scroll would otherwise be taken at the same offset
- * in every chunk. Scroll snapping on the document is turned off too, which
+ * in every chunk. They are stopped at the window in the capture phase, so a
+ * capture-phase listener the page added to the window before still runs. Scroll snapping on the document is turned off too, which
  * would otherwise move the window to a snap point instead of the chunk.
  *
  * A capture that replaced an earlier one, cut off before it restored, undoes
@@ -99,18 +102,29 @@ export const prepareScroll = async (
 
 /**
  * Gives scroll events back to the page and its scroll snapping, unless a
- * later capture has replaced this one's state.
+ * later capture has replaced this one's state. The browser dispatches the
+ * events of a scroll on the next frame, so the page scrolled back to where the
+ * story left it would otherwise get them once this has returned.
  */
 export const restoreScroll = async (
   frame: Frame,
   token: string,
 ): Promise<void> => {
-  await frame.locator('body').evaluate((body, token) => {
+  await frame.locator('body').evaluate(async (body, token) => {
     const view = body.ownerDocument.defaultView as
       | (Window & { __storycapScroll?: { token: string; undo: () => void } })
       | null;
     const state = view?.__storycapScroll;
     if (view == null || state?.token !== token) return;
+    // A frame that never comes (a page that stopped rendering) must not hold
+    // the capture.
+    await new Promise<void>((resolve) => {
+      view.requestAnimationFrame(() =>
+        view.requestAnimationFrame(() => resolve()),
+      );
+      view.setTimeout(resolve, 100);
+    });
+    if (view.__storycapScroll !== state) return;
     state.undo();
     delete view.__storycapScroll;
   }, token);
