@@ -318,8 +318,8 @@ export const setupPinnedElements = async (
         // the viewport's: `zoom` and the `transform` of an ancestor map one to
         // the other. How far one px of each moves the box is read by moving it.
         // Back to `auto` and not `0px` after each probe, and the probe moves
-        // up and left: a transition does not run from `auto`, and the page
-        // does not grow where it cannot scroll.
+        // up and left: a transition does not run from `auto`, and a
+        // left-to-right page does not grow where it cannot scroll.
         const step = -100;
         const displacement = (property: 'top' | 'left') => {
           el.style.setProperty(property, `${step}px`, 'important');
@@ -343,6 +343,8 @@ export const setupPinnedElements = async (
           left: (want.x * alongTop.y - alongTop.x * want.y) / det,
           top: (alongLeft.x * want.y - want.x * alongLeft.y) / det,
         });
+        // The last probe left `left` at `auto` with no style flush since.
+        el.getBoundingClientRect();
         let place = solve({ x: at.left - flow.left, y: at.top - flow.top });
         el.style.setProperty('top', `${place.top}px`, 'important');
         el.style.setProperty('left', `${place.left}px`, 'important');
