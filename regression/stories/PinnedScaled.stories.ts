@@ -27,8 +27,10 @@ export const ZoomWrapper: Fixture = {
 };
 
 // #499: a zoom below 1. 0.8 keeps every band of the background on a whole
-// px; at 0.75 a band edge falls on half a px, and the capture and the native
-// screenshot round it differently in one row.
+// px. At 0.75 a band edge falls on half a px and, on Linux, one row there
+// differs from the native screenshot, as it does when `position: relative`
+// replaces the sticky elements: a rounding of the stitched image, not of
+// where the sticky elements are placed.
 export const ZoomWrapperBelowOne: Fixture = {
   render: () => `<div style="zoom:0.8">${content}</div>`,
   parameters: unscaled,
@@ -88,16 +90,6 @@ export const ScaleStickyLeft: Fixture = {
   parameters: unscaled,
 };
 
-// Probe: zoom 0.75 without any sticky element
-export const ProbeZoom075Plain: Fixture = {
-  render: () =>
-    `<div style="zoom:0.75">${tall(1500)}<div style="height:40px;background:#f2a0a0"></div>${tall(500)}</div>`,
-  parameters: unscaled,
-};
-export const ProbeZoom075Sticky: Fixture = {
-  render: () => `<div style="zoom:0.75">${content}</div>`,
-  parameters: unscaled,
-};
 // #499: a tall page with a `bottom: 0` bar far down under a zoom whose
 // 100 px probe is not a whole number of layout units (1/64 px), so the
 // measured scale is off and the error grows with the distance
@@ -116,15 +108,5 @@ export const ZoomOddTall: Fixture = {
 };
 export const ZoomUpOddTall: Fixture = {
   render: () => `<div style="zoom:1.333">${farBottom}</div>`,
-  parameters: unscaled,
-};
-
-// Probe: the same page as ProbeZoom075Sticky with the bars moved by `position: relative`
-export const ProbeZoom075Relative: Fixture = {
-  render: () => `<div style="zoom:0.75">
-    <div style="position:relative;top:100px;height:40px;background:#9fdf9f">sticky top</div>
-    ${tall(1500)}
-    <div style="position:relative;top:-620px;height:40px;background:#f2a0a0">sticky bottom</div>
-    ${tall(500)}</div>`,
   parameters: unscaled,
 };
