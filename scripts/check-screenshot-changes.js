@@ -1,8 +1,8 @@
 // Fails a pull request whose example screenshots changed or were deleted
 // unless its body declares each of them, with a reason, under a
 // "Screenshot changes" heading. Runs in the automerge-gate workflow; reads
-// the list of files reg-actions left in `__reg__`, which the CI run of the
-// same head uploads as the `reg-files` artifact.
+// the list of files reg-actions left in `__reg__` and what it compared with,
+// which the CI run of the same head uploads as the `reg-files` artifact.
 //
 // Plain Node with no dependencies, so the workflow needs no install.
 import { spawnSync } from 'node:child_process';
@@ -17,6 +17,7 @@ export const DECLARATION_HEADING = 'Screenshot changes';
 const CI_WORKFLOW = 'ci.yaml';
 const FILES_ARTIFACT = 'reg-files';
 const FILES_NAME = 'reg-files.txt';
+const TARGET_NAME = 'reg-target.txt';
 const POLL_INTERVAL_MS = 20_000;
 
 /**
@@ -150,35 +151,69 @@ export const compareDeclaration = (result, entries) => {
   };
 };
 
+const COMPARE_AGAIN =
+  'then push to this PR (an empty commit works) so that CI compares the screenshots again';
+
 /**
- * Builds the check's message. `baseline` names the run the comparison used
- * as the base; it is only read when the base had no screenshots.
+ * Reads the `key=value` lines the Visual Regression Test job writes next to
+ * the listing: the PR it ran for and the merge base reg-actions compared with.
+ *
+ * @param {string} text
+ * @returns {{ pr: string, base: string }}
+ */
+export const parseRegTarget = (text) => {
+  const values = new Map(
+    text
+      .split('\n')
+      .map((line) => line.trim().split('='))
+      .filter((pair) => pair.length === 2),
+  );
+  return { pr: values.get('pr') ?? '', base: values.get('base') ?? '' };
+};
+
+/**
+ * Builds the check's message.
  *
  * @param {{
  *   files: { actual: string[], expected: string[], diff: string[] },
- *   body: string,
- *   baseline: { sha: string, runUrl: string | null },
+ *   compared: { pr: string, base: string },
+ *   pull: { number: string, state: string, body: string, mergeBase: string },
+ *   baselineRunUrl: string | null,
  * }} input
  * @returns {{ ok: boolean, title: string, markdown: string }}
  */
-export const evaluate = ({ files, body, baseline }) => {
+export const evaluate = ({ files, compared, pull, baselineRunUrl }) => {
+  if (pull.state !== 'open') {
+    return {
+      ok: false,
+      title: 'The pull request is not open',
+      markdown: `PR #${pull.number} is ${pull.state}; its declaration cannot cover the head any more.`,
+    };
+  }
+  if (compared.pr !== pull.number || compared.base !== pull.mergeBase) {
+    return {
+      ok: false,
+      title: 'CI compared the screenshots with another base',
+      markdown: `CI compared this head for PR #${compared.pr} with \`${compared.base}\`, but PR #${pull.number} now compares with \`${pull.mergeBase}\` (for example, its base branch changed). Re-running that CI run repeats the old comparison; ${COMPARE_AGAIN}.`,
+    };
+  }
   if (files.expected.length === 0) {
-    const where = baseline.runUrl
-      ? `Rerun CI for \`${baseline.sha}\` on main (${baseline.runUrl}) to regenerate it`
-      : `Rerun CI for \`${baseline.sha}\` on main to regenerate it; no CI run was found for that commit, so rebase the PR onto main instead`;
+    const rerun = baselineRunUrl
+      ? `Rerun CI for \`${pull.mergeBase}\` on main (${baselineRunUrl}) to regenerate it. If that run is too old to rerun (GitHub allows 30 days), rebase the PR onto main instead`
+      : `Rerun CI for \`${pull.mergeBase}\` on main to regenerate it. No CI run was found for that commit, so rebase the PR onto main instead`;
     return {
       ok: false,
       title: 'The base commit has no screenshots to compare with',
       markdown: [
-        `The base commit \`${baseline.sha}\` has no screenshots to compare with: its CI artifact \`reg\` is missing or expired, so every image looked new and nothing was compared.`,
+        `The base commit \`${pull.mergeBase}\` has no screenshots to compare with: its CI artifact \`reg\` is missing or expired, so every image looked new and nothing was compared.`,
         '',
-        `${where}, then run this check again (push, or re-run the automerge-gate workflow).`,
+        `${rerun}, ${COMPARE_AGAIN}.`,
       ].join('\n'),
     };
   }
 
   const result = classifyScreenshots(files);
-  const { entries, errors } = parseDeclaration(body);
+  const { entries, errors } = parseDeclaration(pull.body);
   const { undeclared, extra } = compareDeclaration(result, entries);
   /** @type {string[]} */
   const problems = [];
@@ -322,7 +357,7 @@ const main = async () => {
       publish({
         ok: false,
         title: 'CI did not finish in time',
-        markdown: `No completed CI run for \`${headSha}\` ${run ? `(${run.html_url} is ${run.status})` : '(none started)'}. Re-run the automerge-gate workflow once CI has finished.`,
+        markdown: `No completed CI run for \`${headSha}\` ${run ? `(${run.html_url} is ${run.status})` : '(none started)'}. Re-run the automerge-gate workflow once it has finished.`,
       });
       return;
     }
@@ -351,7 +386,7 @@ const main = async () => {
     publish({
       ok: false,
       title: 'CI did not compare the screenshots',
-      markdown: `CI run ${run.html_url} ended with \`${run.conclusion}\` and did not upload \`${FILES_ARTIFACT}\` (the Visual Regression Test job writes it). Fix CI, then run this check again (push, or re-run the automerge-gate workflow).`,
+      markdown: `CI run ${run.html_url} ended with \`${run.conclusion}\` and did not upload \`${FILES_ARTIFACT}\` (the Visual Regression Test job writes it). Fix CI, ${COMPARE_AGAIN}.`,
     });
     return;
   }
@@ -362,24 +397,34 @@ const main = async () => {
     throw new Error(`${FILES_NAME} lists no captured screenshots`);
   }
 
-  /** @type {{ body: string | null, base: { sha: string } }} */
+  /** @type {{ state: string, body: string | null, base: { sha: string } }} */
   const pull = ghJson(['api', `repos/${repo}/pulls/${prNumber}`]);
-  let baseline = {
-    sha: pull.base.sha,
-    runUrl: /** @type {string | null} */ (null),
-  };
-  if (files.expected.length === 0) {
-    // reg-actions compares with the merge base of the PR's base and head.
-    const sha = gh([
-      'api',
-      `repos/${repo}/compare/${pull.base.sha}...${headSha}`,
-      '--jq',
-      '.merge_base_commit.sha',
-    ]).trim();
-    baseline = { sha, runUrl: findCiRun({ repo, sha })?.html_url ?? null };
-  }
+  // reg-actions compares with the merge base of the PR's base and head.
+  const mergeBase = gh([
+    'api',
+    `repos/${repo}/compare/${pull.base.sha}...${headSha}`,
+    '--jq',
+    '.merge_base_commit.sha',
+  ]).trim();
 
-  publish(evaluate({ files, body: pull.body ?? '', baseline }));
+  publish(
+    evaluate({
+      files,
+      compared: parseRegTarget(
+        fs.readFileSync(path.join(dir, TARGET_NAME), 'utf8'),
+      ),
+      pull: {
+        number: prNumber,
+        state: pull.state,
+        body: pull.body ?? '',
+        mergeBase,
+      },
+      baselineRunUrl:
+        files.expected.length === 0
+          ? (findCiRun({ repo, sha: mergeBase })?.html_url ?? null)
+          : null,
+    }),
+  );
 };
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {

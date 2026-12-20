@@ -4,6 +4,7 @@ import {
   evaluate,
   parseDeclaration,
   parseRegFiles,
+  parseRegTarget,
 } from './check-screenshot-changes.js';
 
 const listing = [
@@ -17,7 +18,24 @@ const listing = [
   '',
 ].join('\n');
 
-const baseline = { sha: 'abc1234', runUrl: null };
+const compared = { pr: '7', base: 'abc1234' };
+
+/**
+ * @param {{ files: ReturnType<typeof parseRegFiles>, body: string }} input
+ * @param {Partial<{ state: string, mergeBase: string, compared: typeof compared, baselineRunUrl: string | null }>} [overrides]
+ */
+const run = ({ files, body }, overrides = {}) =>
+  evaluate({
+    files,
+    compared: overrides.compared ?? compared,
+    pull: {
+      number: '7',
+      state: overrides.state ?? 'open',
+      body,
+      mergeBase: overrides.mergeBase ?? 'abc1234',
+    },
+    baselineRunUrl: overrides.baselineRunUrl ?? null,
+  });
 
 describe('parseRegFiles + classifyScreenshots', () => {
   test('rebuilds the reg result from the workspace listing', () => {
@@ -81,7 +99,7 @@ describe('evaluate', () => {
   const files = parseRegFiles(listing);
 
   test('fails when a changed or deleted image is not declared, with a block to paste', () => {
-    const report = evaluate({ files, body: 'Closes #1', baseline });
+    const report = run({ files, body: 'Closes #1' });
     expect(report.ok).toBe(false);
     expect(report.title).toBe(
       '2 screenshot change(s) not declared in the PR body',
@@ -102,7 +120,7 @@ describe('evaluate', () => {
       '- `v10/Button/Primary.png`: label changed',
       '- `v10/Header/Gone.png`: story removed',
     ].join('\n');
-    const report = evaluate({ files, body, baseline });
+    const report = run({ files, body });
     expect(report.ok).toBe(true);
     expect(report.markdown).toContain('- `v10/Header/New.png`');
   });
@@ -111,7 +129,7 @@ describe('evaluate', () => {
     const unchanged = parseRegFiles(
       '1_actual/a.png\n2_expected/a.png\n1_actual/b.png\n',
     );
-    expect(evaluate({ files: unchanged, body: '', baseline }).ok).toBe(true);
+    expect(run({ files: unchanged, body: '' }).ok).toBe(true);
   });
 
   test('fails when a declared image did not change, naming why', () => {
@@ -123,7 +141,7 @@ describe('evaluate', () => {
       '- `v10/Header/New.png`: new story',
       '- `v10/Typo.png`: typo',
     ].join('\n');
-    const report = evaluate({ files, body, baseline });
+    const report = run({ files, body });
     expect(report.ok).toBe(false);
     expect(report.markdown).toContain(
       [
@@ -141,20 +159,50 @@ describe('evaluate', () => {
       '- `v10/Header/Gone.png`: story removed',
       '- `v10/Button/Secondary.png`',
     ].join('\n');
-    expect(evaluate({ files, body, baseline }).ok).toBe(false);
+    expect(run({ files, body }).ok).toBe(false);
   });
 
   test('fails when the base had no screenshots, with the rerun instruction', () => {
     const missing = parseRegFiles('1_actual/a.png\n1_actual/b.png\n');
     const body = '## Screenshot changes\n- `a.png`: x';
-    const report = evaluate({
-      files: missing,
-      body,
-      baseline: { sha: 'abc1234', runUrl: 'https://example.com/run/1' },
-    });
+    const report = run(
+      { files: missing, body },
+      { baselineRunUrl: 'https://example.com/run/1' },
+    );
     expect(report.ok).toBe(false);
     expect(report.markdown).toContain(
-      'Rerun CI for `abc1234` on main (https://example.com/run/1) to regenerate it',
+      'Rerun CI for `abc1234` on main (https://example.com/run/1) to regenerate it.',
     );
+    expect(report.markdown).toContain('push to this PR');
+  });
+
+  const declared = [
+    '## Screenshot changes',
+    '- `v10/Button/Primary.png`: label changed',
+    '- `v10/Header/Gone.png`: story removed',
+  ].join('\n');
+
+  test('fails when CI compared for another PR or another base', () => {
+    expect(run({ files, body: declared }).ok).toBe(true);
+    const otherPr = run(
+      { files, body: declared },
+      { compared: { pr: '8', base: 'abc1234' } },
+    );
+    expect(otherPr.ok).toBe(false);
+    expect(otherPr.title).toBe('CI compared the screenshots with another base');
+    expect(run({ files, body: declared }, { mergeBase: 'def5678' }).ok).toBe(
+      false,
+    );
+  });
+
+  test('fails when the pull request is not open', () => {
+    expect(run({ files, body: declared }, { state: 'closed' }).ok).toBe(false);
+  });
+});
+
+describe('parseRegTarget', () => {
+  test('reads the PR and the merge base', () => {
+    expect(parseRegTarget('pr=7\nbase=abc1234\n')).toEqual(compared);
+    expect(parseRegTarget('')).toEqual({ pr: '', base: '' });
   });
 });

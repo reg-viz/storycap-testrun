@@ -5,59 +5,41 @@ on:
     # edited: the screenshot declaration lives in the PR body.
     types: [opened, synchronize, reopened, auto_merge_enabled, edited]
 
-permissions: {}
+permissions:
+  checks: read # poll check runs on the PR head
+  pull-requests: read # read the PR head SHA and the body that holds the declaration
+  actions: read # exclude this workflow's own runs; find the CI run of the head and download reg-files
+  contents: read # checkout and the compare API for the merge base
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # Lives in this workflow rather than its own: the gate counts the check runs
-  # of every workflow run on the head, so a failure left by an earlier run of
-  # another workflow would stay red after the body is fixed. The gate skips
-  # this workflow's own runs, and branch protection reads the latest one.
-  screenshots:
-    name: Screenshot changes
+  gate:
+    name: automerge-gate/all-passed
     runs-on: ubuntu-latest
-    # Waits for CI (test, including a cold Playwright install, then vrt).
-    timeout-minutes: 20
-    permissions:
-      actions: read # find the CI run of the head and download reg-files
-      contents: read # checkout and the compare API for the merge base
-      pull-requests: read # read the PR body that holds the declaration
+    # The screenshot check waits up to WAIT_MINUTES for CI (test, including a
+    # cold Playwright install, then vrt); the aggregator then polls what is
+    # left, and must not fail on its own timeout.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
-      - run: node scripts/check-screenshot-changes.js
+      # A step of the gate rather than a job of its own: the gate counts the
+      # check runs of every workflow run on the head, so a failure left by an
+      # earlier run would stay red after the body is fixed, and a job the gate
+      # waited on would leave the previous run's success as the latest
+      # required check until it finished.
+      - name: Screenshot changes
+        run: node scripts/check-screenshot-changes.js
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           WAIT_MINUTES: '17'
-
-  gate:
-    name: automerge-gate/all-passed
-    needs: screenshots
-    # always(), not !cancelled(): a cancelled run must not leave the required
-    # check skipped, which branch protection treats as passing.
-    if: always()
-    runs-on: ubuntu-latest
-    # Must exceed the slowest CI chain still running once Screenshot changes
-    # has finished, so the aggregator does not fail on its own timeout.
-    timeout-minutes: 20
-    permissions:
-      checks: read # poll check runs on the PR head
-      pull-requests: read # read the PR head SHA
-      actions: read # exclude this workflow's own runs
-    steps:
-      - if: needs.screenshots.result != 'success'
-        run: |
-          echo "::error::Screenshot changes ended with ${NEEDS_RESULT}"
-          exit 1
-        env:
-          NEEDS_RESULT: ${{ needs.screenshots.result }}
 
       - uses: pkgdeps/automerge-gate@v5.0.1
         with:
