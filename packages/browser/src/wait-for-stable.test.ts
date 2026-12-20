@@ -81,9 +81,18 @@ describe('trackScroll', () => {
     vi.useRealTimers();
   });
 
-  test('returns at once when nothing scrolled', async () => {
+  test('returns after the quiet period when nothing scrolled', async () => {
+    vi.useFakeTimers();
     const tracker = trackScroll();
-    await expect(tracker.settled()).resolves.toBeUndefined();
+    let settled = false;
+    void tracker.settled({ quietPeriod: 100 }).then(() => {
+      settled = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(80);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(30);
+    expect(settled).toBe(true);
     tracker.dispose();
   });
 
@@ -133,11 +142,16 @@ describe('trackScroll', () => {
   test('stops listening after dispose', async () => {
     vi.useFakeTimers();
     const tracker = trackScroll();
+    let settled = false;
+    void tracker.settled({ quietPeriod: 100 }).then(() => {
+      settled = true;
+    });
+    await vi.advanceTimersByTimeAsync(60);
     tracker.dispose();
     document.dispatchEvent(new Event('scroll'));
-    await expect(
-      tracker.settled({ quietPeriod: 100 }),
-    ).resolves.toBeUndefined();
+
+    await vi.advanceTimersByTimeAsync(50);
+    expect(settled).toBe(true);
   });
 
   test('rejects when aborted while waiting', async () => {

@@ -154,7 +154,9 @@ export const trackScroll = (
   settled: (options?: ScrollSettleOptions) => Promise<void>;
   dispose: () => void;
 } => {
-  let lastScrollAt = -Infinity;
+  // Starts at the time of listening: a scroll in flight dispatches its first
+  // event on the next frame, which a wait that ends in the same task misses.
+  let lastScrollAt = performance.now();
   const onScroll = () => {
     lastScrollAt = performance.now();
   };
