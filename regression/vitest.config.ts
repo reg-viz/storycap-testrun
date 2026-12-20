@@ -6,6 +6,7 @@ import type { UserConfig } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { createRegressionCommands } from './src/commands.js';
 import { outputFile, VIEWPORT } from './src/expectations.js';
+import { DIAGNOSTICS_DIR } from './src/warnings.js';
 
 type ProjectOptions = {
   name: string;
@@ -34,6 +35,7 @@ const project = ({
       storycap({
         viewport: VIEWPORT,
         output: { dir: outputDir, file: outputFile },
+        diagnostics: { dir: DIAGNOSTICS_DIR },
       }),
     ],
     test: {
