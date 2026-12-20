@@ -43,6 +43,28 @@ export const ShrinkingHeader: Fixture = {
   parameters: { screenshot: { fullPage: true }, regression: { native: true } },
 };
 
+// #496: a back-to-top button rendered once scrolled, a task after the
+// scroll event as a React state update renders it
+export const BackToTop: Fixture = {
+  render: () => `<div>${sections}</div>`,
+  play: ({ canvasElement }) => {
+    const page = find(canvasElement, 'div');
+    onScroll(() => {
+      const show = window.scrollY > 300;
+      setTimeout(() => {
+        page.querySelector('button')?.remove();
+        if (show) {
+          page.insertAdjacentHTML(
+            'beforeend',
+            '<button style="position:fixed;right:24px;bottom:24px;padding:12px 20px;background:#cc0000;color:#fff">Back to top</button>',
+          );
+        }
+      });
+    });
+  },
+  parameters: { screenshot: { fullPage: true }, regression: { native: true } },
+};
+
 // #496: a header in the flow that a scroll listener makes fixed once scrolled
 export const HeaderTurnsFixed: Fixture = {
   render: () => `
