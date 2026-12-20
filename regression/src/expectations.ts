@@ -29,6 +29,13 @@ export type RegressionExpectations = {
    */
   native?: boolean;
   /**
+   * Hovers the first element this selector matches with the real mouse before
+   * each capture, since a story's own play function cannot import
+   * `vitest/browser` and still be built for the native screenshot. A story
+   * with this key cannot be `native`.
+   */
+  hover?: string;
+  /**
    * Where the window must be scrolled to, in CSS pixels, once
    * `screenshot()` resolved
    */

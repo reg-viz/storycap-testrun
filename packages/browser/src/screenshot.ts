@@ -18,6 +18,7 @@ import { createMaskingHook } from './hooks/masking';
 import { createRemovalHook } from './hooks/removal';
 import { withStoryLayout } from './layout';
 import type { BrowserScreenshotOptions } from './options';
+import { getPointer, trackPointer } from './pointer';
 import { readRepeatSettings, repeatScreenshot } from './repeat';
 import type {
   AbortScreenshotParams,
@@ -62,6 +63,10 @@ import {
   waitForLoadingResources,
   waitForStable,
 } from './wait-for-stable';
+
+// At import, from the setup file, since a play function hovers before the
+// first capture.
+trackPointer(window);
 
 // At import, from the setup file, rather than when records are found on at
 // the first capture: by then the first story of the file has rendered, and
@@ -471,6 +476,7 @@ export const createBrowserScreenshotAdapter = ({
       signal?.addEventListener('abort', stop, { once: true });
       const take = commands.__storycap_takeScreenshot(filepath, {
         fullPage: options.fullPage,
+        pointer: getPointer(),
         omitBackground: options.omitBackground,
         scale: options.scale,
         type: options.type,

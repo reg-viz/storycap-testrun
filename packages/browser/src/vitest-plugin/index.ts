@@ -35,12 +35,19 @@ import type {
   Vitest,
 } from 'vitest/node';
 import type { BrowserScreenshotContext } from '../context';
+import type { Pointer } from '../pointer';
 import {
   applyPinnedInsets,
   computeChunkInsets,
   restorePinnedElements,
   setupPinnedElements,
 } from './pinned';
+import {
+  findHoveredPoint,
+  forgetHoveredElements,
+  noteHoveredElements,
+  pointerInChunk,
+} from './pointer';
 import { prepareScroll, restoreScroll } from './scroll';
 
 // Module scope, so a story captured by several projects (one plugin instance
@@ -163,6 +170,11 @@ export type TakeScreenshotParams = [
   filepath: string,
   options: {
     fullPage?: boolean;
+    /**
+     * Where the mouse is in the story's window, for a full-page capture to
+     * hold it over the same point of the page while it scrolls
+     */
+    pointer?: Pointer | null;
     omitBackground?: boolean;
     scale?: 'css' | 'device';
     type?: ScreenshotImageType;
@@ -852,6 +864,20 @@ const clamp = (value: number, min: number, max: number): number =>
   Math.min(Math.max(value, min), max);
 
 /**
+ * Moves the real mouse to `pointer`, a position in the story's window, or off
+ * the page when it is `null`
+ */
+const movePointer = async (
+  page: BrowserCommandContext['page'],
+  iframeBox: Rect,
+  { pointer }: { pointer: Pointer | null },
+): Promise<void> => {
+  await (pointer == null
+    ? page.mouse.move(-1, -1)
+    : page.mouse.move(iframeBox.x + pointer.x, iframeBox.y + pointer.y));
+};
+
+/**
  * Captures a full-page screenshot by scrolling through the iframe and stitching
  * viewport-sized clips using the browser's Canvas API. Content wider than the
  * viewport is covered by scrolling horizontally as well, tiling row by row.
@@ -875,7 +901,11 @@ async function captureFullPage(
 
   const token = crypto.randomUUID();
   const { background } = await prepareScroll(context.iframe, token);
+  const { pointer } = options;
   try {
+    if (pointer != null) {
+      await noteHoveredElements(context.iframe, { pointer, token });
+    }
     // Elements pinned to the viewport would otherwise be painted into every
     // chunk and appear once per chunk in the stitched image. They are held
     // where the screen the story left shows them, as Playwright's own
@@ -965,6 +995,16 @@ async function captureFullPage(
             );
           }
 
+          if (pointer != null) {
+            // Where the mouse was over, or where it can hover the same
+            // elements; off the page when the chunk shows none of them.
+            await movePointer(context.page, iframeBox, {
+              pointer:
+                pointerInChunk({ pointer, start, reached, viewport }) ??
+                (await findHoveredPoint(context.iframe, { token, viewport })),
+            });
+          }
+
           const chunkBuf = await context.page.screenshot({
             clip: {
               x: iframeBox.x + (part.x - visible.x),
@@ -994,7 +1034,29 @@ async function captureFullPage(
       await restorePinnedElements(context.iframe, token);
     }
   } finally {
-    await restoreScroll(context.iframe, token);
+    try {
+      await restoreScroll(context.iframe, token);
+    } finally {
+      // A capture the test gave up on leaves the mouse to `screenshot()`,
+      // which moves it off the page before the next story renders; putting it
+      // back later would hover that story's elements.
+      if (pointer != null && !signal.aborted) {
+        // Back over what it hovered, as the story left it; a failed move must
+        // not hide why the capture failed.
+        await context.page
+          .locator('iframe[data-vitest]')
+          .boundingBox()
+          .then((iframeBox) =>
+            iframeBox == null
+              ? undefined
+              : movePointer(context.page, iframeBox, { pointer }),
+          )
+          .catch(() => {});
+      }
+      if (pointer != null) {
+        await forgetHoveredElements(context.iframe, token).catch(() => {});
+      }
+    }
   }
   signal.throwIfAborted();
 

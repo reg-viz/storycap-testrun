@@ -6,6 +6,7 @@ import type { createAnimationsHook } from './hooks/animation';
 import type { createMaskingHook } from './hooks/masking';
 import type { createRemovalHook } from './hooks/removal';
 import type { BrowserScreenshotHook } from './hooks/types';
+import { getPointer, type trackPointer } from './pointer';
 import {
   createBrowserScreenshotAdapter,
   getStorybookViewport,
@@ -100,6 +101,11 @@ vi.mock('./hooks/masking', () => ({
   createMaskingHook: vi
     .fn<typeof createMaskingHook>()
     .mockReturnValue({ setup: vi.fn<SetupHook>() }),
+}));
+
+vi.mock('./pointer', () => ({
+  trackPointer: vi.fn<typeof trackPointer>(),
+  getPointer: vi.fn<typeof getPointer>().mockReturnValue(null),
 }));
 
 vi.mock('./wait-for-stable', () => ({
@@ -671,12 +677,32 @@ describe('createBrowserScreenshotAdapter', () => {
 
     expect(commands.__storycap_takeScreenshot).toHaveBeenCalledWith(filepath, {
       fullPage: true,
+      pointer: null,
       omitBackground: false,
       scale: 'device',
       type: 'png',
       viewport: null,
     });
     expect(result).toBe('base64-screenshot-data');
+  });
+
+  test('should pass where the mouse is to the take command', async () => {
+    const { commands } = await import('vitest/browser');
+    const adapter = createBrowserScreenshotAdapter();
+    vi.mocked(getPointer).mockReturnValueOnce({ x: 640, y: 420 });
+
+    await adapter.takeScreenshot(mockPage, '/test/screenshot.png', {
+      fullPage: true,
+      omitBackground: false,
+      scale: 'device',
+      type: 'png',
+      viewport: null,
+    });
+
+    expect(commands.__storycap_takeScreenshot).toHaveBeenLastCalledWith(
+      '/test/screenshot.png',
+      expect.objectContaining({ pointer: { x: 640, y: 420 } }),
+    );
   });
 
   test('should take JPEG screenshot via browser command', async () => {
@@ -695,6 +721,7 @@ describe('createBrowserScreenshotAdapter', () => {
 
     expect(commands.__storycap_takeScreenshot).toHaveBeenCalledWith(filepath, {
       fullPage: false,
+      pointer: null,
       omitBackground: true,
       scale: 'css',
       type: 'jpeg',
@@ -733,6 +760,7 @@ describe('createBrowserScreenshotAdapter', () => {
       '/test/screenshot.png',
       {
         fullPage: true,
+        pointer: null,
         omitBackground: false,
         scale: 'device',
         type: 'png',
