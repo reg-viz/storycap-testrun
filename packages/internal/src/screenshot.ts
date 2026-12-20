@@ -96,7 +96,9 @@ export type ScreenshotRetakeOptions = {
 };
 
 /**
- * Configuration for waiting on in-flight requests before screenshot capture (Chromium only)
+ * Configuration for waiting on in-flight requests before screenshot capture.
+ * The request wait is Chromium only; `enabled` and `timeout` also govern the
+ * check for images and fonts still loading, which runs in every browser.
  */
 export type ScreenshotNetworkOptions = {
   enabled?: boolean;

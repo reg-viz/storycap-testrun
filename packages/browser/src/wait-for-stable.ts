@@ -104,8 +104,8 @@ const getLoadingFonts = (): string[] =>
 
 /**
  * Waits up to `timeout` ms for the images and web fonts in the page that are
- * still loading, and returns the ones still loading after it. Chromium only,
- * like the wait for in-flight requests.
+ * still loading, and returns the ones still loading after it. It reads the
+ * DOM, so it runs in every browser, unlike the wait for in-flight requests.
  */
 export const waitForLoadingResources = async ({
   timeout,
@@ -114,9 +114,6 @@ export const waitForLoadingResources = async ({
   timeout: number;
   signal?: AbortSignal | undefined;
 }): Promise<string[]> => {
-  if (server.browser !== 'chromium') {
-    return [];
-  }
   const deadline = performance.now() + timeout;
   for (;;) {
     signal?.throwIfAborted();

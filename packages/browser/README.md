@@ -67,7 +67,7 @@ This makes it ideal for teams who need more than basic screenshots - providing t
 
 - **Metrics monitoring and the wait for in-flight requests limited to Chromium browsers**
   - Full stability checks work only with Chromium-based browsers (Chrome, Edge, etc.)
-  - **Fallback**: Other browsers use hash verification only (still effective, but slower)
+  - **Fallback**: Other browsers use hash verification only (still effective, but slower), together with the wait for `<img>` elements and web fonts still loading, which reads the page and runs in every browser
 - **Browser environment constraints**
   - Limited to capabilities available in browser context.
 - **Incompatible with `browser.ui`**
@@ -75,7 +75,7 @@ This makes it ideal for teams who need more than basic screenshots - providing t
 - **Incompatible with `sequence.concurrent`**
   - The stories of one file render into one shared page, so concurrent tests would all capture whichever story rendered last. `screenshot()` fails a test that runs concurrently instead. Leave `sequence.concurrent` off for the project that runs the stories (Vitest 4 reads it only from the root config) and do not pass `--sequence.concurrent`.
 - **Only Chromium is exercised**
-  - The examples and CI run Chromium. Firefox and WebKit should work through the hash-verification fallback, but are not verified.
+  - The examples and CI run Chromium. Firefox and WebKit should work through the hash-verification fallback and the wait for images and fonts, but are not verified in CI.
 
 ## Installation
 
@@ -457,7 +457,7 @@ When set to `true`, the capture waits for requests that are still in flight, see
 
 Requests are tracked from the start of each capture, after the story has rendered, so a request the story started before that is not seen. Images in the page that are still loading are waited for anyway, except `loading="lazy"` ones, and so are web fonts still loading; a CSS background image or a fetch that started before the capture is not. Before the screenshot (after [`delay`](#delay), before the preCapture hooks), images and web fonts still loading are waited for again, within what is left of the timeout and of [`flakiness.timeout`](#flakinesstimeout), so that an element that mounts after the wait has ended, like one shown by a timer, is not captured with its image missing or its text in the fallback font. Content that appears only after the screenshot is taken is not waited for; use the [`delay`](#delay) parameter for it.
 
-Works only in Chromium. In other browsers it is skipped without a warning.
+The wait for requests works only in Chromium; in other browsers it is skipped without a warning. The check for `<img>` elements and web fonts still loading, before the screenshot, reads the page and runs in every browser: in Firefox and WebKit it is the only wait for them, and it holds the capture for at most [`flakiness.network.timeout`](#flakinessnetworktimeout).
 
 ### `flakiness.network.quietPeriod`
 
@@ -862,7 +862,7 @@ The same wait also works in the `preCapture` or `setup` of a [hook](#hooks) pass
 
 ### Images and fonts
 
-Images in the page (except `loading="lazy"` ones) and web fonts that are still loading are waited for by default in Chromium, so they need no wait of your own. They are checked before the [`delay`](#delay) parameter and once more after it, right before the `preCapture` hooks (see [`flakiness.network.enabled`](#flakinessnetworkenabled)). An image that a timer adds to the page after that last check is not waited for: set `delay` long enough for the timer to add it, so that the last check sees the image and waits for it, or wait for the image to load in the play function, the setup file's `afterEach`, or a `setup` hook.
+Images in the page (except `loading="lazy"` ones) and web fonts that are still loading are waited for by default in every browser, so they need no wait of your own. In Chromium they are checked before the [`delay`](#delay) parameter and once more after it, right before the `preCapture` hooks; in other browsers, besides the wait for the page to load, only after it (see [`flakiness.network.enabled`](#flakinessnetworkenabled)). An image that a timer adds to the page after that last check is not waited for: set `delay` long enough for the timer to add it, so that the last check sees the image and waits for it, or wait for the image to load in the play function, the setup file's `afterEach`, or a `setup` hook.
 
 ## Hooks and customization
 
@@ -874,7 +874,7 @@ Images in the page (except `loading="lazy"` ones) and web fonts that are still l
 
 1. Resizes the page to the plugin's [`viewport`](#viewport) option, to the story's Storybook viewport with [`storybookViewport`](#storybookviewport), or to the story's [`viewport` parameter](#viewport-1). With the [`layout`](#layout) option, also lays the story out by its `layout` parameter.
 2. `setup`: the built-in hooks end CSS animations and remove the elements matching the `remove` parameter, then your hooks run in the order of `hooks`.
-3. Waits for the page to load and settle. In Chromium, it waits until the rendering metrics stop changing ([`flakiness.metrics`](#flakinessmetricsenabled)) and the requests in flight finish ([`flakiness.network`](#flakinessnetworkenabled)), both at the same time. Then it waits for the [`delay`](#delay) parameter, and then, in Chromium with `flakiness.network.enabled`, for the `<img>` elements and web fonts still loading, within what is left of [`flakiness.network.timeout`](#flakinessnetworktimeout). The story fails if the page has not settled within [`flakiness.timeout`](#flakinesstimeout).
+3. Waits for the page to load and settle. In Chromium, it waits until the rendering metrics stop changing ([`flakiness.metrics`](#flakinessmetricsenabled)) and the requests in flight finish ([`flakiness.network`](#flakinessnetworkenabled)), both at the same time. Then it waits for the [`delay`](#delay) parameter, and then, with `flakiness.network.enabled` (in every browser), for the `<img>` elements and web fonts still loading, within what is left of [`flakiness.network.timeout`](#flakinessnetworktimeout). The story fails if the page has not settled within [`flakiness.timeout`](#flakinesstimeout).
 4. `preCapture`: the built-in hook removes the `remove` elements again, your hooks run, and then the built-in hook places the [`mask`](#mask) boxes. Then the page is read, without changing it, for the [`emptyRender` and `unloadedResource` checks](#checks), for up to 1 s.
 5. Takes the screenshot, and takes it again until two consecutive images match ([`flakiness.retake`](#flakinessretakeenabled)). When it took a retake, two images that differed are compared in the page for the [`flakyCapture` check](#checks), for up to about 1.5 s and only within the time left before the test's timeout.
 6. `postCapture`: the built-in hooks take the mask boxes and the animation style off the page, then your hooks run with the path of the saved image.
@@ -1045,7 +1045,7 @@ To confirm a fix of an `unmatchedSelector` or `misspelledKey` warning, run the s
 What the checks of a capture that looks wrong look at, all read right before the first take and reported only once the capture has passed:
 
 - `emptyRender` reads the DOM: nothing is visible when every element and text has no size, is hidden (`display: none`, `visibility: hidden`, `opacity: 0`, clipped by an ancestor without width or height, or outside the page to the top or left), or paints nothing (no text, image, `svg`, `canvas`, form control, background, border, outline, shadow or `::before`/`::after` content). Content in a portal counts, and so does a custom element or a shadow host with a size, since a closed shadow root cannot be read. The warning names the element the story renders into and how many elements it holds.
-- `unloadedResource` lists the `<img>` elements that failed to load and the web fonts that failed, in any browser, and the images and fonts still loading, in Chromium only: those left after [`flakiness.network.timeout`](#flakinessnetworktimeout), or, with [`flakiness.network.enabled`](#flakinessnetworkenabled) off, those loading at the capture. A URL is shortened as in a capture record: on the page's own origin it is shown as its path, and its query keeps the names of its parameters but not their values (`/photo.png?token=…`). A CSS background image is not checked.
+- `unloadedResource` lists the `<img>` elements that failed to load and the web fonts that failed, and the images and fonts still loading: those left after [`flakiness.network.timeout`](#flakinessnetworktimeout), or, with [`flakiness.network.enabled`](#flakinessnetworkenabled) off, those loading at the capture. A URL is shortened as in a capture record: on the page's own origin it is shown as its path, and its query keeps the names of its parameters but not their values (`/photo.png?token=…`). A CSS background image is not checked.
 - `flakyCapture` compares the two captures that differed on a canvas in the page, as for a [failed capture](#when-a-capture-fails), and lists the regions where they differ, in CSS pixels from the top left of the capture, with the element there. The comparison is left out when too little of the test runner's timeout is left for it.
 
 ### Acting on a failed capture
