@@ -1402,8 +1402,6 @@ const createTakeScreenshot =
             break;
           } catch (error) {
             if (!(error instanceof PageShrankError)) throw error;
-            // A page measured small enough after a cut-off take would
-            // otherwise be taken below without another check.
             controller.signal.throwIfAborted();
             if (attempt === FULL_PAGE_ATTEMPTS) {
               throw new Error(
@@ -1415,6 +1413,9 @@ const createTakeScreenshot =
           }
         }
         if (buffer == null) {
+          // A take cut off while the page was measured, here after it got
+          // small enough to fit the viewport, must not take the next story.
+          controller.signal.throwIfAborted();
           const screenshotOptions: Parameters<
             ReturnType<typeof context.iframe.locator>['screenshot']
           >[0] = {
