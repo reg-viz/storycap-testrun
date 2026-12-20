@@ -1255,6 +1255,9 @@ describe('__storycap_takeScreenshot full page', () => {
       const restored: string[] = [];
       const locator = () => ({
         evaluate: async (fn: unknown, arg?: any) => {
+          if (arg == null && String(fn).includes('-far')) {
+            return { min: { x: 0, y: 0 }, max: { x: 0, y: 400 } };
+          }
           if (arg == null) return { width: 100, height: 500 };
           if (arg.vw != null) return { start: { x: 0, y: 0 }, facts: [] };
           if (typeof arg === 'string') {
@@ -1322,6 +1325,9 @@ describe('__storycap_abortScreenshot', () => {
       });
       const locator = () => ({
         evaluate: async (fn: unknown, arg?: any) => {
+          if (arg == null && String(fn).includes('-far')) {
+            return { min: { x: 0, y: 0 }, max: { x: 0, y: 400 } };
+          }
           if (arg == null) return { width: 100, height: 500 };
           if (arg.vw != null) return { start: { x: 0, y: 0 }, facts: [] };
           if (typeof arg === 'string') {

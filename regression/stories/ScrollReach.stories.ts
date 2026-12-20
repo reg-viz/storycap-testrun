@@ -181,3 +181,15 @@ export const ScrollListenerAfterCapture: Fixture = {
   },
   parameters: { regression: { native: true, scroll: { x: 0, y: 0 } } },
 };
+
+// #503: a sticky bar at the end of the page whose content overflows it
+// extends the page until the capture holds the bar in place, after which the
+// window scrolls 20px less
+export const StickyOverflowAtEnd: Fixture = {
+  render: () => `
+    <div style="height:1480px;${STRIPES}"></div>
+    <div style="position:sticky;bottom:0;height:40px;background:#aaffff">
+      <div style="width:50%;height:60px;background:#c0392b"></div>
+    </div>`,
+  parameters: { regression: { native: true } },
+};

@@ -41,7 +41,7 @@ import {
   restorePinnedElements,
   setupPinnedElements,
 } from './pinned';
-import { prepareScroll, restoreScroll } from './scroll';
+import { measureScrollRange, prepareScroll, restoreScroll } from './scroll';
 
 // Module scope, so a story captured by several projects (one plugin instance
 // each) or in several test files warns once.
@@ -874,7 +874,8 @@ async function captureFullPage(
   const columns = Math.ceil(scrollSize.width / viewport.width);
 
   const token = crypto.randomUUID();
-  const { range, background } = await prepareScroll(context.iframe, token);
+  const prepared = await prepareScroll(context.iframe, token);
+  const { background } = prepared;
   try {
     // Elements pinned to the viewport would otherwise be painted into every
     // chunk and appear once per chunk in the stitched image. They are held
@@ -882,9 +883,13 @@ async function captureFullPage(
     // full-page screenshot does.
     const { start, facts } = await setupPinnedElements(context.iframe, {
       viewport,
-      range,
+      range: prepared.range,
       token,
     });
+    // Holding a sticky element in place moves the overflow it draws, which
+    // can change how far the window scrolls: a `bottom: 0` bar whose text
+    // overflows it at the end of the page no longer extends the page.
+    const range = await measureScrollRange(context.iframe);
 
     try {
       for (

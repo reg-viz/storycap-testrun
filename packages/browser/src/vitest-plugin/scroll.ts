@@ -13,6 +13,10 @@ export type ScrollRange = {
 };
 
 export type PreparedScroll = {
+  /**
+   * How far the window scrolls before pinned elements are held, which can
+   * change it; `measureScrollRange` measures it again after.
+   */
   range: ScrollRange;
   /**
    * The background color the browser paints beyond the end of the page: the
@@ -100,6 +104,23 @@ export const prepareScroll = async (
 
     return { range: { min, max }, background };
   }, token);
+
+/**
+ * Measures how far the window can scroll now, and scrolls it back.
+ */
+export const measureScrollRange = async (frame: Frame): Promise<ScrollRange> =>
+  frame.locator('body').evaluate((body): ScrollRange => {
+    const view = body.ownerDocument.defaultView;
+    if (view == null) return { min: { x: 0, y: 0 }, max: { x: 0, y: 0 } };
+    const start = { x: view.scrollX, y: view.scrollY };
+    const far = 1e7;
+    view.scrollTo({ left: -far, top: -far, behavior: 'instant' });
+    const min = { x: view.scrollX, y: view.scrollY };
+    view.scrollTo({ left: far, top: far, behavior: 'instant' });
+    const max = { x: view.scrollX, y: view.scrollY };
+    view.scrollTo({ left: start.x, top: start.y, behavior: 'instant' });
+    return { min, max };
+  });
 
 /**
  * Gives scroll events back to the page and its scroll snapping, unless a
