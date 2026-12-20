@@ -87,14 +87,33 @@ export const parseDeclaration = (body) => {
   /** @type {string[]} */
   const errors = [];
   let inSection = false;
-  let inFence = false;
-  const lines = body.replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/);
-  for (const line of lines) {
-    if (/^\s{0,3}(```|~~~)/.test(line)) {
-      inFence = !inFence;
+  /** @type {string | null} the opening fence while inside a code block */
+  let fence = null;
+  let inComment = false;
+  // Line by line as GitHub renders them: a comment block runs from a line
+  // starting with `<!--` to the line holding `-->` (or the end), and a fence
+  // closes only on the same character repeated at least as often. Removing
+  // every `<!--...-->` span instead would also cut from a `<!--` in code.
+  for (const line of body.split(/\r?\n/)) {
+    if (inComment) {
+      inComment = !line.includes('-->');
       continue;
     }
-    if (inFence) continue;
+    const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence !== null) {
+      if (marker?.[0] === fence[0] && marker.length >= fence.length) {
+        fence = null;
+      }
+      continue;
+    }
+    if (marker !== undefined) {
+      fence = marker;
+      continue;
+    }
+    if (/^\s{0,3}<!--/.test(line)) {
+      inComment = !line.slice(line.indexOf('<!--') + 4).includes('-->');
+      continue;
+    }
     const heading = /^\s{0,3}#{1,6}\s+(.*?)[\s#]*$/.exec(line);
     if (heading) {
       inSection =
