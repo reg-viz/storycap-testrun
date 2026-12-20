@@ -8,6 +8,7 @@ import path from 'node:path';
  */
 export const WARNING_FREE_FILES: readonly string[] = [
   'stories/PinnedAnchor.stories.ts',
+  'stories/PinnedScrollState.stories.ts',
 ];
 
 /**

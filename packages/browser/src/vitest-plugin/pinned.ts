@@ -13,8 +13,8 @@ export type Edges = {
 };
 
 /**
- * What a single viewport-pinned (`position: fixed`) element needs to be held
- * at the place it has when the capture starts.
+ * What a single viewport-pinned element, `position: fixed` or a sticky one that
+ * stays sticky, needs to be held at the place it has when the capture starts.
  */
 export type PinnedFact = {
   /** Position in the browser-side element list, used to address it per chunk. */
@@ -32,6 +32,11 @@ export type PinnedFact = {
    * scroll offsets are px of the viewport.
    */
   zoom: number;
+  /**
+   * A sticky element, which keeps its insets: an axis with neither inset set
+   * is left alone, since writing one would make the element sticky there.
+   */
+  sticky?: true;
 };
 
 /**
@@ -60,7 +65,7 @@ export type PinnedElements = {
   start: Offset;
   facts: PinnedFact[];
   /**
-   * How far the window scrolls with the sticky elements held. Held, a sticky
+   * How far the window scrolls with the sticky elements held in place. Held, a sticky
    * element no longer draws its overflow where it would be stuck at the end
    * of the page. Scrolling there while it is still sticky would extend the
    * page by that overflow, and Firefox and WebKit keep that size afterwards.
@@ -121,15 +126,23 @@ export const computeChunkInsets = (
   fact: PinnedFact,
   { start, reached }: { start: Offset; reached: Offset },
 ): ChunkInsets => {
-  const vertical = shiftAxis(
+  const axis = (
+    used: { lead: number; trail: number },
+    auto: { lead: boolean; trail: boolean } | null,
+    delta: number,
+  ) =>
+    fact.sticky === true && auto?.lead === true && auto.trail
+      ? { lead: null, trail: null }
+      : shiftAxis(used, auto, delta / fact.zoom);
+  const vertical = axis(
     { lead: fact.used.top, trail: fact.used.bottom },
     fact.auto == null ? null : { lead: fact.auto.top, trail: fact.auto.bottom },
-    (reached.y - start.y) / fact.zoom,
+    reached.y - start.y,
   );
-  const horizontal = shiftAxis(
+  const horizontal = axis(
     { lead: fact.used.left, trail: fact.used.right },
     fact.auto == null ? null : { lead: fact.auto.left, trail: fact.auto.right },
-    (reached.x - start.x) / fact.zoom,
+    reached.x - start.x,
   );
   return {
     index: fact.index,
@@ -151,6 +164,13 @@ export const computeChunkInsets = (
  * it, and its slot in the flow stays empty. Only elements whose scroll port is
  * the document are touched, so a sticky table header inside its own scroll
  * container keeps behaving normally.
+ *
+ * A sticky element that is a scroll-state container (`container-type:
+ * scroll-state`) is the exception: `position: relative` matches no
+ * `scroll-state(stuck: …)` query, so it stays sticky and its insets move with
+ * each chunk like a fixed element's, which keeps it stuck, or not, exactly as
+ * on the screen the story left. One under an ancestor (or itself) with
+ * `transform`, `filter` or the like is turned into `relative` as above.
  *
  * Fixed elements are probed by scrolling: one whose rect does not move with the
  * viewport — `position: fixed` under a `transform`, `filter` or `contain: paint`
@@ -239,7 +259,17 @@ export const setupPinnedElements = async (
         return false;
       };
 
+      // A sticky element that is a scroll-state container has descendants
+      // styled by whether it is stuck, and only a sticky box matches that.
+      const isScrollStateContainer = (el: Element): boolean =>
+        view
+          .getComputedStyle(el)
+          .getPropertyValue('container-type')
+          .split(/\s+/)
+          .includes('scroll-state');
+
       const sticky: HTMLElement[] = [];
+      const keptSticky: HTMLElement[] = [];
       const fixed: HTMLElement[] = [];
       const pseudos: { el: HTMLElement; pseudo: string }[] = [];
       const inTopLayer = (el: Element): boolean =>
@@ -258,7 +288,16 @@ export const setupPinnedElements = async (
         const el = pending.pop() as HTMLElement;
         const style = view.getComputedStyle(el);
         if (style.position === 'sticky') {
-          if (!hasOwnScrollPort(el)) sticky.push(el);
+          if (hasOwnScrollPort(el)) {
+            // Left alone
+          } else if (
+            isScrollStateContainer(el) &&
+            !fixedPseudoIsContained(el)
+          ) {
+            keptSticky.push(el);
+          } else {
+            sticky.push(el);
+          }
         } else if (style.position === 'fixed') {
           fixed.push(el);
         }
@@ -285,7 +324,12 @@ export const setupPinnedElements = async (
         }
       }
       const state = view as unknown as { __storycapPinned?: unknown };
-      if (sticky.length === 0 && fixed.length === 0 && pseudos.length === 0) {
+      if (
+        sticky.length === 0 &&
+        keptSticky.length === 0 &&
+        fixed.length === 0 &&
+        pseudos.length === 0
+      ) {
         state.__storycapPinned = {
           token,
           start,
@@ -302,7 +346,7 @@ export const setupPinnedElements = async (
       // them back cannot overwrite what the story's own code rendered during
       // the capture (an element it hid, an opacity it changed).
       const written = ['position', 'top', 'right', 'bottom', 'left', 'inset'];
-      const candidates = [...sticky, ...fixed];
+      const candidates = [...sticky, ...keptSticky, ...fixed];
       const styles = candidates.map((el) => ({
         attribute: el.getAttribute('style'),
         written: written.map((property) => ({
@@ -402,18 +446,11 @@ export const setupPinnedElements = async (
         rule: CSSStyleRule | null;
       }[] = [];
       const collected: PinnedFact[] = [];
-      fixed.forEach((el, i) => {
-        const rect = base[i]!;
-        const after = probed[i]!;
-        // Neither axis could be probed, so nothing can duplicate either.
-        const movesWithViewport =
-          Math.abs(probe.y) >= 1
-            ? Math.abs(after.top - rect.top) < 0.5
-            : Math.abs(probe.x) >= 1
-              ? Math.abs(after.left - rect.left) < 0.5
-              : true;
-        if (!movesWithViewport) return;
-
+      // The insets of an element that a chunk moves, as they are at the start.
+      const factOf = (
+        el: HTMLElement,
+        rect: DOMRect,
+      ): Omit<PinnedFact, 'index'> => {
         const style = view.getComputedStyle(el);
         const map =
           typeof el.computedStyleMap === 'function'
@@ -422,9 +459,7 @@ export const setupPinnedElements = async (
         const isAuto = (property: string): boolean =>
           map?.get(property)?.toString() === 'auto';
         const zoom = zoomOf(el);
-
-        collected.push({
-          index: pinned.length,
+        return {
           used: {
             top: inset(style.top, rect.top / zoom),
             bottom: inset(style.bottom, (vh - rect.bottom) / zoom),
@@ -441,7 +476,33 @@ export const setupPinnedElements = async (
                   right: isAuto('right'),
                 },
           zoom,
+        };
+      };
+      // A kept sticky element keeps its position, and its insets move with
+      // the chunk like a fixed one's: the area it sticks within, the
+      // scrollport less its insets, stays where it is at the start, so the
+      // element is stuck in each chunk exactly when it is stuck there.
+      for (const el of keptSticky) {
+        collected.push({
+          index: pinned.length,
+          ...factOf(el, el.getBoundingClientRect()),
+          sticky: true,
         });
+        pinned.push({ el, pseudo: null, rule: null });
+      }
+      fixed.forEach((el, i) => {
+        const rect = base[i]!;
+        const after = probed[i]!;
+        // Neither axis could be probed, so nothing can duplicate either.
+        const movesWithViewport =
+          Math.abs(probe.y) >= 1
+            ? Math.abs(after.top - rect.top) < 0.5
+            : Math.abs(probe.x) >= 1
+              ? Math.abs(after.left - rect.left) < 0.5
+              : true;
+        if (!movesWithViewport) return;
+
+        collected.push({ index: pinned.length, ...factOf(el, rect) });
         pinned.push({ el, pseudo: null, rule: null });
       });
 
