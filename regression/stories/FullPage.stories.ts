@@ -2,8 +2,8 @@ import type { Meta } from '@storybook/html-vite';
 import { find, type Fixture } from '../src/story.js';
 
 // Full-page captures are compared with Playwright's own full-page
-// screenshot, which draws fixed and sticky elements where the first screen
-// shows them.
+// screenshot, which draws fixed and sticky elements where the screen shows
+// them; these stories leave the page at the top (see Scrolled.stories.ts).
 const meta: Meta = { title: 'FullPage' };
 
 export default meta;

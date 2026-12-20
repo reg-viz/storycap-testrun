@@ -14,12 +14,12 @@ export type Edges = {
 
 /**
  * What a single viewport-pinned (`position: fixed`) element needs to be held
- * at the place it has at scroll offset 0.
+ * at the place it has when the capture starts.
  */
 export type PinnedFact = {
   /** Position in the browser-side element list, used to address it per chunk. */
   index: number;
-  /** Used inset values in px, as the browser resolved them at scroll 0. */
+  /** Used inset values in px, as the browser resolved them. */
   used: Edges;
   /**
    * Whether each *computed* inset is `auto`. Only CSS Typed OM reports this:
@@ -41,6 +41,11 @@ export type PinnedElements = {
    * the elements of the next story.
    */
   token: string;
+  /**
+   * Where the story left the page scrolled. Pinned elements are held where
+   * this screen shows them, and the page is scrolled back here afterwards.
+   */
+  start: Offset;
   facts: PinnedFact[];
 };
 
@@ -54,8 +59,8 @@ export type ChunkInsets = {
 };
 
 /**
- * Shifts the insets of one axis by the scroll offset `delta`, so that the
- * element is painted where it is at scroll 0.
+ * Shifts the insets of one axis by `delta`, how far the chunk is scrolled
+ * past the start, so that the element is painted where it is at the start.
  *
  * Only the insets the author set move: an `auto` one stays `auto`, so the
  * element keeps the size it has on screen. Setting the opposite inset as well
@@ -84,27 +89,28 @@ const shiftAxis = (
 
 /**
  * Translates the scroll offset of one chunk into inline insets that hold the
- * element where it is at scroll 0.
+ * element where it is at the scroll offset the capture started from.
  *
  * This matches Playwright's own full-page screenshot of a page, which the node
- * package takes: the page is painted beyond the viewport, and a fixed element
- * stays where the first screen shows it. An element that overlaps only part of
- * a chunk is placed across the clip boundary, and each chunk paints its own
- * slice; a chunk it does not overlap paints none of it.
+ * package takes: the page is painted beyond the viewport without scrolling
+ * it, and a fixed element stays where the screen shows it, scrolled or not.
+ * An element that overlaps only part of a chunk is placed across the clip
+ * boundary, and each chunk paints its own slice; a chunk it does not overlap
+ * paints none of it.
  */
 export const computeChunkInsets = (
   fact: PinnedFact,
-  reached: Offset,
+  { start, reached }: { start: Offset; reached: Offset },
 ): ChunkInsets => {
   const vertical = shiftAxis(
     { lead: fact.used.top, trail: fact.used.bottom },
     fact.auto == null ? null : { lead: fact.auto.top, trail: fact.auto.bottom },
-    reached.y,
+    reached.y - start.y,
   );
   const horizontal = shiftAxis(
     { lead: fact.used.left, trail: fact.used.right },
     fact.auto == null ? null : { lead: fact.auto.left, trail: fact.auto.right },
-    reached.x,
+    reached.x - start.x,
   );
   return {
     index: fact.index,
@@ -116,15 +122,16 @@ export const computeChunkInsets = (
 };
 
 /**
- * Holds sticky elements where they are at scroll 0 and measures the fixed ones.
+ * Holds sticky elements where they are at the scroll offset the story left,
+ * and measures the fixed ones.
  *
- * A sticky element is measured at scroll 0, then turned into `position:
- * relative` offset to that same place, so it tiles across chunks like any
- * other content and is painted once. A `bottom: 0` element thus stays stuck
- * to the bottom of the first screen, as Playwright paints it, and its slot in
- * the flow stays empty. Only elements whose scroll port is the document are
- * touched, so a sticky table header inside its own scroll container keeps
- * behaving normally.
+ * A sticky element is measured where it is stuck now, then turned into
+ * `position: relative` offset to that same place, so it tiles across chunks
+ * like any other content and is painted once. A `bottom: 0` element thus
+ * stays stuck to the bottom of the screen the story left, as Playwright paints
+ * it, and its slot in the flow stays empty. Only elements whose scroll port is
+ * the document are touched, so a sticky table header inside its own scroll
+ * container keeps behaving normally.
  *
  * Fixed elements are probed by scrolling: one whose rect does not move with the
  * viewport — `position: fixed` under a `transform`, `filter` or `contain: paint`
@@ -145,7 +152,8 @@ export const setupPinnedElements = async (
     (body, { vw, vh, sw, sh, token }): PinnedElements => {
       const doc = body.ownerDocument;
       const view = doc.defaultView;
-      if (view == null) return { token, facts: [] };
+      if (view == null) return { token, start: { x: 0, y: 0 }, facts: [] };
+      const start = { x: view.scrollX, y: view.scrollY };
 
       // The element a node is drawn inside of, through slots and shadow hosts.
       const composedParent = (el: Element): Element | null => {
@@ -245,13 +253,14 @@ export const setupPinnedElements = async (
       if (sticky.length === 0 && fixed.length === 0 && pseudos.length === 0) {
         state.__storycapPinned = {
           token,
+          start,
           candidates: [],
           styles: [],
           pinned: [],
           marked: [],
           sheets: [],
         };
-        return { token, facts: [] };
+        return { token, start, facts: [] };
       }
 
       // The whole `style` attribute is snapshotted so restoring cannot leak a
@@ -260,7 +269,6 @@ export const setupPinnedElements = async (
       const candidates = [...sticky, ...fixed];
       const styles = candidates.map((el) => el.getAttribute('style'));
 
-      view.scrollTo({ top: 0, left: 0, behavior: 'instant' });
       const stuck = sticky.map((el) => el.getBoundingClientRect());
       for (const el of sticky) {
         el.style.setProperty('position', 'relative', 'important');
@@ -275,15 +283,23 @@ export const setupPinnedElements = async (
         el.style.setProperty('left', `${at.left - flow.left}px`, 'important');
       });
 
+      // The probe only tells anything when the page moves, and a page the
+      // story left at its end can only move back.
+      const probeTo = (from: number, size: number, scroll: number): number => {
+        const end = Math.max(0, scroll - size);
+        return from < end
+          ? Math.min(from + size, end)
+          : Math.max(0, from - size);
+      };
       const base = fixed.map((el) => el.getBoundingClientRect());
       view.scrollTo({
-        top: Math.max(0, Math.min(vh, sh - vh)),
-        left: Math.max(0, Math.min(vw, sw - vw)),
+        top: probeTo(start.y, vh, sh),
+        left: probeTo(start.x, vw, sw),
         behavior: 'instant',
       });
-      const probe = { x: view.scrollX, y: view.scrollY };
+      const probe = { x: view.scrollX - start.x, y: view.scrollY - start.y };
       const probed = fixed.map((el) => el.getBoundingClientRect());
-      view.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+      view.scrollTo({ top: start.y, left: start.x, behavior: 'instant' });
 
       const inset = (value: string, fallback: number): number => {
         const parsed = Number.parseFloat(value);
@@ -301,9 +317,9 @@ export const setupPinnedElements = async (
         const after = probed[i]!;
         // Neither axis could be probed, so nothing can duplicate either.
         const movesWithViewport =
-          probe.y > 0
+          Math.abs(probe.y) >= 1
             ? Math.abs(after.top - rect.top) < 0.5
-            : probe.x > 0
+            : Math.abs(probe.x) >= 1
               ? Math.abs(after.left - rect.left) < 0.5
               : true;
         if (!movesWithViewport) return;
@@ -388,13 +404,14 @@ export const setupPinnedElements = async (
 
       state.__storycapPinned = {
         token,
+        start,
         candidates,
         styles,
         pinned,
         marked,
         sheets,
       };
-      return { token, facts: collected };
+      return { token, start, facts: collected };
     },
     {
       vw: viewport.width,
@@ -448,7 +465,7 @@ export const applyPinnedInsets = async (
 
 /**
  * Puts every touched element's `style` attribute back exactly as it was and
- * the page back at the top.
+ * the page back where the story left it scrolled.
  */
 export const restorePinnedElements = async (
   frame: Frame,
@@ -459,6 +476,7 @@ export const restorePinnedElements = async (
       | (Window & {
           __storycapPinned?: {
             token: string;
+            start: Offset;
             candidates: HTMLElement[];
             styles: (string | null)[];
             marked: HTMLElement[];
@@ -489,7 +507,11 @@ export const restorePinnedElements = async (
     // A story that renders after a capture cut off by a timeout would
     // otherwise start at the last chunk. The token only tells that no later
     // full-page capture has set up its own state yet; a story that scrolls
-    // itself in that time is scrolled back.
-    view.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    // itself in that time is scrolled back to where the cut-off one was.
+    view.scrollTo({
+      top: state.start.y,
+      left: state.start.x,
+      behavior: 'instant',
+    });
   }, token);
 };

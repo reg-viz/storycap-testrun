@@ -46,3 +46,12 @@ export const AfterCutOffFullPage: Fixture = {
     },
   },
 };
+
+// #507: a cut-off capture of a page the story scrolled puts it back where
+// the story left it, not at the top
+export const CutOffScrolledFullPage: Fixture = {
+  ...CutOffFullPage,
+  play: () => {
+    window.scrollTo({ top: 300, behavior: 'instant' });
+  },
+};

@@ -848,8 +848,9 @@ async function captureFullPage(
 
   // Elements pinned to the viewport would otherwise be painted into every chunk
   // and appear once per chunk in the stitched image. They are held where the
-  // first screen shows them, as Playwright's own full-page screenshot does.
-  const { token, facts } = await setupPinnedElements(
+  // screen the story left shows them, as Playwright's own full-page
+  // screenshot does.
+  const { token, start, facts } = await setupPinnedElements(
     context.iframe,
     viewport,
     scrollSize,
@@ -888,7 +889,7 @@ async function captureFullPage(
         await applyPinnedInsets(
           context.iframe,
           token,
-          facts.map((fact) => computeChunkInsets(fact, reached)),
+          facts.map((fact) => computeChunkInsets(fact, { start, reached })),
         );
 
         const chunkW = Math.min(viewport.width, scrollSize.width - scrollX);

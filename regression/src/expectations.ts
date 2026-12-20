@@ -29,6 +29,11 @@ export type RegressionExpectations = {
    */
   native?: boolean;
   /**
+   * Where the window must be scrolled to, in CSS pixels, once
+   * `screenshot()` resolved
+   */
+  scroll?: { x: number; y: number };
+  /**
    * Capturing the story, rendering it again and capturing it again gives the
    * same bytes. On by default; turn it off only for a story whose capture
    * fails on purpose.
