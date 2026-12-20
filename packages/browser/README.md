@@ -74,8 +74,8 @@ This makes it ideal for teams who need more than basic screenshots - providing t
   - The Vitest UI keeps mutating the page, so the CDP metrics never settle and every capture ends in `MetricsTimeoutError`. `browser.ui` is already off whenever `headless: true` is set.
 - **Incompatible with `sequence.concurrent`**
   - The stories of one file render into one shared page, so concurrent tests would all capture whichever story rendered last. `screenshot()` fails a test that runs concurrently instead. Leave `sequence.concurrent` off for the project that runs the stories (Vitest 4 reads it only from the root config) and do not pass `--sequence.concurrent`.
-- **Only Chromium is exercised**
-  - The examples and CI run Chromium. Firefox and WebKit should work through the hash-verification fallback and the wait for images and fonts, but are not verified in CI.
+- **Firefox and WebKit are checked by image size only**
+  - CI runs one example in Firefox and WebKit as well as Chromium, and checks that every test passes and that each image has the same dimensions as Chromium's. Pixels are not compared, since font rendering differs between browsers; the visual regression test of the examples uses Chromium only.
 
 ## Installation
 
