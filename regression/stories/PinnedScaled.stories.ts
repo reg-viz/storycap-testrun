@@ -87,3 +87,34 @@ export const ScaleStickyLeft: Fixture = {
     </div>`,
   parameters: unscaled,
 };
+
+// Probe: zoom 0.75 without any sticky element
+export const ProbeZoom075Plain: Fixture = {
+  render: () =>
+    `<div style="zoom:0.75">${tall(1500)}<div style="height:40px;background:#f2a0a0"></div>${tall(500)}</div>`,
+  parameters: unscaled,
+};
+export const ProbeZoom075Sticky: Fixture = {
+  render: () => `<div style="zoom:0.75">${content}</div>`,
+  parameters: unscaled,
+};
+// #499: a tall page with a `bottom: 0` bar far down under a zoom whose
+// 100 px probe is not a whole number of layout units (1/64 px), so the
+// measured scale is off and the error grows with the distance
+const farBottom = `
+  <div style="position:sticky;top:100px;height:40px;background:#9fdf9f">sticky top</div>
+  ${tall(9000)}
+  <div style="position:sticky;bottom:0;height:40px;background:#f2a0a0">sticky bottom</div>
+  ${tall(500)}`;
+export const ZoomThirdTall: Fixture = {
+  render: () => `<div style="zoom:0.333">${farBottom}</div>`,
+  parameters: unscaled,
+};
+export const ZoomOddTall: Fixture = {
+  render: () => `<div style="zoom:0.777">${farBottom}</div>`,
+  parameters: unscaled,
+};
+export const ZoomUpOddTall: Fixture = {
+  render: () => `<div style="zoom:1.333">${farBottom}</div>`,
+  parameters: unscaled,
+};

@@ -332,19 +332,36 @@ export const setupPinnedElements = async (
         };
         const alongTop = displacement('top');
         const alongLeft = displacement('left');
-        const want = { x: at.left - flow.left, y: at.top - flow.top };
         const det = alongLeft.x * alongTop.y - alongTop.x * alongLeft.y;
         // A singular map (`scale(0)`) draws nothing wherever it is placed.
-        const left =
-          Math.abs(det) < 1e-9
-            ? 0
-            : (want.x * alongTop.y - alongTop.x * want.y) / det;
-        const top =
-          Math.abs(det) < 1e-9
-            ? 0
-            : (alongLeft.x * want.y - want.x * alongLeft.y) / det;
-        el.style.setProperty('top', `${top}px`, 'important');
-        el.style.setProperty('left', `${left}px`, 'important');
+        if (Math.abs(det) < 1e-9) {
+          el.style.setProperty('top', '0px', 'important');
+          el.style.setProperty('left', '0px', 'important');
+          return;
+        }
+        const solve = (want: { x: number; y: number }) => ({
+          left: (want.x * alongTop.y - alongTop.x * want.y) / det,
+          top: (alongLeft.x * want.y - want.x * alongLeft.y) / det,
+        });
+        let place = solve({ x: at.left - flow.left, y: at.top - flow.top });
+        el.style.setProperty('top', `${place.top}px`, 'important');
+        el.style.setProperty('left', `${place.left}px`, 'important');
+        // Layout keeps 1/64 px, so the probe reads the map a little off
+        // (100 px under `zoom: 0.333` is 33.296875), and the error grows with
+        // the distance. What is left over is moved once more, through `auto`
+        // so that no transition runs between two lengths.
+        for (let round = 0; round < 3; round++) {
+          const now = el.getBoundingClientRect();
+          const rest = { x: at.left - now.left, y: at.top - now.top };
+          if (Math.abs(rest.x) < 0.01 && Math.abs(rest.y) < 0.01) break;
+          const more = solve(rest);
+          place = { left: place.left + more.left, top: place.top + more.top };
+          el.style.setProperty('top', 'auto', 'important');
+          el.style.setProperty('left', 'auto', 'important');
+          el.getBoundingClientRect();
+          el.style.setProperty('top', `${place.top}px`, 'important');
+          el.style.setProperty('left', `${place.left}px`, 'important');
+        }
       });
       const range = measureRange();
 
