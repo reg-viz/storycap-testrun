@@ -62,8 +62,9 @@ const captureUntilAborted = async (
     get: (target, key) =>
       key === 'signal' ? controller.signal : Reflect.get(target, key),
   });
+  const start = { x: window.scrollX, y: window.scrollY };
   const watch = setInterval(() => {
-    if (window.scrollY > 0) {
+    if (window.scrollX !== start.x || window.scrollY !== start.y) {
       controller.abort(reason);
     }
   }, 5);
@@ -71,8 +72,10 @@ const captureUntilAborted = async (
   // README promises the page as the story left it.
   const seen: string[] = [];
   const teardown = async (): Promise<void> => {
-    if (window.scrollY !== 0) {
-      seen.push(`the page is scrolled to ${window.scrollY}px`);
+    if (window.scrollX !== start.x || window.scrollY !== start.y) {
+      seen.push(
+        `the page is scrolled to ${window.scrollX},${window.scrollY}, the story left it at ${start.x},${start.y}`,
+      );
     }
     const pinned = document.querySelector<HTMLElement>('[style*="fixed"]');
     if (pinned?.getAttribute('style')?.includes('!important') === true) {
@@ -135,12 +138,22 @@ const check = async (context: StoryContext): Promise<string[]> => {
   if (captureError != null) {
     return [`screenshot() rejected with "${captureError}"`];
   }
+  const scrollFailures =
+    expectations.scroll != null &&
+    (window.scrollX !== expectations.scroll.x ||
+      window.scrollY !== expectations.scroll.y)
+      ? [
+          `the window is scrolled to ${window.scrollX},${window.scrollY} after the capture, expected ${expectations.scroll.x},${expectations.scroll.y}`,
+        ]
+      : [];
 
-  const { failures, hash } = await commands.regression_checkImage(
-    { id: story.id },
-    expectations,
-    window.devicePixelRatio,
-  );
+  const { failures: imageFailures, hash } =
+    await commands.regression_checkImage(
+      { id: story.id },
+      expectations,
+      window.devicePixelRatio,
+    );
+  const failures = [...scrollFailures, ...imageFailures];
 
   if (expectations.deterministic !== false) {
     if (story.run == null) {

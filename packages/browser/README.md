@@ -726,7 +726,7 @@ export const ViewportOnly = {
 ```
 
 > [!NOTE]
-> When `fullPage` is `true` and content exceeds the viewport height or width, screenshots are captured by scrolling through the content and stitching the results. Elements with `position: fixed` or `position: sticky` are drawn once, where the first screen shows them, as in Playwright's own full-page screenshot: a `bottom: 0` footer or a full-screen overlay stays on the first screen rather than moving to the bottom of the image. This holds for elements inside an open shadow root and for fixed `::before`, `::after` and `::backdrop` pseudo-elements, such as the backdrop of a modal `<dialog>`, which tints the first screen only. Elements inside a closed shadow root cannot be reached and are drawn in every chunk.
+> When `fullPage` is `true` and content exceeds the viewport height or width, screenshots are captured by scrolling through the content and stitching the results. Elements with `position: fixed` or `position: sticky` are drawn once, where the screen shows them when the capture starts, as in Playwright's own full-page screenshot: a `bottom: 0` footer or a full-screen overlay stays on that screen rather than moving to the bottom of the image. When the story scrolled the page before the capture (in a play function, with `scrollIntoView` or through autofocus), that is the scrolled screen, so a `mask` on such an element covers it, and the page is scrolled back there after the capture. This holds for elements inside an open shadow root and for fixed `::before`, `::after` and `::backdrop` pseudo-elements, such as the backdrop of a modal `<dialog>`, which tints that screen only. Elements inside a closed shadow root cannot be reached and are drawn in every chunk.
 
 ### `omitBackground`
 

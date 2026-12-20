@@ -47,3 +47,17 @@ export const Nondeterministic: Fixture = {
     },
   },
 };
+
+export const ScrollMismatch: Fixture = {
+  render: () => '<div style="height:2000px;background:#eeeeee"></div>',
+  play: () => {
+    window.scrollTo({ top: 100, behavior: 'instant' });
+  },
+  parameters: {
+    screenshot: { fullPage: false },
+    regression: {
+      scroll: { x: 0, y: 200 },
+      fails: 'the scroll check must catch a window scrolled elsewhere',
+    },
+  },
+};
