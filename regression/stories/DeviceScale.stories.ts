@@ -24,10 +24,10 @@ const page = (height: number): string => {
   return `<div style="position:relative;height:${height}px;background:${PAGE}">${bars.join('')}</div>`;
 };
 
-// The bars and the page between them, down to the last px of the page. The
-// last device px row of a page whose height is not a whole number of device
-// px is not compared with Playwright's own screenshot: it paints that row a
-// shade off whichever way the chunks are placed.
+// The bars and the page between them, down to the last CSS px of the page,
+// which is left out: Playwright's own screenshot paints the last device px
+// row of a page whose height is not a whole number of device px a shade off,
+// whichever way the chunks are placed.
 const barRegions = (height: number): SolidRegion[] =>
   Array.from({ length: Math.ceil((height - BAR_HEIGHT) / GAP) }, (_, index) => {
     const top = index * GAP;
