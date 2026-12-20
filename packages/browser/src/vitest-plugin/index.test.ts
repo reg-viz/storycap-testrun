@@ -1425,6 +1425,81 @@ describe('__storycap_takeScreenshot full page', () => {
     }
   });
 
+  test('does not read the scroll range of a page whose take was cut off while scrolling', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-shrink-'));
+    try {
+      const filepath = path.join(dir, '.storycap-1.tmp');
+      const resolved = getCommands({ output: { dir, file: '[name].png' } });
+      await resolved.resolveScreenshotFilepath(
+        { project: { name: '', config: { root: os.tmpdir() } } },
+        { id: 's--a', name: 'A', file: 's.stories.tsx', testName: '' },
+      );
+      const page = shrinkingPage({ shrinks: 1 });
+      const locator = page.context.iframe.locator;
+      const reads: unknown[] = [];
+      page.context.iframe.locator = () => ({
+        ...locator(),
+        evaluate: async (fn: unknown, arg?: any) => {
+          if (String(fn).includes('1e7') && arg?.vw == null) reads.push(arg);
+          const result = await locator().evaluate(fn, arg);
+          // The hook times out while the window scrolls to a chunk that the
+          // page, now smaller, cannot reach
+          if (arg?.y > 300) {
+            await resolved.__storycap_abortScreenshot({}, filepath);
+          }
+          return result;
+        },
+      });
+
+      await expect(
+        resolved.__storycap_takeScreenshot(page.context, filepath, {
+          fullPage: true,
+        }),
+      ).rejects.toThrow('The capture was aborted.');
+      expect(reads).toEqual([]);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('does not take a page that fits the viewport when its take was cut off while it was measured', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-fit-'));
+    try {
+      const filepath = path.join(dir, '.storycap-1.tmp');
+      const resolved = getCommands({ output: { dir, file: '[name].png' } });
+      await resolved.resolveScreenshotFilepath(
+        { project: { name: '', config: { root: os.tmpdir() } } },
+        { id: 's--a', name: 'A', file: 's.stories.tsx', testName: '' },
+      );
+      const screenshots: string[] = [];
+      const locator = () => ({
+        evaluate: async () => {
+          await resolved.__storycap_abortScreenshot({}, filepath);
+          return { width: 100, height: 90 };
+        },
+        screenshot: async () => {
+          screenshots.push('body');
+          return Buffer.from('body');
+        },
+      });
+
+      await expect(
+        resolved.__storycap_takeScreenshot(
+          {
+            page: { viewportSize: () => ({ width: 100, height: 100 }) },
+            iframe: { locator },
+          },
+          filepath,
+          { fullPage: true },
+        ),
+      ).rejects.toThrow('The capture was aborted.');
+      expect(screenshots).toEqual([]);
+      await expect(fs.access(filepath)).rejects.toThrow('ENOENT');
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test('fails when the page got smaller during each of 3 captures', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-shrink-'));
     try {
