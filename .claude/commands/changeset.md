@@ -11,9 +11,9 @@ Write one changeset file, `.changeset/<short-kebab-name>.md`, for what this bran
 
 Use the version type given as an argument ($1). Otherwise pick it by these criteria and state the reason in one line:
 
-- **major**: a user must change their code, config or setup to keep what they had: a removed or renamed export or option, a changed signature or return type, a dropped Storybook, Vitest, test-runner or Node version, or a default that now produces other images or other paths.
+- **major**: a user must change their code, config or setup to keep what they had: a removed or renamed export or option, a changed signature or return type, a dropped Storybook, Vitest, test-runner or Node version, or a new default that changes correct images or paths.
 - **minor**: something new a user can opt into without changing anything else: a new export, option, hook or check.
-- **patch**: a fix or an internal change that keeps the public API and the defaults, including README changes in a package.
+- **patch**: a fix or an internal change that keeps the public API and the defaults, including README changes in a package. A fix that changes images only where they were wrong is a patch too; its changeset names those images.
 
 The body is one paragraph for the changelog, written for users: what changed, what it fixes or adds (with the issue number), and which images change, if any. Follow the files already in `.changeset/`:
 
