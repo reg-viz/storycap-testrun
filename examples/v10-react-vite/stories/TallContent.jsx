@@ -42,6 +42,10 @@ export const TallContent = () => (
         width: '100%',
         bottom: 0,
         background: '#aff',
+        // At 320px wide, Firefox and WebKit on Linux wrap the heading onto a
+        // second line, whose overflow at the end of the page would make the
+        // page taller than in Chromium.
+        overflow: 'clip',
       }}
     >
       <h1 style={{ margin: 0 }}>Z Bottom 0 (sticky)</h1>
