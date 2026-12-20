@@ -589,6 +589,15 @@ export type ScreenshotAdapter<
   ) => Promise<any>;
 
   /**
+   * Resolves with the images and fonts the last take found still loading in
+   * the part of the page it showed, for a take that scrolls the page and so
+   * starts loads (lazy images) after `waitForLoadingResources` ended. Read
+   * once the takes passed, for the `unloadedResource` check. Without it, a
+   * take is not checked for them.
+   */
+  readLoadingDuringTake?: () => Promise<string[]>;
+
+  /**
    * Moves the image a take wrote at `from` to `to`, replacing any file there.
    * With it, every take writes to a temporary path next to the output path,
    * and only an image that passed the retake check is moved to the output
@@ -847,11 +856,14 @@ const emptyRenderMessage = ({
 const unloadedResourceMessage = ({
   context,
   loading,
+  scrolling,
   failed,
   network,
 }: {
   context: ScreenshotContext;
   loading: string[];
+  /** Still loading in a part of the page when the take scrolled and took it */
+  scrolling: string[];
   failed: string[];
   network: { enabled: boolean; timeout: number };
 }): string => {
@@ -859,6 +871,11 @@ const unloadedResourceMessage = ({
     ...(loading.length > 0
       ? [
           `${countOf(loading.length, 'image or font', 'images or fonts')} still loading ${network.enabled ? `after \`flakiness.network.timeout\` (${network.timeout} ms)` : 'and not waited for, since `flakiness.network.enabled` is `false`'}: ${listForWarning(loading)}`,
+        ]
+      : []),
+    ...(scrolling.length > 0
+      ? [
+          `${countOf(scrolling.length, 'image or font', 'images or fonts')} still loading in a part of the page when the full-page capture took it (a lazy image, or an element rendered once the page is scrolled, starts loading only when the capture scrolls to it, after the wait before the first take): ${listForWarning(scrolling)}`,
         ]
       : []),
     ...(failed.length > 0
@@ -1350,6 +1367,7 @@ export const createScreenshotFunction = <
       empty: CaptureContent['empty'];
       failed: string[];
       loading: string[];
+      origin: string;
     } | null> => {
       if (!checks('emptyRender') && !checks('unloadedResource')) {
         return null;
@@ -1387,6 +1405,7 @@ export const createScreenshotFunction = <
           empty: content?.empty ?? null,
           failed: [...new Set(failed)],
           loading: (listed ?? []).map(url),
+          origin: content?.origin ?? '',
         };
       } catch (error) {
         if (signal?.aborted) {
@@ -1404,6 +1423,7 @@ export const createScreenshotFunction = <
               empty: null,
               failed: [],
               loading: loading.map((value) => normalizeUrl(value, '')),
+              origin: '',
             };
       }
     };
@@ -1972,12 +1992,23 @@ export const createScreenshotFunction = <
       }
       const loading = content?.loading ?? [];
       const failedToLoad = content?.failed ?? [];
-      if (loading.length > 0 || failedToLoad.length > 0) {
+      // Read from the last take, whose image is the one kept.
+      const scrolling = checks('unloadedResource')
+        ? ((await adapter.readLoadingDuringTake?.().catch(() => [])) ?? [])
+            .map((value) => normalizeUrl(value, content?.origin ?? ''))
+            .filter((value) => !loading.includes(value))
+        : [];
+      if (
+        loading.length > 0 ||
+        scrolling.length > 0 ||
+        failedToLoad.length > 0
+      ) {
         warnings.push([
           'unloadedResource',
           unloadedResourceMessage({
             context: ctx,
             loading,
+            scrolling: [...new Set(scrolling)],
             failed: failedToLoad,
             network: flakiness.network,
           }),

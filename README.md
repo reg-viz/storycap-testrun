@@ -154,7 +154,7 @@ const meta: Meta<typeof Button> = {
 
 - Eliminates flaky tests caused by incomplete rendering
 - Reduces false positives in visual regression detection
-- Works reliably with animations, lazy-loaded content, and dynamic elements
+- Works reliably with animations and dynamic elements. Images and web fonts already loading are waited for; with `@storycap-testrun/browser`, a lazy image below the first screen of a full-page capture starts loading only when the capture scrolls to it, and is not waited for (an `unloadedResource` warning lists it)
 
 For detailed API documentation, configuration options, and advanced usage, please refer to the specific package documentation:
 

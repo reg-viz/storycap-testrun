@@ -3956,6 +3956,67 @@ describe('createScreenshotFunction suspicious capture checks', () => {
     ]);
   });
 
+  test('should warn about images still loading in a part of the page the take scrolled to', async () => {
+    inspectCapture.mockResolvedValue({
+      empty: null,
+      images: [],
+      fonts: [],
+      origin: 'http://127.0.0.1',
+    });
+    adapter.waitForLoadingResources = vi
+      .fn<NonNullable<Adapter['waitForLoadingResources']>>()
+      .mockResolvedValue(['http://127.0.0.1/slow.png']);
+    adapter.readLoadingDuringTake = vi
+      .fn<NonNullable<Adapter['readLoadingDuringTake']>>()
+      .mockResolvedValue([
+        'http://127.0.0.1/lazy.png?id=3',
+        'http://127.0.0.1/slow.png',
+        'http://127.0.0.1/lazy.png?id=4',
+        'font "Late"',
+      ]);
+
+    await run();
+
+    expect(messages()).toEqual([
+      expect.stringContaining(
+        'was taken with 1 image or font still loading after `flakiness.network.timeout` (10000 ms): /slow.png, and 2 images or fonts still loading in a part of the page when the full-page capture took it (a lazy image, or an element rendered once the page is scrolled, starts loading only when the capture scrolls to it, after the wait before the first take): /lazy.png?id=…, font "Late",',
+      ),
+    ]);
+  });
+
+  test('should read what the take found loading only once its takes passed', async () => {
+    const calls: string[] = [];
+    adapter.readLoadingDuringTake = vi
+      .fn<NonNullable<Adapter['readLoadingDuringTake']>>()
+      .mockImplementation(async () => {
+        calls.push('read');
+        return [];
+      });
+    adapter.takeScreenshot = vi
+      .fn<Adapter['takeScreenshot']>()
+      .mockImplementation(async () => {
+        calls.push('take');
+        return 'data';
+      });
+
+    await run();
+
+    expect(calls).toEqual(['take', 'take', 'read']);
+    expect(reportWarning).not.toHaveBeenCalled();
+  });
+
+  test('should not read what the take found loading when the story turns the check off', async () => {
+    adapter.readLoadingDuringTake = vi
+      .fn<NonNullable<Adapter['readLoadingDuringTake']>>()
+      .mockResolvedValue(['http://127.0.0.1/lazy.png']);
+    setParameters({ checks: { unloadedResource: false } });
+
+    await run();
+
+    expect(adapter.readLoadingDuringTake).not.toHaveBeenCalled();
+    expect(reportWarning).not.toHaveBeenCalled();
+  });
+
   test('should list at most five resources', async () => {
     inspectCapture.mockResolvedValue({
       empty: null,

@@ -38,6 +38,9 @@ vi.mock('vitest/browser', () => ({
     __storycap_removeScreenshot: vi
       .fn<Commands['__storycap_removeScreenshot']>()
       .mockResolvedValue(undefined),
+    __storycap_readLoadingDuringTake: vi
+      .fn<Commands['__storycap_readLoadingDuringTake']>()
+      .mockResolvedValue([]),
     __storycap_abortScreenshot: vi
       .fn<Commands['__storycap_abortScreenshot']>()
       .mockResolvedValue(undefined),
@@ -362,6 +365,33 @@ describe('createBrowserScreenshotAdapter', () => {
       });
       ended.abort();
       expect(commands.__storycap_abortScreenshot).not.toHaveBeenCalled();
+    });
+
+    test('readLoadingDuringTake asks the plugin about the file of the last take', async () => {
+      const { commands } = await import('vitest/browser');
+      const adapter = createBrowserScreenshotAdapter();
+      await expect(adapter.readLoadingDuringTake?.()).resolves.toEqual([]);
+      expect(commands.__storycap_readLoadingDuringTake).not.toHaveBeenCalled();
+      await adapter.takeScreenshot(
+        mockPage,
+        '/tmp/.storycap-1.tmp',
+        imageOptions,
+      );
+      await adapter.takeScreenshot(
+        mockPage,
+        '/tmp/.storycap-2.tmp',
+        imageOptions,
+      );
+      vi.mocked(
+        commands.__storycap_readLoadingDuringTake,
+      ).mockResolvedValueOnce(['/lazy.png']);
+
+      await expect(adapter.readLoadingDuringTake?.()).resolves.toEqual([
+        '/lazy.png',
+      ]);
+      expect(commands.__storycap_readLoadingDuringTake).toHaveBeenCalledWith(
+        '/tmp/.storycap-2.tmp',
+      );
     });
 
     test('settleTake waits for the take the abort stopped, and for no longer than a second', async () => {
@@ -1249,6 +1279,7 @@ describe('screenshot', () => {
       '__storycap_moveScreenshot',
       '__storycap_abortScreenshot',
       '__storycap_removeScreenshot',
+      '__storycap_readLoadingDuringTake',
       '__storycap_prepareViewport',
       '__storycap_restoreViewport',
       '__storycap_resetPointer',
@@ -1282,7 +1313,7 @@ describe('screenshot', () => {
       await expect(
         screenshot({} as BrowserPage, createStoryContext()),
       ).rejects.toThrow(
-        'Cannot capture story "B No Hover" (hover--b-no-hover): the storycap Vitest plugin is not registered in this Vitest project, so its browser commands (`resolveScreenshotFilepath`, `__storycap_takeScreenshot`, `__storycap_moveScreenshot`, `__storycap_abortScreenshot`, `__storycap_removeScreenshot`, `__storycap_prepareViewport`, `__storycap_restoreViewport`, `__storycap_resetPointer`, `__storycap_warn`, `__storycap_reportWarning`, `__storycap_readStrictEnvironment`, `__storycap_prepareDiagnostics`, `__storycap_writeDiagnostics`, `__storycap_readRepeatEnvironment`, `__storycap_prepareRepeat`, `__storycap_writeRepeatReport`) do not exist. Add `storycap()` from \'@storycap-testrun/browser/vitest-plugin\' to the `plugins` of the Vitest project that runs the Storybook tests.',
+        'Cannot capture story "B No Hover" (hover--b-no-hover): the storycap Vitest plugin is not registered in this Vitest project, so its browser commands (`resolveScreenshotFilepath`, `__storycap_takeScreenshot`, `__storycap_moveScreenshot`, `__storycap_abortScreenshot`, `__storycap_removeScreenshot`, `__storycap_readLoadingDuringTake`, `__storycap_prepareViewport`, `__storycap_restoreViewport`, `__storycap_resetPointer`, `__storycap_warn`, `__storycap_reportWarning`, `__storycap_readStrictEnvironment`, `__storycap_prepareDiagnostics`, `__storycap_writeDiagnostics`, `__storycap_readRepeatEnvironment`, `__storycap_prepareRepeat`, `__storycap_writeRepeatReport`) do not exist. Add `storycap()` from \'@storycap-testrun/browser/vitest-plugin\' to the `plugins` of the Vitest project that runs the Storybook tests.',
       );
     });
   });

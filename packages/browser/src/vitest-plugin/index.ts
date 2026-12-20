@@ -37,6 +37,7 @@ import type {
 import type { BrowserScreenshotContext } from '../context';
 import type { Pointer } from '../pointer';
 import { alignClipToDevicePixels } from './clip';
+import { readLoadingInView } from './loading';
 import {
   applyPinnedInsets,
   computeChunkInsets,
@@ -195,6 +196,9 @@ export type MoveScreenshotResult = Promise<void>;
 
 export type RemoveScreenshotParams = [filepath: string];
 export type RemoveScreenshotResult = Promise<void>;
+
+export type ReadLoadingDuringTakeParams = [filepath: string];
+export type ReadLoadingDuringTakeResult = Promise<string[]>;
 
 export type PrepareViewportParams = [
   options: {
@@ -952,6 +956,10 @@ const measureScrollSize = async (
  * the window cannot scroll to (a body that scrolls itself, `zoom` on the root,
  * a negative margin). That part is painted as the browser paints the canvas
  * beyond the page, in the background color.
+ *
+ * Scrolling starts the loads of lazy images below the first screen, and a
+ * chunk is not held back for them, so the images and fonts still loading in
+ * the part of the page a chunk shows are listed beside the image.
  */
 async function captureFullPage(
   context: Parameters<BrowserCommand<TakeScreenshotParams>>[0],
@@ -959,9 +967,10 @@ async function captureFullPage(
   scrollSize: { width: number; height: number },
   options: TakeScreenshotParams[1],
   signal: AbortSignal,
-): Promise<Buffer> {
+): Promise<{ image: Buffer; loading: string[] }> {
   signal.throwIfAborted();
   const chunks: Chunk[] = [];
+  const loading = new Set<string>();
   const columns = Math.ceil(scrollSize.width / viewport.width);
 
   const token = crypto.randomUUID();
@@ -1109,6 +1118,17 @@ async function captureFullPage(
             ...(options.type != null && { type: options.type }),
           });
 
+          // After the take, which leaves its timing as it was, and when the
+          // page has rendered what the scroll reached, such as an image an
+          // IntersectionObserver adds a frame later. An image that finished
+          // loading during the take may be in the chunk, and is not listed.
+          // A failed read must not fail the capture.
+          const stillLoading = await readLoadingInView(context.iframe).catch(
+            () => [],
+          );
+          for (const name of stillLoading) {
+            loading.add(name);
+          }
           chunks.push({
             tile,
             part,
@@ -1251,7 +1271,7 @@ async function captureFullPage(
     },
   );
 
-  return Buffer.from(stitchedB64, 'base64');
+  return { image: Buffer.from(stitchedB64, 'base64'), loading: [...loading] };
 }
 
 // The temporary files the take command wrote, resolved, and the only files
@@ -1259,6 +1279,10 @@ async function captureFullPage(
 const writtenScreenshots = new Set<string>();
 
 const takesInFlight = new Set<Promise<unknown>>();
+
+// What each temporary file's last take found still loading in a part of the
+// page while it scrolled, until the capture reads it.
+const loadingDuringTakes = new Map<string, string[]>();
 
 // The takes that the page can still stop, by resolved temporary file.
 const abortableTakes = new Map<string, AbortController>();
@@ -1349,6 +1373,7 @@ const createTakeScreenshot =
         });
 
       let buffer: Buffer | undefined;
+      let loading: string[] = [];
 
       if (options.fullPage === false) {
         // Viewport-only capture via clip on the orchestrator page
@@ -1392,13 +1417,15 @@ const createTakeScreenshot =
           attempt++
         ) {
           try {
-            buffer = await captureFullPage(
+            const captured = await captureFullPage(
               context,
               viewport,
               scrollSize,
               options,
               controller.signal,
             );
+            buffer = captured.image;
+            loading = captured.loading;
             break;
           } catch (error) {
             if (!(error instanceof PageShrankError)) throw error;
@@ -1438,6 +1465,7 @@ const createTakeScreenshot =
       // removes the partial file.
       writtenScreenshots.add(resolved);
       await fs.writeFile(resolved, buffer);
+      loadingDuringTakes.set(resolved, loading);
 
       return Buffer.from(buffer).toString('base64');
     } finally {
@@ -1502,7 +1530,22 @@ const removeScreenshot: BrowserCommand<RemoveScreenshotParams> = async (
   if (writtenScreenshots.has(resolved) || resolvedScreenshots.has(resolved)) {
     await fs.rm(resolved, { force: true });
     writtenScreenshots.delete(resolved);
+    loadingDuringTakes.delete(resolved);
   }
+};
+
+/**
+ * Returns the images and fonts the last take of a temporary file found still
+ * loading in a part of the page while it scrolled, and forgets them. Only a
+ * file the take command wrote has any.
+ */
+const readLoadingDuringTake: BrowserCommand<
+  ReadLoadingDuringTakeParams
+> = async (_context, filepath): ReadLoadingDuringTakeResult => {
+  const resolved = path.resolve(filepath);
+  const loading = loadingDuringTakes.get(resolved) ?? [];
+  loadingDuringTakes.delete(resolved);
+  return loading;
 };
 
 /**
@@ -1562,6 +1605,7 @@ export default function vitestStorycapPluginOptions(
               ),
               __storycap_moveScreenshot: moveScreenshot,
               __storycap_removeScreenshot: removeScreenshot,
+              __storycap_readLoadingDuringTake: readLoadingDuringTake,
               __storycap_abortScreenshot: abortScreenshot,
               __storycap_prepareViewport: createPrepareViewport(opts),
               __storycap_restoreViewport: restoreViewport,
