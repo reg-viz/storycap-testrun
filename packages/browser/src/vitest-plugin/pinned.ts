@@ -129,6 +129,12 @@ export const computeChunkInsets = (
  * Fixed elements are probed by scrolling: one whose rect does not move with the
  * viewport — `position: fixed` under a `transform`, `filter` or `contain: paint`
  * ancestor — is not duplicated by stitching, so it is left alone.
+ *
+ * Elements inside open shadow roots are found too. A fixed `::before`,
+ * `::after` or `::backdrop` cannot be styled inline, so its insets are set by
+ * a rule in a constructed stylesheet that selects the element it belongs to
+ * by a marker attribute. It has no rect to probe, so the ancestors that would
+ * contain it are read instead.
  */
 export const setupPinnedElements = async (
   frame: Frame,
@@ -141,11 +147,19 @@ export const setupPinnedElements = async (
       const view = doc.defaultView;
       if (view == null) return { token, facts: [] };
 
+      // The element a node is drawn inside of, through slots and shadow hosts.
+      const composedParent = (el: Element): Element | null => {
+        if (el.assignedSlot != null) return el.assignedSlot;
+        if (el.parentElement != null) return el.parentElement;
+        const root = el.getRootNode();
+        return root instanceof view.ShadowRoot ? root.host : null;
+      };
+
       // `clip` and `visible` do not create a scroll port; `hidden` does, since
       // it is still programmatically scrollable.
       const scrollable = ['auto', 'scroll', 'hidden', 'overlay'];
       const hasOwnScrollPort = (el: Element): boolean => {
-        for (let p = el.parentElement; p != null; p = p.parentElement) {
+        for (let p = composedParent(el); p != null; p = composedParent(p)) {
           if (p === doc.body || p === doc.documentElement) break;
           const style = view.getComputedStyle(p);
           if (
@@ -158,23 +172,84 @@ export const setupPinnedElements = async (
         return false;
       };
 
+      // Whether `position: fixed` inside this element is placed against it
+      // and not the viewport.
+      const containsFixed = (style: CSSStyleDeclaration): boolean =>
+        [
+          style.transform,
+          style.translate,
+          style.rotate,
+          style.scale,
+          style.perspective,
+          style.filter,
+          style.backdropFilter,
+        ].some((value) => value !== '' && value !== 'none') ||
+        /\b(layout|paint|strict|content)\b/.test(style.contain) ||
+        /\b(transform|perspective|filter|backdrop-filter|layout|paint)\b/.test(
+          style.willChange,
+        ) ||
+        style.contentVisibility === 'auto';
+      const fixedPseudoIsContained = (el: Element): boolean => {
+        for (let p: Element | null = el; p != null; p = composedParent(p)) {
+          if (containsFixed(view.getComputedStyle(p))) return true;
+        }
+        return false;
+      };
+
       const sticky: HTMLElement[] = [];
       const fixed: HTMLElement[] = [];
-      for (const el of Array.from(doc.querySelectorAll<HTMLElement>('*'))) {
-        const position = view.getComputedStyle(el).position;
-        if (position === 'sticky') {
+      const pseudos: { el: HTMLElement; pseudo: string }[] = [];
+      const inTopLayer = (el: Element): boolean =>
+        [':modal', ':popover-open', ':fullscreen'].some((selector) => {
+          try {
+            return el.matches(selector);
+          } catch {
+            return false;
+          }
+        });
+      // A shadow tree is walked right after its host: what is slotted into it
+      // is drawn inside it, and an element has to come after the ancestors it
+      // is drawn inside.
+      const pending: Element[] = [doc.documentElement];
+      while (pending.length > 0) {
+        const el = pending.pop() as HTMLElement;
+        const style = view.getComputedStyle(el);
+        if (style.position === 'sticky') {
           if (!hasOwnScrollPort(el)) sticky.push(el);
-        } else if (position === 'fixed') {
+        } else if (style.position === 'fixed') {
           fixed.push(el);
+        }
+        for (const pseudo of ['::before', '::after']) {
+          const pseudoStyle = view.getComputedStyle(el, pseudo);
+          if (
+            pseudoStyle.position === 'fixed' &&
+            pseudoStyle.content !== 'none' &&
+            pseudoStyle.content !== 'normal'
+          ) {
+            pseudos.push({ el, pseudo });
+          }
+        }
+        if (
+          inTopLayer(el) &&
+          view.getComputedStyle(el, '::backdrop').position === 'fixed'
+        ) {
+          pseudos.push({ el, pseudo: '::backdrop' });
+        }
+        const children = [...Array.from(el.children)];
+        if (el.shadowRoot != null) children.unshift(...el.shadowRoot.children);
+        for (let i = children.length - 1; i >= 0; i--) {
+          pending.push(children[i]!);
         }
       }
       const state = view as unknown as { __storycapPinned?: unknown };
-      if (sticky.length === 0 && fixed.length === 0) {
+      if (sticky.length === 0 && fixed.length === 0 && pseudos.length === 0) {
         state.__storycapPinned = {
           token,
           candidates: [],
           styles: [],
           pinned: [],
+          marked: [],
+          sheets: [],
         };
         return { token, facts: [] };
       }
@@ -191,7 +266,7 @@ export const setupPinnedElements = async (
         el.style.setProperty('position', 'relative', 'important');
         el.style.setProperty('inset', 'auto', 'important');
       }
-      // In document order, so an element inside a sticky one is measured
+      // Ancestors first, so an element inside a sticky one is measured
       // after its ancestor has been moved to where it was stuck.
       sticky.forEach((el, i) => {
         const at = stuck[i]!;
@@ -210,7 +285,16 @@ export const setupPinnedElements = async (
       const probed = fixed.map((el) => el.getBoundingClientRect());
       view.scrollTo({ top: 0, left: 0, behavior: 'instant' });
 
-      const pinned: HTMLElement[] = [];
+      const inset = (value: string, fallback: number): number => {
+        const parsed = Number.parseFloat(value);
+        return Number.isFinite(parsed) ? parsed : fallback;
+      };
+
+      const pinned: {
+        el: HTMLElement;
+        pseudo: string | null;
+        rule: CSSStyleRule | null;
+      }[] = [];
       const collected: PinnedFact[] = [];
       fixed.forEach((el, i) => {
         const rect = base[i]!;
@@ -225,10 +309,6 @@ export const setupPinnedElements = async (
         if (!movesWithViewport) return;
 
         const style = view.getComputedStyle(el);
-        const inset = (value: string, fallback: number): number => {
-          const parsed = Number.parseFloat(value);
-          return Number.isFinite(parsed) ? parsed : fallback;
-        };
         const map =
           typeof el.computedStyleMap === 'function'
             ? el.computedStyleMap()
@@ -254,14 +334,65 @@ export const setupPinnedElements = async (
                   right: isAuto('right'),
                 },
         });
-        pinned.push(el);
+        pinned.push({ el, pseudo: null, rule: null });
       });
+
+      // Each element a pseudo-element belongs to is marked, and one rule per
+      // pseudo-element places it. The rule lives in the stylesheet list of the
+      // element's own tree, so that it matches inside a shadow root. The
+      // selector adds ids through `:not()`, which matches every element, so
+      // that it outweighs an author `!important` rule with up to three ids;
+      // one in a cascade layer wins regardless.
+      const marked: HTMLElement[] = [];
+      const sheets: { root: Document | ShadowRoot; sheet: CSSStyleSheet }[] =
+        [];
+      for (const { el, pseudo } of pseudos) {
+        if (pseudo !== '::backdrop' && fixedPseudoIsContained(el)) continue;
+        const style = view.getComputedStyle(el, pseudo);
+        const id = pinned.length;
+        const root = el.getRootNode() as Document | ShadowRoot;
+        let entry = sheets.find((it) => it.root === root);
+        if (entry == null) {
+          entry = { root, sheet: new view.CSSStyleSheet() };
+          sheets.push(entry);
+        }
+        entry.sheet.insertRule(
+          `[data-storycap-pinned~="${id}"]${':not(#storycap-pinned)'.repeat(4)}${pseudo} {}`,
+          entry.sheet.cssRules.length,
+        );
+        const rule = entry.sheet.cssRules[
+          entry.sheet.cssRules.length - 1
+        ] as CSSStyleRule;
+        el.setAttribute(
+          'data-storycap-pinned',
+          `${el.getAttribute('data-storycap-pinned') ?? ''} ${id}`.trim(),
+        );
+        marked.push(el);
+        // The pseudo-element has no rect and no Typed OM entry, so the used
+        // values are all there is: every inset moves, which keeps its size.
+        collected.push({
+          index: id,
+          used: {
+            top: inset(style.top, 0),
+            bottom: inset(style.bottom, 0),
+            left: inset(style.left, 0),
+            right: inset(style.right, 0),
+          },
+          auto: null,
+        });
+        pinned.push({ el, pseudo, rule });
+      }
+      for (const { root, sheet } of sheets) {
+        root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+      }
 
       state.__storycapPinned = {
         token,
         candidates,
         styles,
         pinned,
+        marked,
+        sheets,
       };
       return { token, facts: collected };
     },
@@ -285,21 +416,28 @@ export const applyPinnedInsets = async (
     (body, { applied, token }: { applied: ChunkInsets[]; token: string }) => {
       const state = (
         body.ownerDocument.defaultView as unknown as {
-          __storycapPinned?: { token: string; pinned: HTMLElement[] };
+          __storycapPinned?: {
+            token: string;
+            pinned: {
+              el: HTMLElement;
+              rule: CSSStyleRule | null;
+            }[];
+          };
         } | null
       )?.__storycapPinned;
       if (state?.token !== token) return;
 
       for (const it of applied) {
-        const el = state.pinned[it.index];
-        if (el == null) continue;
+        const target = state.pinned[it.index];
+        if (target == null) continue;
         // `important` so an author rule that also uses it cannot win back the
         // original placement; the used values this is derived from already
         // account for that rule.
+        const declarations = target.rule?.style ?? target.el.style;
         for (const property of ['top', 'bottom', 'left', 'right'] as const) {
           const value = it[property];
           if (value != null) {
-            el.style.setProperty(property, `${value}px`, 'important');
+            declarations.setProperty(property, `${value}px`, 'important');
           }
         }
       }
@@ -323,6 +461,8 @@ export const restorePinnedElements = async (
             token: string;
             candidates: HTMLElement[];
             styles: (string | null)[];
+            marked: HTMLElement[];
+            sheets: { root: Document | ShadowRoot; sheet: CSSStyleSheet }[];
           };
         })
       | null;
@@ -337,6 +477,14 @@ export const restorePinnedElements = async (
         el.setAttribute('style', style);
       }
     });
+    for (const el of state.marked) {
+      el.removeAttribute('data-storycap-pinned');
+    }
+    for (const { root, sheet } of state.sheets) {
+      root.adoptedStyleSheets = root.adoptedStyleSheets.filter(
+        (it) => it !== sheet,
+      );
+    }
     delete view.__storycapPinned;
     // A story that renders after a capture cut off by a timeout would
     // otherwise start at the last chunk. The token only tells that no later
