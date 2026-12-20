@@ -118,3 +118,13 @@ export const ZoomUpOddTall: Fixture = {
   render: () => `<div style="zoom:1.333">${farBottom}</div>`,
   parameters: unscaled,
 };
+
+// Probe: the same page as ProbeZoom075Sticky with the bars moved by `position: relative`
+export const ProbeZoom075Relative: Fixture = {
+  render: () => `<div style="zoom:0.75">
+    <div style="position:relative;top:100px;height:40px;background:#9fdf9f">sticky top</div>
+    ${tall(1500)}
+    <div style="position:relative;top:-620px;height:40px;background:#f2a0a0">sticky bottom</div>
+    ${tall(500)}</div>`,
+  parameters: unscaled,
+};
