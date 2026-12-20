@@ -298,11 +298,19 @@ export const setupPinnedElements = async (
         return { token, start, facts: [], range: measureRange() };
       }
 
-      // The whole `style` attribute is snapshotted so restoring cannot leak a
-      // property this pass sets, and cannot resurrect an element the story
-      // itself had hidden.
+      // Only the properties this pass writes are snapshotted, so that putting
+      // them back cannot overwrite what the story's own code rendered during
+      // the capture (an element it hid, an opacity it changed).
+      const written = ['position', 'top', 'right', 'bottom', 'left', 'inset'];
       const candidates = [...sticky, ...fixed];
-      const styles = candidates.map((el) => el.getAttribute('style'));
+      const styles = candidates.map((el) => ({
+        attribute: el.getAttribute('style'),
+        written: written.map((property) => ({
+          property,
+          value: el.style.getPropertyValue(property),
+          priority: el.style.getPropertyPriority(property),
+        })),
+      }));
 
       const stuck = sticky.map((el) => el.getBoundingClientRect());
       for (const el of sticky) {
@@ -543,8 +551,8 @@ export const applyPinnedInsets = async (
 };
 
 /**
- * Puts every touched element's `style` attribute back exactly as it was and
- * the page back where the story left it scrolled.
+ * Puts the inline properties the capture wrote back as they were, unless the
+ * story wrote them since, and the page back where the story left it scrolled.
  */
 export const restorePinnedElements = async (
   frame: Frame,
@@ -557,7 +565,10 @@ export const restorePinnedElements = async (
             token: string;
             start: Offset;
             candidates: HTMLElement[];
-            styles: (string | null)[];
+            styles: {
+              attribute: string | null;
+              written: { property: string; value: string; priority: string }[];
+            }[];
             marked: HTMLElement[];
             sheets: { root: Document | ShadowRoot; sheet: CSSStyleSheet }[];
           };
@@ -567,11 +578,42 @@ export const restorePinnedElements = async (
     if (view == null || state?.token !== token) return;
 
     state.candidates.forEach((el, i) => {
-      const style = state.styles[i];
-      if (style == null) {
+      const { attribute, written } = state.styles[i]!;
+      // `inset: var(--x) auto auto auto` reads back empty through each of its
+      // longhands, so the shorthand is the one put back.
+      const inset = written.find((it) => it.property === 'inset')!;
+      const viaShorthand =
+        inset.value !== '' &&
+        written.every(
+          (it) =>
+            it.property === 'inset' ||
+            it.property === 'position' ||
+            it.value === '',
+        );
+      const insets = ['top', 'right', 'bottom', 'left'];
+      // Put back as a whole only while the capture's writes still cover all
+      // four, so that a longhand the story wrote since is not overwritten.
+      const putBackInset =
+        viaShorthand &&
+        insets.every((it) => el.style.getPropertyPriority(it) === 'important');
+      for (const { property, value, priority } of written) {
+        if (property === 'inset') continue;
+        // Everything this pass writes is `!important`, so a value without it
+        // is one the story wrote after, and stays.
+        if (el.style.getPropertyPriority(property) !== 'important') continue;
+        if (viaShorthand && property !== 'position') {
+          el.style.removeProperty(property);
+        } else if (value === '') {
+          el.style.removeProperty(property);
+        } else {
+          el.style.setProperty(property, value, priority);
+        }
+      }
+      if (putBackInset) {
+        el.style.setProperty('inset', inset.value, inset.priority);
+      }
+      if (attribute == null && el.getAttribute('style') === '') {
         el.removeAttribute('style');
-      } else {
-        el.setAttribute('style', style);
       }
     });
     for (const el of state.marked) {

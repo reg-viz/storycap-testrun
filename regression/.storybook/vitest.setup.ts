@@ -153,7 +153,11 @@ const check = async (context: StoryContext): Promise<string[]> => {
       expectations,
       window.devicePixelRatio,
     );
-  const failures = [...scrollFailures, ...imageFailures];
+  const failures = [
+    ...scrollFailures,
+    ...(expectations.afterCapture?.() ?? []),
+    ...imageFailures,
+  ];
 
   if (expectations.deterministic !== false) {
     if (story.run == null) {
