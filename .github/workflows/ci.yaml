@@ -105,6 +105,22 @@ jobs:
           retention-days: 90
           threshold-pixel: 40
 
+      # reg-actions only reports a diff in a comment and writes no result
+      # file, so the automerge-gate workflow decides from this listing of its
+      # workspace whether the changes are declared in the PR body.
+      - name: List compared screenshots
+        if: github.event_name == 'pull_request'
+        working-directory: __reg__
+        run: find . -type f -printf '%P\n' | LC_ALL=C sort > ../reg-files.txt
+
+      - uses: actions/upload-artifact@v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          name: reg-files
+          path: reg-files.txt
+          if-no-files-found: error
+          retention-days: 90
+
   publish:
     name: Publish
     runs-on: ubuntu-latest

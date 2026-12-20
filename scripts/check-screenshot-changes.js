@@ -1,0 +1,387 @@
+// Fails a pull request whose example screenshots changed or were deleted
+// unless its body declares each of them, with a reason, under a
+// "Screenshot changes" heading. Runs in the automerge-gate workflow; reads
+// the list of files reg-actions left in `__reg__`, which the CI run of the
+// same head uploads as the `reg-files` artifact.
+//
+// Plain Node with no dependencies, so the workflow needs no install.
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+
+export const DECLARATION_HEADING = 'Screenshot changes';
+
+const CI_WORKFLOW = 'ci.yaml';
+const FILES_ARTIFACT = 'reg-files';
+const FILES_NAME = 'reg-files.txt';
+const POLL_INTERVAL_MS = 20_000;
+
+/**
+ * Splits the `find` listing of `__reg__` into reg-actions' three directories.
+ * Paths are relative to each directory, the form reg reports them in.
+ *
+ * @param {string} text
+ * @returns {{ actual: string[], expected: string[], diff: string[] }}
+ */
+export const parseRegFiles = (text) => {
+  /** @type {{ actual: string[], expected: string[], diff: string[] }} */
+  const files = { actual: [], expected: [], diff: [] };
+  /** @type {Record<string, 'actual' | 'expected' | 'diff'>} */
+  const dirs = {
+    '1_actual': 'actual',
+    '2_expected': 'expected',
+    '0_diff': 'diff',
+  };
+  for (const line of text.split('\n')) {
+    const entry = line.trim();
+    const slash = entry.indexOf('/');
+    const key = dirs[entry.slice(0, slash)];
+    if (slash > 0 && key !== undefined) {
+      files[key].push(entry.slice(slash + 1));
+    }
+  }
+  return files;
+};
+
+/** @param {string} file */
+const stem = (file) => file.replace(/\.[^./]+$/, '');
+
+/**
+ * reg-actions v3 writes no result JSON, so the result is rebuilt from its
+ * workspace: a diff image (`.webp` for any input) exists only for an image
+ * that changed beyond the thresholds.
+ *
+ * @param {{ actual: string[], expected: string[], diff: string[] }} files
+ */
+export const classifyScreenshots = ({ actual, expected, diff }) => {
+  const expectedSet = new Set(expected);
+  const actualSet = new Set(actual);
+  const diffStems = new Set(diff.map(stem));
+  const sorted = (/** @type {string[]} */ list) => [...list].sort();
+  return {
+    changed: sorted(
+      actual.filter((f) => expectedSet.has(f) && diffStems.has(stem(f))),
+    ),
+    passed: sorted(
+      actual.filter((f) => expectedSet.has(f) && !diffStems.has(stem(f))),
+    ),
+    added: sorted(actual.filter((f) => !expectedSet.has(f))),
+    deleted: sorted(expected.filter((f) => !actualSet.has(f))),
+  };
+};
+
+/**
+ * Reads the list items under every "Screenshot changes" heading of a PR body:
+ * "- `path/to/image.png`: reason". The section ends at the next heading.
+ *
+ * @param {string} body
+ * @returns {{ entries: { file: string, reason: string }[], errors: string[] }}
+ */
+export const parseDeclaration = (body) => {
+  /** @type {Map<string, string>} */
+  const entries = new Map();
+  /** @type {string[]} */
+  const errors = [];
+  let inSection = false;
+  let inFence = false;
+  const lines = body.replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/);
+  for (const line of lines) {
+    if (/^\s{0,3}(```|~~~)/.test(line)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    const heading = /^\s{0,3}#{1,6}\s+(.*?)[\s#]*$/.exec(line);
+    if (heading) {
+      inSection =
+        (heading[1] ?? '').toLowerCase() === DECLARATION_HEADING.toLowerCase();
+      continue;
+    }
+    const item = inSection ? /^\s*[-*+]\s+(.*)$/.exec(line) : null;
+    if (!item) continue;
+    const declared = /^`([^`]+)`(.*)$/.exec((item[1] ?? '').trim());
+    if (!declared) {
+      errors.push(
+        `Could not read \`${line.trim()}\`: start the item with the image path in backticks.`,
+      );
+      continue;
+    }
+    const file = (declared[1] ?? '').trim();
+    const reason = (declared[2] ?? '').replace(/^\s*[:\-–—]?\s*/, '').trim();
+    if (reason === '') {
+      errors.push(`\`${file}\` needs a reason after the path.`);
+      continue;
+    }
+    entries.set(file, reason);
+  }
+  return {
+    entries: [...entries].map(([file, reason]) => ({ file, reason })),
+    errors,
+  };
+};
+
+/**
+ * @param {ReturnType<typeof classifyScreenshots>} result
+ * @param {{ file: string }[]} entries
+ */
+export const compareDeclaration = (result, entries) => {
+  const declared = new Set(entries.map((e) => e.file));
+  const mustDeclare = [...result.changed, ...result.deleted];
+  const mustDeclareSet = new Set(mustDeclare);
+  const added = new Set(result.added);
+  const passed = new Set(result.passed);
+  return {
+    undeclared: mustDeclare.filter((f) => !declared.has(f)).sort(),
+    extra: entries
+      .map((e) => e.file)
+      .filter((f) => !mustDeclareSet.has(f))
+      .sort()
+      .map((file) => ({
+        file,
+        state: added.has(file)
+          ? 'new'
+          : passed.has(file)
+            ? 'unchanged'
+            : 'not captured',
+      })),
+  };
+};
+
+/**
+ * Builds the check's message. `baseline` names the run the comparison used
+ * as the base; it is only read when the base had no screenshots.
+ *
+ * @param {{
+ *   files: { actual: string[], expected: string[], diff: string[] },
+ *   body: string,
+ *   baseline: { sha: string, runUrl: string | null },
+ * }} input
+ * @returns {{ ok: boolean, title: string, markdown: string }}
+ */
+export const evaluate = ({ files, body, baseline }) => {
+  if (files.expected.length === 0) {
+    const where = baseline.runUrl
+      ? `Rerun CI for \`${baseline.sha}\` on main (${baseline.runUrl}) to regenerate it`
+      : `Rerun CI for \`${baseline.sha}\` on main to regenerate it; no CI run was found for that commit, so rebase the PR onto main instead`;
+    return {
+      ok: false,
+      title: 'The base commit has no screenshots to compare with',
+      markdown: [
+        `The base commit \`${baseline.sha}\` has no screenshots to compare with: its CI artifact \`reg\` is missing or expired, so every image looked new and nothing was compared.`,
+        '',
+        `${where}, then run this check again (push, or re-run the automerge-gate workflow).`,
+      ].join('\n'),
+    };
+  }
+
+  const result = classifyScreenshots(files);
+  const { entries, errors } = parseDeclaration(body);
+  const { undeclared, extra } = compareDeclaration(result, entries);
+  /** @type {string[]} */
+  const problems = [];
+
+  if (undeclared.length > 0) {
+    problems.push(
+      `These existing screenshots changed or were deleted, but the PR body does not declare them. Users comparing images by path would see them as diffs. If the change is intended, add each one with the reason to the PR body (the check runs again when the body is edited); otherwise fix the change.`,
+      '',
+      '```markdown',
+      `## ${DECLARATION_HEADING}`,
+      '',
+      ...undeclared.map(
+        (f) =>
+          `- \`${f}\`: ${result.deleted.includes(f) ? '<why it was deleted>' : '<why it changed>'}`,
+      ),
+      '```',
+      '',
+    );
+  }
+  if (extra.length > 0) {
+    problems.push(
+      'These declared screenshots did not change, so the declaration no longer matches the PR. Remove them from the PR body:',
+      '',
+      ...extra.map(
+        ({ file, state }) =>
+          `- \`${file}\` (${state === 'new' ? 'new image, which needs no declaration' : state})`,
+      ),
+      '',
+    );
+  }
+  if (errors.length > 0) {
+    problems.push(
+      `The "${DECLARATION_HEADING}" section could not be read:`,
+      '',
+      ...errors.map((e) => `- ${e}`),
+      '',
+    );
+  }
+
+  const counts = `${result.changed.length} changed, ${result.deleted.length} deleted, ${result.added.length} new, ${result.passed.length} unchanged`;
+  if (problems.length > 0) {
+    return {
+      ok: false,
+      title:
+        undeclared.length > 0
+          ? `${undeclared.length} screenshot change(s) not declared in the PR body`
+          : 'The screenshot declaration does not match the comparison',
+      markdown: [...problems, `Comparison: ${counts}.`].join('\n'),
+    };
+  }
+  return {
+    ok: true,
+    title: 'Screenshot changes match the declaration',
+    markdown: [
+      `Comparison: ${counts}.`,
+      ...(entries.length > 0
+        ? [
+            '',
+            'Declared:',
+            '',
+            ...entries.map((e) => `- \`${e.file}\`: ${e.reason}`),
+          ]
+        : []),
+      ...(result.added.length > 0
+        ? [
+            '',
+            'New (no declaration needed):',
+            '',
+            ...result.added.map((f) => `- \`${f}\``),
+          ]
+        : []),
+    ].join('\n'),
+  };
+};
+
+/** @param {string[]} args */
+const gh = (args) => {
+  const res = spawnSync('gh', args, { encoding: 'utf8' });
+  if (res.status !== 0) {
+    throw new Error(`gh ${args.join(' ')} failed: ${res.stderr.trim()}`);
+  }
+  return res.stdout;
+};
+
+/** @param {string[]} args */
+const ghJson = (args) => JSON.parse(gh(args));
+
+/**
+ * @param {{ repo: string, sha: string, event?: string }} input
+ * @returns {{ id: number, status: string, conclusion: string | null, html_url: string, created_at: string } | null}
+ */
+const findCiRun = ({ repo, sha, event }) => {
+  const query = `head_sha=${sha}${event ? `&event=${event}` : ''}&per_page=20`;
+  /** @type {{ workflow_runs: { id: number, status: string, conclusion: string | null, html_url: string, created_at: string }[] }} */
+  const { workflow_runs } = ghJson([
+    'api',
+    `repos/${repo}/actions/workflows/${CI_WORKFLOW}/runs?${query}`,
+  ]);
+  return (
+    [...workflow_runs].sort((a, b) =>
+      b.created_at.localeCompare(a.created_at),
+    )[0] ?? null
+  );
+};
+
+/** @param {{ ok: boolean, title: string, markdown: string }} report */
+const publish = (report) => {
+  const heading = `### ${report.ok ? 'Passed' : 'Failed'}: ${report.title}`;
+  const text = `${heading}\n\n${report.markdown}\n`;
+  console.log(text);
+  if (process.env['GITHUB_STEP_SUMMARY']) {
+    fs.appendFileSync(process.env['GITHUB_STEP_SUMMARY'], text);
+  }
+  if (!report.ok) {
+    const escape = (/** @type {string} */ s) =>
+      s.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+    console.log(
+      `::error title=${escape(report.title)}::${escape(report.markdown)}`,
+    );
+    process.exitCode = 1;
+  }
+};
+
+/** @param {string} name */
+const requireEnv = (name) => {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is not set`);
+  return value;
+};
+
+const main = async () => {
+  const repo = requireEnv('GITHUB_REPOSITORY');
+  const prNumber = requireEnv('PR_NUMBER');
+  const headSha = requireEnv('HEAD_SHA');
+  const deadline =
+    Date.now() + Number(process.env['WAIT_MINUTES'] ?? '17') * 60_000;
+
+  let run = findCiRun({ repo, sha: headSha, event: 'pull_request' });
+  while (run?.status !== 'completed') {
+    if (Date.now() > deadline) {
+      publish({
+        ok: false,
+        title: 'CI did not finish in time',
+        markdown: `No completed CI run for \`${headSha}\` ${run ? `(${run.html_url} is ${run.status})` : '(none started)'}. Re-run the automerge-gate workflow once CI has finished.`,
+      });
+      return;
+    }
+    console.log(
+      `Waiting for CI on ${headSha}: ${run ? `${run.html_url} is ${run.status}` : 'no run yet'}`,
+    );
+    await sleep(POLL_INTERVAL_MS);
+    run = findCiRun({ repo, sha: headSha, event: 'pull_request' });
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reg-files-'));
+  try {
+    gh([
+      'run',
+      'download',
+      String(run.id),
+      '-R',
+      repo,
+      '-n',
+      FILES_ARTIFACT,
+      '-D',
+      dir,
+    ]);
+  } catch (e) {
+    console.log(e instanceof Error ? e.message : String(e));
+    publish({
+      ok: false,
+      title: 'CI did not compare the screenshots',
+      markdown: `CI run ${run.html_url} ended with \`${run.conclusion}\` and did not upload \`${FILES_ARTIFACT}\` (the Visual Regression Test job writes it). Fix CI, then run this check again (push, or re-run the automerge-gate workflow).`,
+    });
+    return;
+  }
+  const files = parseRegFiles(
+    fs.readFileSync(path.join(dir, FILES_NAME), 'utf8'),
+  );
+  if (files.actual.length === 0) {
+    throw new Error(`${FILES_NAME} lists no captured screenshots`);
+  }
+
+  /** @type {{ body: string | null, base: { sha: string } }} */
+  const pull = ghJson(['api', `repos/${repo}/pulls/${prNumber}`]);
+  let baseline = {
+    sha: pull.base.sha,
+    runUrl: /** @type {string | null} */ (null),
+  };
+  if (files.expected.length === 0) {
+    // reg-actions compares with the merge base of the PR's base and head.
+    const sha = gh([
+      'api',
+      `repos/${repo}/compare/${pull.base.sha}...${headSha}`,
+      '--jq',
+      '.merge_base_commit.sha',
+    ]).trim();
+    baseline = { sha, runUrl: findCiRun({ repo, sha })?.html_url ?? null };
+  }
+
+  publish(evaluate({ files, body: pull.body ?? '', baseline }));
+};
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  await main();
+}
