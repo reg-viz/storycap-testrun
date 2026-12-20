@@ -85,6 +85,26 @@ describe('parseDeclaration', () => {
     expect(parseDeclaration(body).entries).toEqual([]);
   });
 
+  test('follows GitHub for unclosed comments, fence kinds, and `<!--` in code', () => {
+    expect(
+      parseDeclaration('<!-- notes\n## Screenshot changes\n- `hidden.png`: x')
+        .entries,
+    ).toEqual([]);
+    const fences = [
+      '````',
+      '```',
+      '~~~',
+      '````',
+      'Handles `<!--` in prose',
+      '## Screenshot changes',
+      '- `a.png`: ok',
+      '<!-- template -->',
+    ].join('\n');
+    expect(parseDeclaration(fences).entries).toEqual([
+      { file: 'a.png', reason: 'ok' },
+    ]);
+  });
+
   test('reports items without a path or a reason', () => {
     const body = '### screenshot changes\n- a.png: x\n- `b.png`\n- `c.png`:  ';
     expect(parseDeclaration(body).errors).toEqual([
