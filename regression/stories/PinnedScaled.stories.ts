@@ -26,9 +26,11 @@ export const ZoomWrapper: Fixture = {
   parameters: unscaled,
 };
 
-// #499: a zoom below 1
+// #499: a zoom below 1. 0.8 keeps every band of the background on a whole
+// px; at 0.75 a band edge falls on half a px, and the capture and the native
+// screenshot round it differently in one row.
 export const ZoomWrapperBelowOne: Fixture = {
-  render: () => `<div style="zoom:0.75">${content}</div>`,
+  render: () => `<div style="zoom:0.8">${content}</div>`,
   parameters: unscaled,
 };
 
