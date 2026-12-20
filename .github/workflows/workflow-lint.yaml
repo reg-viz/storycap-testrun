@@ -14,8 +14,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  jactionlint:
-    name: jactionlint
+  arbitre:
+    name: arbitre
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -25,7 +25,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: docker://ghcr.io/jdx/jactionlint:2.6.0@sha256:323474d5999ac01a4712d99a8c21d245b62f79977a1e9cc8795f321142a087d7
+      - uses: docker://ghcr.io/jdx/arbitre:3.1.0@sha256:0518eacbcb163932604cd17e6d51f10f300d9590f2795e44797a3f7088971b1b
         with:
           args: --color
 
