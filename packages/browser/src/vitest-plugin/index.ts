@@ -1413,8 +1413,9 @@ const createTakeScreenshot =
           }
         }
         if (buffer == null) {
-          // A take cut off while the page was measured, here after it got
-          // small enough to fit the viewport, must not take the next story.
+          // A take cut off while the page was measured, at the start or
+          // after it got small enough to fit the viewport, must not take
+          // the next story.
           controller.signal.throwIfAborted();
           const screenshotOptions: Parameters<
             ReturnType<typeof context.iframe.locator>['screenshot']
