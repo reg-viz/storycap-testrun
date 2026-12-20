@@ -36,6 +36,7 @@ import type {
 } from 'vitest/node';
 import type { BrowserScreenshotContext } from '../context';
 import type { Pointer } from '../pointer';
+import { alignClipToDevicePixels } from './clip';
 import {
   applyPinnedInsets,
   computeChunkInsets,
@@ -939,14 +940,18 @@ async function captureFullPage(
           // The browser clamps a scroll past the edge, so the requested offset
           // is read back rather than assumed: the last chunk sits at the
           // bottom/right edge of the viewport, not at its top/left.
-          const reached = await context.iframe
+          const { ratio, ...reached } = await context.iframe
             .locator('body')
             .evaluate((body, { x, y }) => {
               const view = body.ownerDocument.defaultView;
               // A story that sets `scroll-behavior: smooth` would otherwise
               // leave the read-back on the pre-scroll position.
               view?.scrollTo({ top: y, left: x, behavior: 'instant' });
-              return { x: view?.scrollX ?? 0, y: view?.scrollY ?? 0 };
+              return {
+                x: view?.scrollX ?? 0,
+                y: view?.scrollY ?? 0,
+                ratio: view?.devicePixelRatio ?? 1,
+              };
             }, target);
           const visibleAt = (offset: { x: number; y: number }): Rect => ({
             x: offset.x - range.min.x,
@@ -1005,12 +1010,19 @@ async function captureFullPage(
             });
           }
 
+          // A `scale: 'css'` image has a pixel for each CSS px, which the clip
+          // is already aligned to.
+          const clip = alignClipToDevicePixels({
+            part,
+            visible,
+            ratio: options.scale === 'css' ? 1 : ratio,
+          });
           const chunkBuf = await context.page.screenshot({
             clip: {
-              x: iframeBox.x + (part.x - visible.x),
-              y: iframeBox.y + (part.y - visible.y),
-              width: part.width,
-              height: part.height,
+              x: iframeBox.x + clip.x,
+              y: iframeBox.y + clip.y,
+              width: clip.width,
+              height: clip.height,
             },
             animations: 'disabled',
             caret: 'hide',
