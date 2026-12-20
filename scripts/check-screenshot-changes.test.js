@@ -235,6 +235,14 @@ describe('evaluate', () => {
     );
   });
 
+  test('fails when CI recorded no PR or merge base', () => {
+    const report = run(
+      { files, body: declared },
+      { compared: parseRegTarget('') },
+    );
+    expect(report.title).toBe('CI did not record what it compared with');
+  });
+
   test('fails when another open PR has the same head', () => {
     const report = run({ files, body: declared }, { otherPulls: [9] });
     expect(report.ok).toBe(false);

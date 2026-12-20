@@ -232,6 +232,13 @@ export const evaluate = ({
       markdown: `${otherPulls.map((n) => `PR #${n}`).join(', ')} also has this commit as its head, and the required check on a commit cannot tell the PRs apart. Close the other PR, then re-run the automerge-gate workflow.`,
     };
   }
+  if (compared.pr === '' || compared.base === '') {
+    return {
+      ok: false,
+      title: 'CI did not record what it compared with',
+      markdown: `The CI run of this head uploaded no PR number or merge base with its listing, so the comparison cannot be tied to PR #${pull.number}; ${COMPARE_AGAIN}.`,
+    };
+  }
   if (compared.pr !== pull.number || compared.base !== pull.mergeBase) {
     return {
       ok: false,
@@ -346,10 +353,10 @@ const ghJson = (args) => JSON.parse(gh(args));
 /** @typedef {{ id: number, status: string, conclusion: string | null, html_url: string }} CiRun */
 
 /**
- * Picks the CI run to read among those of one head. Two events at once (a
- * push and a base change) start two runs in the same second, and CI's
- * concurrency cancels one, so a cancelled run is used only when it is all
- * there is; run ids grow, timestamps can tie.
+ * Picks the CI run to read among those of one head. Two pull_request runs
+ * can start for one head in the same second, and CI's concurrency cancels
+ * one, so a cancelled run is used only when it is all there is; run ids
+ * grow, timestamps can tie.
  *
  * @param {CiRun[]} runs
  * @returns {CiRun | null}
@@ -463,7 +470,6 @@ const main = async () => {
   publish(
     evaluate({
       files,
-      // Without the file the comparison cannot be tied to this PR and base.
       compared: parseRegTarget(
         fs.existsSync(path.join(dir, TARGET_NAME))
           ? fs.readFileSync(path.join(dir, TARGET_NAME), 'utf8')
