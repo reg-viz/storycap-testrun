@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { waitForLoadingResources } from './wait-for-stable';
+import { trackScroll, waitForLoadingResources } from './wait-for-stable';
 
 const browser = vi.hoisted(() => ({ name: 'chromium' }));
 
@@ -73,5 +73,87 @@ describe('waitForLoadingResources', () => {
     await expect(waitForLoadingResources({ timeout: 2000 })).resolves.toEqual(
       [],
     );
+  });
+});
+
+describe('trackScroll', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('returns at once when nothing scrolled', async () => {
+    const tracker = trackScroll();
+    await expect(tracker.settled()).resolves.toBeUndefined();
+    tracker.dispose();
+  });
+
+  test('waits until scroll events stop, also those of a nested container', async () => {
+    vi.useFakeTimers();
+    const container = document.createElement('div');
+    document.body.append(container);
+    const tracker = trackScroll();
+    // Scroll events do not bubble, so only a capture-phase listener sees it.
+    container.dispatchEvent(new Event('scroll'));
+    let settled = false;
+    void tracker.settled({ quietPeriod: 100 }).then(() => {
+      settled = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(80);
+    container.dispatchEvent(new Event('scroll'));
+    await vi.advanceTimersByTimeAsync(80);
+    expect(settled).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(30);
+    expect(settled).toBe(true);
+    tracker.dispose();
+    container.remove();
+  });
+
+  test('gives up after the limit when the page never stops scrolling', async () => {
+    vi.useFakeTimers();
+    const tracker = trackScroll();
+    const timer = setInterval(() => {
+      document.dispatchEvent(new Event('scroll'));
+    }, 16);
+    document.dispatchEvent(new Event('scroll'));
+    let settled = false;
+    void tracker.settled({ quietPeriod: 100, limit: 500 }).then(() => {
+      settled = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(400);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(150);
+    expect(settled).toBe(true);
+    clearInterval(timer);
+    tracker.dispose();
+  });
+
+  test('stops listening after dispose', async () => {
+    vi.useFakeTimers();
+    const tracker = trackScroll();
+    tracker.dispose();
+    document.dispatchEvent(new Event('scroll'));
+    await expect(
+      tracker.settled({ quietPeriod: 100 }),
+    ).resolves.toBeUndefined();
+  });
+
+  test('rejects when aborted while waiting', async () => {
+    vi.useFakeTimers();
+    const tracker = trackScroll();
+    document.dispatchEvent(new Event('scroll'));
+    const controller = new AbortController();
+    const result = tracker.settled({
+      quietPeriod: 100,
+      signal: controller.signal,
+    });
+    controller.abort(new Error('aborted'));
+    await Promise.all([
+      expect(result).rejects.toThrow('aborted'),
+      vi.advanceTimersByTimeAsync(100),
+    ]);
+    tracker.dispose();
   });
 });

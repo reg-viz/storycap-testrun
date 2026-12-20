@@ -26,7 +26,7 @@
 
 **Stability and reliability:**
 
-- **Intelligent waiting**: Automatically detects when rendering is truly complete using CDP metrics and in-flight requests
+- **Intelligent waiting**: Automatically detects when rendering is truly complete using CDP metrics and in-flight requests, and until a smooth scroll that a play function started has ended
 - **Hash verification**: Ensures screenshot consistency through multiple capture comparison
 - **Flaky prevention**: Built-in masking and removal for dynamic content
 
@@ -516,7 +516,7 @@ Must be `2` or more, because each capture is compared with the one before it. A 
 **Type:** `number`  
 **Default:** 80% of Vitest's [`hookTimeout`](https://vitest.dev/config/hooktimeout) (24000 with the browser-mode default of 30000)
 
-The time limit in milliseconds for the wait for the page to settle before the screenshot: the page load, the wait for in-flight requests ([`flakiness.network`](#flakinessnetworkenabled)), metrics monitoring, and the check for images and fonts still loading before the preCapture hooks. The [`delay`](#delay) parameter and the retakes ([`flakiness.retake`](#flakinessretakeenabled)) come after it and do not count against it. A story that has not settled by then fails with a `StabilityTimeoutError` that names the story, the limit and where it was set, the images and fonts still loading, and the options that change it, rather than with Vitest's `Hook timed out` error, which names neither the story nor what to change.
+The time limit in milliseconds for the wait for the page to settle before the screenshot: the page load, the wait for in-flight requests ([`flakiness.network`](#flakinessnetworkenabled)), metrics monitoring, the wait for scrolling to end (up to 3 s, after which the capture goes on), and the check for images and fonts still loading before the preCapture hooks. The [`delay`](#delay) parameter and the retakes ([`flakiness.retake`](#flakinessretakeenabled)) come after it and do not count against it. A story that has not settled by then fails with a `StabilityTimeoutError` that names the story, the limit and where it was set, the images and fonts still loading, and the options that change it, rather than with Vitest's `Hook timed out` error, which names neither the story nor what to change.
 
 The default is read from the `hookTimeout` of the Vitest project when the capture runs, and leaves the rest of the hook's time to `delay`, the retakes and the hooks. When `hookTimeout` is `0`, which runs hooks without a limit, the default is 24000. A timeout passed to `afterEach` itself (`afterEach(fn, 60_000)`) cannot be read, so set this option to match it.
 
