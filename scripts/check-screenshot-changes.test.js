@@ -23,7 +23,7 @@ const compared = { pr: '7', base: 'abc1234' };
 
 /**
  * @param {{ files: ReturnType<typeof parseRegFiles>, body: string }} input
- * @param {Partial<{ state: string, mergeBase: string, compared: typeof compared, baselineRunUrl: string | null }>} [overrides]
+ * @param {Partial<{ state: string, mergeBase: string, otherPulls: number[], compared: typeof compared, baselineRunUrl: string | null }>} [overrides]
  */
 const run = ({ files, body }, overrides = {}) =>
   evaluate({
@@ -35,6 +35,7 @@ const run = ({ files, body }, overrides = {}) =>
       body,
       mergeBase: overrides.mergeBase ?? 'abc1234',
     },
+    otherPulls: overrides.otherPulls ?? [],
     baselineRunUrl: overrides.baselineRunUrl ?? null,
   });
 
@@ -123,11 +124,13 @@ describe('parseDeclaration', () => {
   });
 
   test('reports items without a path or a reason', () => {
-    const body = '### screenshot changes\n- a.png: x\n- `b.png`\n- `c.png`:  ';
+    const body =
+      '### screenshot changes\n- a.png: x\n- `b.png`\n- `c.png`:  \n- `d.png`: <why it changed>';
     expect(parseDeclaration(body).errors).toEqual([
       'Could not read `- a.png: x`: start the item with the image path in backticks.',
       '`b.png` needs a reason after the path.',
       '`c.png` needs a reason after the path.',
+      '`d.png` needs a reason in place of `<why it changed>`.',
     ]);
   });
 });
@@ -230,6 +233,12 @@ describe('evaluate', () => {
     expect(run({ files, body: declared }, { mergeBase: 'def5678' }).ok).toBe(
       false,
     );
+  });
+
+  test('fails when another open PR has the same head', () => {
+    const report = run({ files, body: declared }, { otherPulls: [9] });
+    expect(report.ok).toBe(false);
+    expect(report.markdown).toContain('PR #9 also has this commit as its head');
   });
 
   test('fails when the pull request is not open', () => {
