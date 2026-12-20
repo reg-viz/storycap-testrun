@@ -12,174 +12,103 @@ export type Edges = {
 };
 
 /**
- * Geometry of a single viewport-pinned (`position: fixed`) element, measured in
- * the story at scroll offset 0.
+ * What a single viewport-pinned (`position: fixed`) element needs to be held
+ * at the place it has at scroll offset 0.
  */
 export type PinnedFact = {
   /** Position in the browser-side element list, used to address it per chunk. */
   index: number;
-  /** Border-box rect in viewport coordinates. */
-  rect: Edges;
-  /** Used inset values in px, as the browser resolved them. */
+  /** Used inset values in px, as the browser resolved them at scroll 0. */
   used: Edges;
   /**
-   * Whether each *computed* inset is `auto`, which is what says the element is
-   * anchored to the bottom/right rather than the top/left. Only CSS Typed OM
-   * reports this: `getComputedStyle` resolves an omitted inset to its used
-   * static position, so a `bottom: 0` footer reads back a pixel `top` there.
-   * `null` when Typed OM is unavailable and the anchor has to be guessed.
+   * Whether each *computed* inset is `auto`. Only CSS Typed OM reports this:
+   * `getComputedStyle` resolves an omitted inset to a pixel value. `null` when
+   * Typed OM is unavailable.
    */
   auto: { top: boolean; bottom: boolean; left: boolean; right: boolean } | null;
 };
 
-/** Where a pinned element belongs in the stitched image, in document coordinates. */
-export type TargetRect = Edges & {
-  /** The element covers the viewport on that axis, so it spans the document. */
-  stretchY: boolean;
-  stretchX: boolean;
-};
-
-/** Inline insets to apply for one chunk. `null` means `auto`. */
+/** Inline insets to apply for one chunk. `null` leaves that inset as it is. */
 export type ChunkInsets = {
   index: number;
-  top: number;
+  top: number | null;
   bottom: number | null;
-  left: number;
+  left: number | null;
   right: number | null;
 };
 
-export type PinnedSetup = {
-  facts: PinnedFact[];
-  targets: TargetRect[];
-};
-
-// Sub-pixel layout means an overlay pinned to both edges can read back a
-// fraction short of the viewport box.
-const SPAN_EPSILON = 0.5;
-
 /**
- * An element is anchored to the trailing edge when that inset is set and the
- * leading one is not. Without Typed OM the anchor is unknown, so the nearer
- * viewport edge is assumed — no worse than treating everything as
- * leading-anchored, which is what duplicated bottom bars in the first place.
- */
-const isTrailingAnchored = (
-  trailingAuto: boolean | undefined,
-  leadingAuto: boolean | undefined,
-  distanceToTrailing: number,
-  distanceToLeading: number,
-): boolean =>
-  trailingAuto == null || leadingAuto == null
-    ? distanceToTrailing < distanceToLeading
-    : !trailingAuto && leadingAuto;
-
-/**
- * Resolves where a pinned element should sit in the stitched image.
+ * Shifts the insets of one axis by the scroll offset `delta`, so that the
+ * element is painted where it is at scroll 0.
  *
- * Placement follows the capture viewport: the element keeps the offset it has
- * from the viewport edge it is anchored to, and that offset is re-applied
- * against the matching document edge. An element that covers the whole viewport
- * is the exception — it stretches across the whole document, which is what an
- * `inset: 0` overlay is expected to do.
+ * Only the insets the author set move: an `auto` one stays `auto`, so the
+ * element keeps the size it has on screen. Setting the opposite inset as well
+ * would turn an `auto` size into one stretched between the two insets, which
+ * changes how percentage sizes inside it resolve. Without Typed OM both move,
+ * which keeps the box where it is and its size too.
  */
-export const computeTargetRect = (
-  fact: PinnedFact,
-  scrollSize: Size,
-  viewport: Size,
-): TargetRect => {
-  const { rect } = fact;
-  const height = rect.bottom - rect.top;
-  const width = rect.right - rect.left;
-
-  const stretchY =
-    rect.top <= SPAN_EPSILON && rect.bottom >= viewport.height - SPAN_EPSILON;
-  const stretchX =
-    rect.left <= SPAN_EPSILON && rect.right >= viewport.width - SPAN_EPSILON;
-
-  // Distance from the viewport's trailing edge, re-anchored to the document's.
-  const fromBottom = scrollSize.height - (viewport.height - rect.bottom);
-  const fromRight = scrollSize.width - (viewport.width - rect.right);
-
-  const bottomAnchored = isTrailingAnchored(
-    fact.auto?.bottom,
-    fact.auto?.top,
-    viewport.height - rect.bottom,
-    rect.top,
-  );
-  const rightAnchored = isTrailingAnchored(
-    fact.auto?.right,
-    fact.auto?.left,
-    viewport.width - rect.right,
-    rect.left,
-  );
-
-  let top: number;
-  let bottom: number;
-  if (stretchY) {
-    top = rect.top;
-    bottom = fromBottom;
-  } else if (bottomAnchored) {
-    bottom = fromBottom;
-    top = bottom - height;
-  } else {
-    top = rect.top;
-    bottom = top + height;
+const shiftAxis = (
+  used: { lead: number; trail: number },
+  auto: { lead: boolean; trail: boolean } | null,
+  delta: number,
+): { lead: number | null; trail: number | null } => {
+  const lead = used.lead - delta;
+  const trail = used.trail + delta;
+  if (auto == null) {
+    return { lead, trail };
   }
-
-  let left: number;
-  let right: number;
-  if (stretchX) {
-    left = rect.left;
-    right = fromRight;
-  } else if (rightAnchored) {
-    right = fromRight;
-    left = right - width;
-  } else {
-    left = rect.left;
-    right = left + width;
-  }
-
-  return { top, bottom, left, right, stretchY, stretchX };
+  // Neither inset set: the box sits at its static position, which the used
+  // leading inset already holds.
+  const moveLead = !auto.lead || auto.trail;
+  return {
+    lead: moveLead ? lead : null,
+    trail: auto.trail ? null : trail,
+  };
 };
 
 /**
- * Translates a target rect into inline insets for one chunk.
+ * Translates the scroll offset of one chunk into inline insets that hold the
+ * element where it is at scroll 0.
  *
- * The element stays `position: fixed`, so it is placed relative to the viewport
- * at the offset the page actually reached. Working in deltas from the used
- * inset — rather than assigning the target coordinate outright — keeps margins
- * and `box-sizing` out of the arithmetic.
- *
- * An element that overlaps only part of a chunk is positioned across the clip
- * boundary and each chunk paints its own slice, so stitching puts it back
- * together. That is what keeps a bottom-anchored bar intact when the last chunk
- * is shorter than the bar itself.
+ * This matches Playwright's own full-page screenshot of a page, which the node
+ * package takes: the page is painted beyond the viewport, and a fixed element
+ * stays where the first screen shows it. An element that overlaps only part of
+ * a chunk is placed across the clip boundary, and each chunk paints its own
+ * slice; a chunk it does not overlap paints none of it.
  */
 export const computeChunkInsets = (
   fact: PinnedFact,
-  target: TargetRect,
   reached: Offset,
-): ChunkInsets => ({
-  index: fact.index,
-  top: fact.used.top + (target.top - reached.y - fact.rect.top),
-  bottom: target.stretchY
-    ? fact.used.bottom - (target.bottom - reached.y - fact.rect.bottom)
-    : null,
-  left: fact.used.left + (target.left - reached.x - fact.rect.left),
-  right: target.stretchX
-    ? fact.used.right - (target.right - reached.x - fact.rect.right)
-    : null,
-});
+): ChunkInsets => {
+  const vertical = shiftAxis(
+    { lead: fact.used.top, trail: fact.used.bottom },
+    fact.auto == null ? null : { lead: fact.auto.top, trail: fact.auto.bottom },
+    reached.y,
+  );
+  const horizontal = shiftAxis(
+    { lead: fact.used.left, trail: fact.used.right },
+    fact.auto == null ? null : { lead: fact.auto.left, trail: fact.auto.right },
+    reached.x,
+  );
+  return {
+    index: fact.index,
+    top: vertical.lead,
+    bottom: vertical.trail,
+    left: horizontal.lead,
+    right: horizontal.trail,
+  };
+};
 
 /**
- * Neutralizes sticky elements and measures the fixed ones.
+ * Holds sticky elements where they are at scroll 0 and measures the fixed ones.
  *
- * Sticky elements are taken out of their stuck state rather than hidden:
- * `position: relative` with no insets leaves the box in flow where it sits at
- * scroll 0, which is what a viewport tall enough to hold the whole story would
- * render, and it then tiles across chunks like any other content. Only elements
- * whose scroll port is the document are touched, so a sticky table header
- * inside its own scroll container keeps behaving normally.
+ * A sticky element is measured at scroll 0, then turned into `position:
+ * relative` offset to that same place, so it tiles across chunks like any
+ * other content and is painted once. A `bottom: 0` element thus stays stuck
+ * to the bottom of the first screen, as Playwright paints it, and its slot in
+ * the flow stays empty. Only elements whose scroll port is the document are
+ * touched, so a sticky table header inside its own scroll container keeps
+ * behaving normally.
  *
  * Fixed elements are probed by scrolling: one whose rect does not move with the
  * viewport — `position: fixed` under a `transform`, `filter` or `contain: paint`
@@ -189,8 +118,8 @@ export const setupPinnedElements = async (
   frame: Frame,
   viewport: Size,
   scrollSize: Size,
-): Promise<PinnedSetup> => {
-  const facts = await frame.locator('body').evaluate(
+): Promise<PinnedFact[]> =>
+  frame.locator('body').evaluate(
     (body, { vw, vh, sw, sh }): PinnedFact[] => {
       const doc = body.ownerDocument;
       const view = doc.defaultView;
@@ -231,12 +160,21 @@ export const setupPinnedElements = async (
       const candidates = [...sticky, ...fixed];
       const styles = candidates.map((el) => el.getAttribute('style'));
 
+      view.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+      const stuck = sticky.map((el) => el.getBoundingClientRect());
       for (const el of sticky) {
         el.style.setProperty('position', 'relative', 'important');
         el.style.setProperty('inset', 'auto', 'important');
       }
+      // In document order, so an element inside a sticky one is measured
+      // after its ancestor has been moved to where it was stuck.
+      sticky.forEach((el, i) => {
+        const at = stuck[i]!;
+        const flow = el.getBoundingClientRect();
+        el.style.setProperty('top', `${at.top - flow.top}px`, 'important');
+        el.style.setProperty('left', `${at.left - flow.left}px`, 'important');
+      });
 
-      view.scrollTo({ top: 0, left: 0, behavior: 'instant' });
       const base = fixed.map((el) => el.getBoundingClientRect());
       view.scrollTo({
         top: Math.max(0, Math.min(vh, sh - vh)),
@@ -275,12 +213,6 @@ export const setupPinnedElements = async (
 
         collected.push({
           index: pinned.length,
-          rect: {
-            top: rect.top,
-            bottom: rect.bottom,
-            left: rect.left,
-            right: rect.right,
-          },
           used: {
             top: inset(style.top, rect.top),
             bottom: inset(style.bottom, vh - rect.bottom),
@@ -315,12 +247,6 @@ export const setupPinnedElements = async (
     },
   );
 
-  return {
-    facts,
-    targets: facts.map((fact) => computeTargetRect(fact, scrollSize, viewport)),
-  };
-};
-
 /** Places every pinned element for the chunk the page is currently scrolled to. */
 export const applyPinnedInsets = async (
   frame: Frame,
@@ -335,18 +261,18 @@ export const applyPinnedInsets = async (
     )?.__storycapPinned;
     if (state == null) return;
 
-    const px = (value: number | null): string =>
-      value == null ? 'auto' : `${value}px`;
     for (const it of applied) {
       const el = state.pinned[it.index];
       if (el == null) continue;
       // `important` so an author rule that also uses it cannot win back the
       // original placement; the used values this is derived from already
       // account for that rule.
-      el.style.setProperty('top', px(it.top), 'important');
-      el.style.setProperty('bottom', px(it.bottom), 'important');
-      el.style.setProperty('left', px(it.left), 'important');
-      el.style.setProperty('right', px(it.right), 'important');
+      for (const property of ['top', 'bottom', 'left', 'right'] as const) {
+        const value = it[property];
+        if (value != null) {
+          el.style.setProperty(property, `${value}px`, 'important');
+        }
+      }
     }
   }, insets);
 };

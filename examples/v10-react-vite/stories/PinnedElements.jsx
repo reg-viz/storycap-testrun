@@ -8,13 +8,14 @@ const label = {
 
 /**
  * Every shape of viewport-pinned element a stitched full-page capture has to
- * get right. The content is 1480px tall so that at a 720px viewport the last
- * chunk is only 40px — shorter than the 100px footer, which is the case where
- * a bottom-pinned element has to be split across two chunks.
+ * get right. Each is expected once, where the first screen shows it, as
+ * Playwright paints a full-page screenshot of a page. The content is 1480px
+ * tall so that at a 720px viewport the browser clamps the last scroll and the
+ * last chunk lands at 760 rather than 1440.
  */
 export const PinnedElements = () => (
   <div style={{ height: '1480px', background: '#fdfdfd' }}>
-    {/* Stretched across the viewport, so it belongs on every chunk. */}
+    {/* Covers the first screen only. */}
     <div
       style={{
         position: 'fixed',
@@ -51,7 +52,7 @@ export const PinnedElements = () => (
       }}
     >
       <h1 style={label}>
-        fixed bottom: 0 — expected once, whole, at the very bottom
+        fixed bottom: 0 — expected once, at the bottom of the first screen
       </h1>
     </footer>
 
@@ -163,3 +164,64 @@ export const PinnedElements = () => (
     </div>
   </div>
 );
+
+const tall = (children) => (
+  <div style={{ height: '1480px', background: '#fdfdfd' }}>
+    <section style={{ height: '720px', background: '#e9f5f3' }}>
+      <h2 style={label}>Band A — flow 0 to 720</h2>
+    </section>
+    <section style={{ height: '760px', background: '#f1faee' }}>
+      <h2 style={label}>Band B — flow 720 to 1480</h2>
+    </section>
+    {children}
+  </div>
+);
+
+/**
+ * A full-screen overlay sized by `width` and `height` rather than by its
+ * insets, as many modals are. It is expected over the first screen only, with
+ * its dialog once in the middle of it.
+ */
+export const SizedOverlay = () =>
+  tall(
+    <div
+      style={{
+        position: 'fixed',
+        top: 0,
+        left: 0,
+        width: '100%',
+        height: '100%',
+        background: 'rgba(0, 0, 0, 0.5)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <div style={{ background: 'white', padding: '24px' }}>
+        <h2 style={label}>dialog — expected once, over the first screen</h2>
+      </div>
+    </div>,
+  );
+
+/**
+ * A fixed footer hidden by the `mask` parameter. The mask is placed where the
+ * first screen shows the footer, so the footer has to stay there to be
+ * covered.
+ */
+export const MaskedFooter = () =>
+  tall(
+    <footer
+      className="pinned-masked-footer"
+      style={{
+        position: 'fixed',
+        bottom: 0,
+        left: 0,
+        right: 0,
+        height: '60px',
+        background: '#2a9d8f',
+        color: 'white',
+      }}
+    >
+      <h2 style={label}>masked fixed footer — expected never</h2>
+    </footer>,
+  );
