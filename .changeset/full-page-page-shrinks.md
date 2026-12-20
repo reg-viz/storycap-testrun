@@ -1,0 +1,5 @@
+---
+'@storycap-testrun/browser': patch
+---
+
+Capture a full page that gets smaller while the capture scrolls through it (issue #496). When the page reacted to being scrolled in a way that made it shorter or narrower, such as an `IntersectionObserver` that sets `display: none` on a sticky header once the page is scrolled, the screenshot failed with "The page did not scroll to x,y for a chunk of the full-page screenshot". The page is now measured and captured again as it is then, so the image shows it in that state with its chunks lined up, without the removed header. A page that gets smaller during each of three captures, such as a header that comes back when the page is scrolled to the top, fails with an error that says the page got smaller while it was captured. The README now says that content only a `scroll` listener draws, such as the rows of a list virtualized on the window, stays undrawn below the first screen, as in Playwright's own full-page screenshot. Images of other pages do not change.

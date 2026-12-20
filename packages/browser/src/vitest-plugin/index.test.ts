@@ -1270,6 +1270,10 @@ describe('__storycap_takeScreenshot full page', () => {
             restored.push(arg);
             return undefined;
           }
+          // How far the window can scroll now: as far as at the start
+          if (String(fn).includes('1e7')) {
+            return { min: { x: 0, y: 0 }, max: { x: 0, y: 400 } };
+          }
           // A page that keeps the window at the top
           return { x: 0, y: 0 };
         },
@@ -1295,6 +1299,117 @@ describe('__storycap_takeScreenshot full page', () => {
       );
       // The pinned elements and the scroll handling are both restored.
       expect(restored).toHaveLength(2);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  // A page 500px tall, or 400px once `shrink` has run, in a 100x100 viewport
+  const shrinkingPage = ({ shrinks }: { shrinks: number }) => {
+    let height = 500;
+    let captures = 0;
+    const screenshots: unknown[] = [];
+    const locator = () => ({
+      evaluate: async (fn: unknown, arg?: any) => {
+        if (arg == null) return { width: 100, height };
+        if (arg.vw != null) {
+          captures += 1;
+          return {
+            start: { x: 0, y: 0 },
+            facts: [],
+            range: { min: { x: 0, y: 0 }, max: { x: 0, y: height - 100 } },
+          };
+        }
+        if (typeof arg === 'string') {
+          return String(fn).includes('stopImmediatePropagation')
+            ? { background: 'transparent' }
+            : undefined;
+        }
+        if (String(fn).includes('1e7')) {
+          return { min: { x: 0, y: 0 }, max: { x: 0, y: height - 100 } };
+        }
+        // Scrolled past 100px, the page gets shorter in the first `shrinks`
+        // captures
+        if (arg.y > 100 && captures <= shrinks) height = 400;
+        return { x: 0, y: Math.min(arg.y, height - 100), ratio: 1 };
+      },
+      boundingBox: async () => ({ x: 0, y: 0, width: 100, height: 100 }),
+    });
+    return {
+      context: {
+        page: {
+          viewportSize: () => ({ width: 100, height: 100 }),
+          evaluate: async (_fn: unknown, arg?: any) => {
+            screenshots.push(arg);
+            return Buffer.from('stitched').toString('base64');
+          },
+          locator,
+          screenshot: async () => Buffer.from('chunk'),
+        },
+        iframe: { locator },
+      },
+      captures: () => captures,
+      screenshots,
+      reset: () => {
+        height = 500;
+      },
+    };
+  };
+
+  test('captures a page that got smaller during the capture again at its new size', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-shrink-'));
+    try {
+      const filepath = path.join(dir, '.storycap-1.tmp');
+      const resolved = getCommands({ output: { dir, file: '[name].png' } });
+      await resolved.resolveScreenshotFilepath(
+        { project: { name: '', config: { root: os.tmpdir() } } },
+        { id: 's--a', name: 'A', file: 's.stories.tsx', testName: '' },
+      );
+      const page = shrinkingPage({ shrinks: 1 });
+
+      await resolved.__storycap_takeScreenshot(page.context, filepath, {
+        fullPage: true,
+      });
+
+      expect(page.captures()).toBe(2);
+      // Stitched once, from the 4 chunks of the 400px page
+      expect(page.screenshots).toHaveLength(1);
+      expect(
+        (page.screenshots[0] as { chunks: unknown[] }).chunks,
+      ).toHaveLength(4);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('fails when the page got smaller during each of 3 captures', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'storycap-shrink-'));
+    try {
+      const filepath = path.join(dir, '.storycap-1.tmp');
+      const resolved = getCommands({ output: { dir, file: '[name].png' } });
+      await resolved.resolveScreenshotFilepath(
+        { project: { name: '', config: { root: os.tmpdir() } } },
+        { id: 's--a', name: 'A', file: 's.stories.tsx', testName: '' },
+      );
+      const page = shrinkingPage({ shrinks: Infinity });
+      // The page is back to its full height at the start of every capture
+      const evaluate = page.context.iframe.locator().evaluate;
+      page.context.iframe.locator = () => ({
+        ...page.context.page.locator(),
+        evaluate: async (fn: unknown, arg?: any) => {
+          if (arg == null) page.reset();
+          return evaluate(fn, arg);
+        },
+      });
+
+      await expect(
+        resolved.__storycap_takeScreenshot(page.context, filepath, {
+          fullPage: true,
+        }),
+      ).rejects.toThrow(
+        'The page got smaller while the full-page screenshot scrolled through it: the window could scroll from 0,0 to 0,400 when the capture started, and only from 0,0 to 0,300 at the chunk at 0,400. The page got smaller in each of 3 full-page captures',
+      );
+      expect(page.captures()).toBe(3);
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
