@@ -9,10 +9,9 @@ const DEPENDENCY_FIELDS = [
 
 const readJson = async (file) => JSON.parse(await fs.readFile(file, 'utf8'));
 
-const readCatalog = async (dir) => {
+const readWorkspace = async (dir) => {
   const file = path.join(dir, 'pnpm-workspace.yaml');
-  const workspace = YAML.parse(await fs.readFile(file, 'utf8'));
-  return workspace?.catalog ?? {};
+  return YAML.parse(await fs.readFile(file, 'utf8')) ?? {};
 };
 
 // The examples' lockfiles also hold the manifests of packages/*, so a version
@@ -40,10 +39,25 @@ const checkPackageManifests = async (root) => {
   return problems;
 };
 
-const checkExample = async (root, rootCatalog, example) => {
+const checkExample = async (root, rootWorkspace, example) => {
   const problems = [];
   const dir = path.join(root, example);
-  const catalog = await readCatalog(dir);
+  const workspace = await readWorkspace(dir);
+  const catalog = workspace.catalog ?? {};
+  const rootCatalog = rootWorkspace.catalog ?? {};
+
+  // Each example is its own workspace, so the root's release age does not
+  // reach the packages Renovate resolves into its lockfile
+  const releaseAge = rootWorkspace.minimumReleaseAge;
+  if (
+    releaseAge !== undefined &&
+    (workspace.minimumReleaseAge ?? 0) < releaseAge
+  ) {
+    problems.push(
+      `${example}/pnpm-workspace.yaml: minimumReleaseAge is ${workspace.minimumReleaseAge ?? 'not set'}, below the root's ${releaseAge}. ` +
+        `Set "minimumReleaseAge: ${releaseAge}".`,
+    );
+  }
 
   for (const [name, version] of Object.entries(catalog)) {
     const expected = rootCatalog[name];
@@ -74,34 +88,31 @@ const checkExample = async (root, rootCatalog, example) => {
 };
 
 // `install --dry-run` prints where each build of this Playwright version is
-// installed, without launching a browser
+// installed, without launching a browser. The examples launch Chromium
+// headless, which runs the headless shell build, so only that one is needed.
+// Playwright writes the marker last, so a download cut short has none
 const checkChromium = async (root, version) => {
   const { stdout } = await $({
     cwd: root,
     quiet: true,
   })`pnpm exec playwright install --dry-run chromium`;
-  const locations = [...stdout.matchAll(/^\s*Install location:\s+(.+)$/gm)].map(
-    (match) => match[1].trim(),
+  const shell = stdout.match(
+    /\(playwright chromium-headless-shell v\d+\)\s*\n\s*Install location:\s+(.+)$/m,
   );
 
-  if (locations.length === 0) {
+  if (shell === null) {
     return [
-      `Could not find "Install location" in the output of \`pnpm exec playwright install --dry-run chromium\`:\n${stdout}`,
+      `Could not find the chromium-headless-shell install location in the output of \`pnpm exec playwright install --dry-run chromium\`:\n${stdout}`,
     ];
   }
 
-  const missing = [];
-  for (const location of locations) {
-    if (!(await fs.pathExists(location))) {
-      missing.push(location);
-    }
-  }
-  if (missing.length === 0) {
+  const location = shell[1].trim();
+  if (await fs.pathExists(path.join(location, 'INSTALLATION_COMPLETE'))) {
     return [];
   }
 
   return [
-    `The Chromium build for playwright ${version} is not installed (missing ${missing.join(', ')}). ` +
+    `The Chromium build for playwright ${version} is not installed (no complete install at ${location}). ` +
       `Run \`pnpm exec playwright install chromium\` in the repository root.`,
   ];
 };
@@ -111,14 +122,16 @@ const checkChromium = async (root, version) => {
  * and returns one message per problem, each naming the command that fixes it.
  */
 export const checkExamples = async ({ root, examples }) => {
-  const rootCatalog = await readCatalog(root);
+  const rootWorkspace = await readWorkspace(root);
   const problems = await checkPackageManifests(root);
 
   for (const example of examples) {
-    problems.push(...(await checkExample(root, rootCatalog, example)));
+    problems.push(...(await checkExample(root, rootWorkspace, example)));
   }
 
-  problems.push(...(await checkChromium(root, rootCatalog.playwright)));
+  problems.push(
+    ...(await checkChromium(root, rootWorkspace.catalog?.playwright)),
+  );
 
   return problems;
 };

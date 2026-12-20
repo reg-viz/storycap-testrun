@@ -1,3 +1,5 @@
+minimumReleaseAge: 10080
+
 # Resolves the `catalog:` devDependencies of ../../packages/browser.
 # scripts/e2e.js checks that the versions match the root catalog
 catalog:
