@@ -33,7 +33,7 @@ jobs:
   test:
     name: Test (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
-    # automerge-gate's timeout must exceed test + vrt.
+    # automerge-gate's WAIT_MINUTES must exceed test + vrt.
     timeout-minutes: 10
     permissions:
       contents: read # checkout
@@ -95,6 +95,15 @@ jobs:
           name: component-screenshots
           path: __screenshots__
 
+      # reg-actions finds the base with `git fetch --all` and `git merge-base`,
+      # and so does the listing step below. A fork PR's head is on no branch
+      # here, so without this both fail; refs/pull/N/head holds any PR's head.
+      - name: Fetch the PR head
+        if: github.event_name == 'pull_request'
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: git fetch --no-tags origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/pull/${PR_NUMBER}/head"
+
       # v3 is a branch, not a tag: reg-actions publishes no releases.
       - uses: reg-viz/reg-actions@v3
         with:
@@ -104,6 +113,36 @@ jobs:
           enable-antialias: true
           retention-days: 90
           threshold-pixel: 40
+          # A fork PR's token cannot push the report images to reg_actions, and
+          # with a base found that push would fail the job; the comparison and
+          # its artifact need no push.
+          disable-branch: ${{ github.event.pull_request.head.repo.fork == true }}
+
+      # reg-actions only reports a diff in a comment and writes no result
+      # file, so the automerge-gate workflow decides from this listing of its
+      # workspace whether the changes are declared in the PR body. The PR and
+      # the merge base (from the commits fetched above and by reg-actions) let that
+      # check reject a comparison made for another PR or an earlier base.
+      - name: List compared screenshots
+        if: github.event_name == 'pull_request'
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          (cd __reg__ && find . -type f -printf '%P\n' | LC_ALL=C sort) > reg-files.txt
+          base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+          printf 'pr=%s\nbase=%s\n' "$PR_NUMBER" "$base" > reg-target.txt
+
+      - uses: actions/upload-artifact@v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          name: reg-files
+          path: |
+            reg-files.txt
+            reg-target.txt
+          if-no-files-found: error
+          retention-days: 90
 
   publish:
     name: Publish

@@ -4,6 +4,7 @@
 version: 'v0.0.3'
 workflows:
     '.github/workflows/automerge-gate.yaml':
+        - 'actions/checkout@v7.0.1'
         - 'pkgdeps/automerge-gate@v5.0.1'
     '.github/workflows/ci.yaml':
         - 'actions/cache@v6.1.0'
