@@ -358,6 +358,53 @@ describe('createBrowserScreenshotAdapter', () => {
       expect(commands.__storycap_abortScreenshot).not.toHaveBeenCalled();
     });
 
+    test('settleTake waits for the take the abort stopped, and for no longer than a second', async () => {
+      const { commands } = await import('vitest/browser');
+      const adapter = createBrowserScreenshotAdapter();
+      await adapter.settleTake?.();
+
+      const controller = new AbortController();
+      let stopTake = (_error: Error) => {};
+      vi.mocked(commands.__storycap_takeScreenshot).mockImplementationOnce(
+        () =>
+          new Promise<string>((_resolve, reject) => {
+            stopTake = reject;
+          }),
+      );
+      const taking = adapter
+        .takeScreenshot(mockPage, '/tmp/.storycap-1.tmp', {
+          ...imageOptions,
+          signal: controller.signal,
+        })
+        .catch(() => {});
+      let settled = false;
+      const settling = adapter.settleTake?.().then(() => {
+        settled = true;
+      });
+      await Promise.resolve();
+      expect(settled).toBe(false);
+
+      stopTake(new Error('aborted'));
+      await settling;
+      await taking;
+      expect(settled).toBe(true);
+
+      vi.useFakeTimers();
+      try {
+        vi.mocked(commands.__storycap_takeScreenshot).mockImplementationOnce(
+          () => new Promise<string>(() => {}),
+        );
+        void adapter.takeScreenshot(mockPage, '/tmp/.storycap-2.tmp', {
+          ...imageOptions,
+        });
+        const stuck = adapter.settleTake?.();
+        await vi.advanceTimersByTimeAsync(1000);
+        await expect(stuck).resolves.toBeUndefined();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     test('does not start a take once the signal has aborted', async () => {
       const { commands } = await import('vitest/browser');
       const controller = new AbortController();

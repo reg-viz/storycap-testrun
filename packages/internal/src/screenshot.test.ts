@@ -2883,6 +2883,52 @@ describe('createScreenshotFunction', () => {
       expect(calls).toEqual(['animations-teardown', 'cleanup', 'teardown']);
     });
 
+    test('should run a user teardown only after the take the abort stopped has settled, and restore without waiting for it', async () => {
+      const calls: string[] = [];
+      let settle = () => {};
+      mockAdapter.settleTake = vi
+        .fn<NonNullable<Adapter['settleTake']>>()
+        .mockImplementation(
+          () =>
+            new Promise<void>((resolve) => {
+              settle = () => {
+                calls.push('settled');
+                resolve();
+              };
+            }),
+        );
+      mockAdapter.waitForStable = vi
+        .fn<Adapter['waitForStable']>()
+        .mockImplementation(() => {
+          controller.abort(timeoutError);
+          return new Promise<void>(() => {});
+        });
+      cleanupCapture.mockImplementation(async () => {
+        calls.push('cleanup');
+      });
+
+      const result = createScreenshotFunction(mockAdapter)(
+        { id: 'page-1' },
+        { testId: 'test-1' },
+        {
+          hooks: [
+            {
+              teardown: async () => {
+                calls.push('teardown');
+              },
+            },
+          ],
+        },
+      );
+
+      await sleep(0);
+      expect(calls).toEqual(['cleanup']);
+
+      settle();
+      await expect(result).rejects.toBe(timeoutError);
+      expect(calls).toEqual(['cleanup', 'settled', 'teardown']);
+    });
+
     test('should restore only after a prepareCapture in flight has settled', async () => {
       const calls: string[] = [];
       let finishPrepare = () => {};

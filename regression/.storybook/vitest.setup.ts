@@ -33,10 +33,14 @@ beforeEach(async () => {
 // @storycap-testrun/browser is typed against the Vitest 5 it is developed
 // with, and this project runs the Vitest 4 of the examples, whose page has
 // the same shape at runtime.
-const capture = (context: StoryContext): Promise<void> =>
+const capture = (
+  context: StoryContext,
+  options?: Parameters<typeof screenshot>[2],
+): Promise<void> =>
   screenshot(
     page as unknown as Parameters<typeof screenshot>[0],
     context as unknown as Parameters<typeof screenshot>[1],
+    options,
   );
 
 const describeError = (error: unknown): string =>
@@ -63,8 +67,22 @@ const captureUntilAborted = async (
       controller.abort(reason);
     }
   }, 5);
+  // What a user's teardown hook finds: it runs right after the abort, and the
+  // README promises the page as the story left it.
+  const seen: string[] = [];
+  const teardown = async (): Promise<void> => {
+    if (window.scrollY !== 0) {
+      seen.push(`the page is scrolled to ${window.scrollY}px`);
+    }
+    const pinned = document.querySelector<HTMLElement>('[style*="fixed"]');
+    if (pinned?.getAttribute('style')?.includes('!important') === true) {
+      seen.push(
+        `a fixed element still has the insets of a chunk: ${pinned.getAttribute('style')}`,
+      );
+    }
+  };
   try {
-    const error = await capture(aborted).then(
+    const error = await capture(aborted, { hooks: [{ teardown }] }).then(
       () => null,
       (rejected: unknown) => rejected,
     );
@@ -73,11 +91,14 @@ const captureUntilAborted = async (
         'screenshot() resolved before the page was scrolled for the capture',
       ];
     }
-    return error === reason
-      ? []
-      : [
-          `screenshot() rejected with ${describeError(error)}, expected the abort`,
-        ];
+    return [
+      ...(error === reason
+        ? []
+        : [
+            `screenshot() rejected with ${describeError(error)}, expected the abort`,
+          ]),
+      ...seen.map((what) => `at its teardown hook ${what}`),
+    ];
   } finally {
     clearInterval(watch);
   }
