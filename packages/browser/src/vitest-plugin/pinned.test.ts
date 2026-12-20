@@ -200,4 +200,27 @@ describe('computeChunkInsets', () => {
     expect(insets.bottom).toBe(580);
     expect(insets.top).toBeNull();
   });
+
+  test('leaves an axis of a sticky element with neither inset set alone', () => {
+    // `bottom: 0` only: a `left` written here would make it sticky sideways
+    const insets = computeChunkInsets(
+      {
+        ...fact({
+          top: 670,
+          height: 50,
+          vertical: 'trail',
+          horizontal: 'none',
+        }),
+        sticky: true,
+      },
+      { start: TOP, reached: { x: 0, y: 464 } },
+    );
+    expect(insets).toEqual({
+      index: 0,
+      top: null,
+      bottom: 464,
+      left: null,
+      right: null,
+    });
+  });
 });
