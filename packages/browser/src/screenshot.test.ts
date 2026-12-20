@@ -37,6 +37,9 @@ vi.mock('vitest/browser', () => ({
     __storycap_removeScreenshot: vi
       .fn<Commands['__storycap_removeScreenshot']>()
       .mockResolvedValue(undefined),
+    __storycap_abortScreenshot: vi
+      .fn<Commands['__storycap_abortScreenshot']>()
+      .mockResolvedValue(undefined),
     __storycap_prepareViewport: vi
       .fn<Commands['__storycap_prepareViewport']>()
       .mockResolvedValue(undefined),
@@ -310,6 +313,111 @@ describe('createBrowserScreenshotAdapter', () => {
       );
 
       expect(context.testName).toBe('');
+    });
+  });
+
+  describe('takeScreenshot', () => {
+    const imageOptions = {
+      fullPage: true,
+      omitBackground: false,
+      scale: 'css',
+      type: 'png',
+      viewport: null,
+    } as const;
+
+    test('asks the plugin to stop the take when the signal aborts, and not after the take ended', async () => {
+      const { commands } = await import('vitest/browser');
+      const controller = new AbortController();
+      let finish = () => {};
+      vi.mocked(commands.__storycap_takeScreenshot).mockImplementationOnce(
+        () =>
+          new Promise<string>((resolve) => {
+            finish = () => resolve('done');
+          }),
+      );
+      const adapter = createBrowserScreenshotAdapter();
+
+      const taking = adapter.takeScreenshot(mockPage, '/tmp/.storycap-1.tmp', {
+        ...imageOptions,
+        signal: controller.signal,
+      });
+      controller.abort();
+      finish();
+      await taking;
+      expect(commands.__storycap_abortScreenshot).toHaveBeenCalledWith(
+        '/tmp/.storycap-1.tmp',
+      );
+
+      vi.mocked(commands.__storycap_abortScreenshot).mockClear();
+      const ended = new AbortController();
+      await adapter.takeScreenshot(mockPage, '/tmp/.storycap-2.tmp', {
+        ...imageOptions,
+        signal: ended.signal,
+      });
+      ended.abort();
+      expect(commands.__storycap_abortScreenshot).not.toHaveBeenCalled();
+    });
+
+    test('settleTake waits for the take the abort stopped, and for no longer than a second', async () => {
+      const { commands } = await import('vitest/browser');
+      const adapter = createBrowserScreenshotAdapter();
+      await adapter.settleTake?.();
+
+      const controller = new AbortController();
+      let stopTake = (_error: Error) => {};
+      vi.mocked(commands.__storycap_takeScreenshot).mockImplementationOnce(
+        () =>
+          new Promise<string>((_resolve, reject) => {
+            stopTake = reject;
+          }),
+      );
+      const taking = adapter
+        .takeScreenshot(mockPage, '/tmp/.storycap-1.tmp', {
+          ...imageOptions,
+          signal: controller.signal,
+        })
+        .catch(() => {});
+      let settled = false;
+      const settling = adapter.settleTake?.().then(() => {
+        settled = true;
+      });
+      await Promise.resolve();
+      expect(settled).toBe(false);
+
+      stopTake(new Error('aborted'));
+      await settling;
+      await taking;
+      expect(settled).toBe(true);
+
+      vi.useFakeTimers();
+      try {
+        vi.mocked(commands.__storycap_takeScreenshot).mockImplementationOnce(
+          () => new Promise<string>(() => {}),
+        );
+        void adapter.takeScreenshot(mockPage, '/tmp/.storycap-2.tmp', {
+          ...imageOptions,
+        });
+        const stuck = adapter.settleTake?.();
+        await vi.advanceTimersByTimeAsync(1000);
+        await expect(stuck).resolves.toBeUndefined();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test('does not start a take once the signal has aborted', async () => {
+      const { commands } = await import('vitest/browser');
+      const controller = new AbortController();
+      controller.abort(new Error('timed out'));
+      const adapter = createBrowserScreenshotAdapter();
+
+      await expect(
+        adapter.takeScreenshot(mockPage, '/tmp/.storycap-1.tmp', {
+          ...imageOptions,
+          signal: controller.signal,
+        }),
+      ).rejects.toThrow('timed out');
+      expect(commands.__storycap_takeScreenshot).not.toHaveBeenCalled();
     });
   });
 
@@ -1111,6 +1219,7 @@ describe('screenshot', () => {
       'resolveScreenshotFilepath',
       '__storycap_takeScreenshot',
       '__storycap_moveScreenshot',
+      '__storycap_abortScreenshot',
       '__storycap_removeScreenshot',
       '__storycap_prepareViewport',
       '__storycap_restoreViewport',
@@ -1145,7 +1254,7 @@ describe('screenshot', () => {
       await expect(
         screenshot({} as BrowserPage, createStoryContext()),
       ).rejects.toThrow(
-        'Cannot capture story "B No Hover" (hover--b-no-hover): the storycap Vitest plugin is not registered in this Vitest project, so its browser commands (`resolveScreenshotFilepath`, `__storycap_takeScreenshot`, `__storycap_moveScreenshot`, `__storycap_removeScreenshot`, `__storycap_prepareViewport`, `__storycap_restoreViewport`, `__storycap_resetPointer`, `__storycap_warn`, `__storycap_reportWarning`, `__storycap_readStrictEnvironment`, `__storycap_prepareDiagnostics`, `__storycap_writeDiagnostics`, `__storycap_readRepeatEnvironment`, `__storycap_prepareRepeat`, `__storycap_writeRepeatReport`) do not exist. Add `storycap()` from \'@storycap-testrun/browser/vitest-plugin\' to the `plugins` of the Vitest project that runs the Storybook tests.',
+        'Cannot capture story "B No Hover" (hover--b-no-hover): the storycap Vitest plugin is not registered in this Vitest project, so its browser commands (`resolveScreenshotFilepath`, `__storycap_takeScreenshot`, `__storycap_moveScreenshot`, `__storycap_abortScreenshot`, `__storycap_removeScreenshot`, `__storycap_prepareViewport`, `__storycap_restoreViewport`, `__storycap_resetPointer`, `__storycap_warn`, `__storycap_reportWarning`, `__storycap_readStrictEnvironment`, `__storycap_prepareDiagnostics`, `__storycap_writeDiagnostics`, `__storycap_readRepeatEnvironment`, `__storycap_prepareRepeat`, `__storycap_writeRepeatReport`) do not exist. Add `storycap()` from \'@storycap-testrun/browser/vitest-plugin\' to the `plugins` of the Vitest project that runs the Storybook tests.',
       );
     });
   });

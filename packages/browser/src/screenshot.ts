@@ -20,6 +20,8 @@ import { withStoryLayout } from './layout';
 import type { BrowserScreenshotOptions } from './options';
 import { readRepeatSettings, repeatScreenshot } from './repeat';
 import type {
+  AbortScreenshotParams,
+  AbortScreenshotResult,
   MoveScreenshotParams,
   MoveScreenshotResult,
   RemoveScreenshotParams,
@@ -78,6 +80,9 @@ declare module 'vitest/browser' {
     __storycap_takeScreenshot: (
       ...params: TakeScreenshotParams
     ) => TakeScreenshotResult;
+    __storycap_abortScreenshot: (
+      ...params: AbortScreenshotParams
+    ) => AbortScreenshotResult;
     __storycap_moveScreenshot: (
       ...params: MoveScreenshotParams
     ) => MoveScreenshotResult;
@@ -247,6 +252,7 @@ const PLUGIN_COMMANDS = [
   'resolveScreenshotFilepath',
   '__storycap_takeScreenshot',
   '__storycap_moveScreenshot',
+  '__storycap_abortScreenshot',
   '__storycap_removeScreenshot',
   '__storycap_prepareViewport',
   '__storycap_restoreViewport',
@@ -343,6 +349,10 @@ export const getStorybookViewport = (
 // that run after the wait.
 const STABILITY_TIMEOUT_SHARE = 0.8;
 
+// The most the teardown hooks wait for a take that the abort stopped, which
+// ends after the chunk in flight.
+const SETTLE_TAKE_LIMIT = 1000;
+
 // Vitest's default `hookTimeout` in browser mode
 const DEFAULT_HOOK_TIMEOUT = 30_000;
 
@@ -384,6 +394,7 @@ export const createBrowserScreenshotAdapter = ({
   // The adapter is created for each capture, so this never carries over
   // between stories.
   let pendingRequests: string[] | null = null;
+  let taking: Promise<unknown> | null = null;
   return {
     createContext: (context) => {
       const testName = toSafeFilename(getChildTestName(context));
@@ -449,13 +460,46 @@ export const createBrowserScreenshotAdapter = ({
     inspectCapture: () => inspectCapture(),
 
     takeScreenshot: async (_page, filepath, options) => {
-      return commands.__storycap_takeScreenshot(filepath, {
+      const { signal } = options;
+      signal?.throwIfAborted();
+      // The command runs in Node and cannot see the signal, and a full-page
+      // take that goes on after the hook timed out keeps scrolling the page of
+      // the next story.
+      const stop = () => {
+        commands.__storycap_abortScreenshot(filepath).catch(() => {});
+      };
+      signal?.addEventListener('abort', stop, { once: true });
+      const take = commands.__storycap_takeScreenshot(filepath, {
         fullPage: options.fullPage,
         omitBackground: options.omitBackground,
         scale: options.scale,
         type: options.type,
         viewport: options.viewport,
       });
+      taking = take;
+      try {
+        return await take;
+      } finally {
+        signal?.removeEventListener('abort', stop);
+        if (taking === take) {
+          taking = null;
+        }
+      }
+    },
+
+    settleTake: async () => {
+      if (taking == null) {
+        return;
+      }
+      // A take that does not answer must not hold the teardown hooks back.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        taking.catch(() => {}),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, SETTLE_TAKE_LIMIT);
+        }),
+      ]);
+      clearTimeout(timer);
     },
 
     moveScreenshot: async (_page, from, to) => {

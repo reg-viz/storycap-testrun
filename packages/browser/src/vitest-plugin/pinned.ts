@@ -4,6 +4,7 @@ type Frame = BrowserCommandContext['iframe'];
 
 export type Size = { width: number; height: number };
 export type Offset = { x: number; y: number };
+
 export type Edges = {
   top: number;
   bottom: number;
@@ -26,6 +27,21 @@ export type PinnedFact = {
    * Typed OM is unavailable.
    */
   auto: { top: boolean; bottom: boolean; left: boolean; right: boolean } | null;
+};
+
+/**
+ * What `setupPinnedElements` found, and the token that `applyPinnedInsets` and
+ * `restorePinnedElements` need to act on it.
+ */
+export type PinnedElements = {
+  /**
+   * Names this capture's state in the window. Another capture of the window
+   * replaces the state, and a call with the token of an earlier one does
+   * nothing, so that a capture cut off by a timeout cannot move or restore
+   * the elements of the next story.
+   */
+  token: string;
+  facts: PinnedFact[];
 };
 
 /** Inline insets to apply for one chunk. `null` leaves that inset as it is. */
@@ -118,12 +134,12 @@ export const setupPinnedElements = async (
   frame: Frame,
   viewport: Size,
   scrollSize: Size,
-): Promise<PinnedFact[]> =>
+): Promise<PinnedElements> =>
   frame.locator('body').evaluate(
-    (body, { vw, vh, sw, sh }): PinnedFact[] => {
+    (body, { vw, vh, sw, sh, token }): PinnedElements => {
       const doc = body.ownerDocument;
       const view = doc.defaultView;
-      if (view == null) return [];
+      if (view == null) return { token, facts: [] };
 
       // `clip` and `visible` do not create a scroll port; `hidden` does, since
       // it is still programmatically scrollable.
@@ -152,7 +168,16 @@ export const setupPinnedElements = async (
           fixed.push(el);
         }
       }
-      if (sticky.length === 0 && fixed.length === 0) return [];
+      const state = view as unknown as { __storycapPinned?: unknown };
+      if (sticky.length === 0 && fixed.length === 0) {
+        state.__storycapPinned = {
+          token,
+          candidates: [],
+          styles: [],
+          pinned: [],
+        };
+        return { token, facts: [] };
+      }
 
       // The whole `style` attribute is snapshotted so restoring cannot leak a
       // property this pass sets, and cannot resurrect an element the story
@@ -232,62 +257,77 @@ export const setupPinnedElements = async (
         pinned.push(el);
       });
 
-      (view as unknown as { __storycapPinned?: unknown }).__storycapPinned = {
+      state.__storycapPinned = {
+        token,
         candidates,
         styles,
         pinned,
       };
-      return collected;
+      return { token, facts: collected };
     },
     {
       vw: viewport.width,
       vh: viewport.height,
       sw: scrollSize.width,
       sh: scrollSize.height,
+      token: crypto.randomUUID(),
     },
   );
 
 /** Places every pinned element for the chunk the page is currently scrolled to. */
 export const applyPinnedInsets = async (
   frame: Frame,
+  token: string,
   insets: ChunkInsets[],
 ): Promise<void> => {
   if (insets.length === 0) return;
-  await frame.locator('body').evaluate((body, applied: ChunkInsets[]) => {
-    const state = (
-      body.ownerDocument.defaultView as unknown as {
-        __storycapPinned?: { pinned: HTMLElement[] };
-      } | null
-    )?.__storycapPinned;
-    if (state == null) return;
+  await frame.locator('body').evaluate(
+    (body, { applied, token }: { applied: ChunkInsets[]; token: string }) => {
+      const state = (
+        body.ownerDocument.defaultView as unknown as {
+          __storycapPinned?: { token: string; pinned: HTMLElement[] };
+        } | null
+      )?.__storycapPinned;
+      if (state?.token !== token) return;
 
-    for (const it of applied) {
-      const el = state.pinned[it.index];
-      if (el == null) continue;
-      // `important` so an author rule that also uses it cannot win back the
-      // original placement; the used values this is derived from already
-      // account for that rule.
-      for (const property of ['top', 'bottom', 'left', 'right'] as const) {
-        const value = it[property];
-        if (value != null) {
-          el.style.setProperty(property, `${value}px`, 'important');
+      for (const it of applied) {
+        const el = state.pinned[it.index];
+        if (el == null) continue;
+        // `important` so an author rule that also uses it cannot win back the
+        // original placement; the used values this is derived from already
+        // account for that rule.
+        for (const property of ['top', 'bottom', 'left', 'right'] as const) {
+          const value = it[property];
+          if (value != null) {
+            el.style.setProperty(property, `${value}px`, 'important');
+          }
         }
       }
-    }
-  }, insets);
+    },
+    { applied: insets, token },
+  );
 };
 
-/** Puts every touched element's `style` attribute back exactly as it was. */
-export const restorePinnedElements = async (frame: Frame): Promise<void> => {
-  await frame.locator('body').evaluate((body) => {
-    const view = body.ownerDocument.defaultView as unknown as {
-      __storycapPinned?: {
-        candidates: HTMLElement[];
-        styles: (string | null)[];
-      };
-    } | null;
+/**
+ * Puts every touched element's `style` attribute back exactly as it was and
+ * the page back at the top.
+ */
+export const restorePinnedElements = async (
+  frame: Frame,
+  token: string,
+): Promise<void> => {
+  await frame.locator('body').evaluate((body, token) => {
+    const view = body.ownerDocument.defaultView as
+      | (Window & {
+          __storycapPinned?: {
+            token: string;
+            candidates: HTMLElement[];
+            styles: (string | null)[];
+          };
+        })
+      | null;
     const state = view?.__storycapPinned;
-    if (view == null || state == null) return;
+    if (view == null || state?.token !== token) return;
 
     state.candidates.forEach((el, i) => {
       const style = state.styles[i];
@@ -298,5 +338,10 @@ export const restorePinnedElements = async (frame: Frame): Promise<void> => {
       }
     });
     delete view.__storycapPinned;
-  });
+    // A story that renders after a capture cut off by a timeout would
+    // otherwise start at the last chunk. The token only tells that no later
+    // full-page capture has set up its own state yet; a story that scrolls
+    // itself in that time is scrolled back.
+    view.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }, token);
 };

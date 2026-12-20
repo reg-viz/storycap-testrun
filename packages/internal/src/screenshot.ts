@@ -574,7 +574,9 @@ export type ScreenshotAdapter<
    * Takes actual screenshot with specified options and writes it to `filepath`.
    * `type` is the format named by the output path's extension, which
    * `filepath` does not carry when it is a temporary path (see `moveScreenshot`).
-   * `viewport` carries the per-story viewport override, if any.
+   * `viewport` carries the per-story viewport override, if any. `signal`
+   * aborts when the test framework gives up on the capture; a take that goes
+   * on after that changes the page of the next story, so it should stop.
    */
   takeScreenshot: (
     page: Page,
@@ -582,6 +584,7 @@ export type ScreenshotAdapter<
     options: RequiredDeep<ScreenshotImageOptions> & {
       type: ScreenshotImageType;
       viewport: ScreenshotViewportConfig | null;
+      signal?: AbortSignal | undefined;
     },
   ) => Promise<any>;
 
@@ -718,6 +721,13 @@ export type ScreenshotAdapter<
    * Always called in a finally block to guarantee cleanup even on errors.
    */
   cleanupCapture?: (page: Page, context: SContext) => Promise<void>;
+
+  /**
+   * Resolves once a take still running after an abort has stopped and put the
+   * page back, so that the teardown hooks see the page as the story left it.
+   * Resolves at once when no take is running, and must not wait for long.
+   */
+  settleTake?: () => Promise<void>;
 };
 
 /**
@@ -1727,8 +1737,18 @@ export const createScreenshotFunction = <
     // Teardown runs in reverse, so listing the built-in hooks last runs them
     // first: they only remove nodes, while a user teardown may wait on browser
     // commands and, after an abort, the next story may already be rendering.
+    // The user hooks wait for a take that the abort stopped, which holds the
+    // page scrolled and its fixed elements moved until it has restored them.
+    // The built-in hooks and the restore after them do not wait: the next
+    // story's own preparation must not overtake the restore.
+    const settleTakeHook: ScreenshotHook<Page, Context> = {
+      teardown: async () => {
+        await adapter.settleTake?.().catch(() => {});
+      },
+    };
     const teardownProcessor = createHookProcessor([
       ...userHooks,
+      settleTakeHook,
       ...builtInHooks,
     ]);
     let prepared: Promise<void> = Promise.resolve();
@@ -1881,6 +1901,7 @@ export const createScreenshotFunction = <
               ...imageOptions,
               type,
               viewport: params.viewport,
+              signal,
             });
             recorder.countCapture(takeStart);
             frames = [...frames.slice(-2), data];
