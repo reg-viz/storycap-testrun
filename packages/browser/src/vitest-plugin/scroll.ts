@@ -31,8 +31,9 @@ export type PreparedScroll = {
  * scroll events are kept from the page until `restoreScroll`: a page that
  * scrolls itself back on scroll would otherwise be taken at the same offset
  * in every chunk. They are stopped at the window in the capture phase, so a
- * capture-phase listener the page added to the window before still runs. Scroll snapping on the document is turned off too, which
- * would otherwise move the window to a snap point instead of the chunk.
+ * capture-phase listener the page added to the window before still runs.
+ * Scroll snapping on the document is turned off too, which would otherwise
+ * move the window to a snap point instead of the chunk.
  *
  * A capture that replaced an earlier one, cut off before it restored, undoes
  * what that one did first.
@@ -122,7 +123,7 @@ export const restoreScroll = async (
       view.requestAnimationFrame(() =>
         view.requestAnimationFrame(() => resolve()),
       );
-      view.setTimeout(resolve, 100);
+      view.setTimeout(resolve, 500);
     });
     if (view.__storycapScroll !== state) return;
     state.undo();
