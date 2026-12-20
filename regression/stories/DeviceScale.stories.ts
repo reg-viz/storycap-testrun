@@ -71,16 +71,71 @@ const half = (height: number): Fixture => ({
   },
 });
 
+// The same bars across a page wider than the window, 720 px tall
+const wide = (width: number): string => {
+  const bars = Array.from(
+    { length: Math.ceil((width - BAR_HEIGHT) / GAP) },
+    (_, index) =>
+      `<div style="position:absolute;left:${index * GAP}px;top:0;bottom:0;width:${BAR_HEIGHT}px;background:${BAR}"></div>`,
+  );
+  return `<div style="position:relative;width:${width}px;height:720px;background:${PAGE}">${bars.join('')}</div>`;
+};
+
+const wideRegions = (width: number): SolidRegion[] =>
+  Array.from({ length: Math.ceil((width - BAR_HEIGHT) / GAP) }, (_, index) => {
+    const left = index * GAP;
+    const next = Math.min(left + GAP, width - 1);
+    return [
+      {
+        name: `bar at x ${left}`,
+        x: left,
+        y: 0,
+        width: BAR_HEIGHT,
+        height: 720,
+        color: BAR,
+      },
+      {
+        name: `page right of the bar at x ${left}`,
+        x: left + BAR_HEIGHT,
+        y: 0,
+        width: next - left - BAR_HEIGHT,
+        height: 720,
+        color: PAGE,
+      },
+    ];
+  }).flat();
+
 // #504: the last chunk sits at a clamped offset, 107 px here, which is 160.5
 // device px, so the content after the last seam was a device px off
 export const Odd1333: Fixture = half(1333);
 
 // The heights whose last offset is also a half device px. Odd721 and Odd1441
 // pass without the fix, since the bars fall clear of the shifted rows; Odd1081
-// does not.
+// does not, and matches the native image throughout.
 export const Odd721: Fixture = half(721);
-export const Odd1081: Fixture = half(1081);
+export const Odd1081: Fixture = whole(1081);
 export const Odd1441: Fixture = half(1441);
+
+// #504: odd widths shift the last column of chunks the same way. The last
+// device px column of a page 1333 px wide is not compared, as above; one 2561
+// px wide matches the native image throughout.
+export const OddWidth1333: Fixture = {
+  render: () => wide(1333),
+  parameters: {
+    layout: 'fullscreen',
+    regression: {
+      size: { width: 1333, height: 720 },
+      regions: wideRegions(1333),
+    },
+  },
+};
+export const OddWidth2561: Fixture = {
+  render: () => wide(2561),
+  parameters: {
+    layout: 'fullscreen',
+    regression: { size: { width: 2561, height: 720 }, native: true },
+  },
+};
 
 // A whole number of device px at the last seam
 export const Even1800: Fixture = whole(1800);
