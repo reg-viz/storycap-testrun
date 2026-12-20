@@ -1038,6 +1038,7 @@ async function captureFullPage(
             (part?.width ?? 0) < (expected?.width ?? 0) - 0.5 ||
             (part?.height ?? 0) < (expected?.height ?? 0) - 0.5
           ) {
+            signal.throwIfAborted();
             const now = await measureScrollRange(context.iframe, reached);
             if (
               now.max.x < range.max.x - 0.5 ||
@@ -1401,6 +1402,9 @@ const createTakeScreenshot =
             break;
           } catch (error) {
             if (!(error instanceof PageShrankError)) throw error;
+            // A page measured small enough after a cut-off take would
+            // otherwise be taken below without another check.
+            controller.signal.throwIfAborted();
             if (attempt === FULL_PAGE_ATTEMPTS) {
               throw new Error(
                 `${error.message} The page got smaller in each of ${FULL_PAGE_ATTEMPTS} full-page captures, so it probably changes when it is scrolled, such as with an IntersectionObserver that removes an element once the page is scrolled and puts it back at the top. Make the page keep its layout while it is scrolled, or set \`fullPage\` to \`false\`.`,
