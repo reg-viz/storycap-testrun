@@ -33,7 +33,7 @@ jobs:
   test:
     name: Test (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
-    # automerge-gate's timeout must exceed test + vrt.
+    # automerge-gate's WAIT_MINUTES must exceed test + vrt.
     timeout-minutes: 10
     permissions:
       contents: read # checkout
@@ -107,17 +107,27 @@ jobs:
 
       # reg-actions only reports a diff in a comment and writes no result
       # file, so the automerge-gate workflow decides from this listing of its
-      # workspace whether the changes are declared in the PR body.
+      # workspace whether the changes are declared in the PR body. The PR and
+      # the merge base (reg-actions fetched every branch to find it) let that
+      # check reject a comparison made for another PR or an earlier base.
       - name: List compared screenshots
         if: github.event_name == 'pull_request'
-        working-directory: __reg__
-        run: find . -type f -printf '%P\n' | LC_ALL=C sort > ../reg-files.txt
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          (cd __reg__ && find . -type f -printf '%P\n' | LC_ALL=C sort) > reg-files.txt
+          base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+          printf 'pr=%s\nbase=%s\n' "$PR_NUMBER" "$base" > reg-target.txt
 
       - uses: actions/upload-artifact@v7.0.1
         if: github.event_name == 'pull_request'
         with:
           name: reg-files
-          path: reg-files.txt
+          path: |
+            reg-files.txt
+            reg-target.txt
           if-no-files-found: error
           retention-days: 90
 
