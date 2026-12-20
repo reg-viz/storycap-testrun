@@ -166,6 +166,11 @@ export type TakeScreenshotParams = [
     scale?: 'css' | 'device';
     type?: ScreenshotImageType;
     viewport?: ScreenshotViewportConfig | null;
+    /**
+     * Whether the tester grew the iframe to its content (the
+     * `growFrame` option), so that a full-page capture is one screenshot of the iframe.
+     */
+    growFrame?: boolean;
   },
 ];
 export type TakeScreenshotResult = Promise<string>;
@@ -1082,7 +1087,22 @@ const createTakeScreenshot =
 
     let buffer: Buffer;
 
-    if (options.fullPage === false) {
+    if (options.fullPage !== false && options.growFrame === true) {
+      // The iframe already holds the whole content, and Playwright captures
+      // an element beyond the viewport, so no scrolling or stitching is
+      // needed, and fixed and sticky elements render once.
+      buffer = Buffer.from(
+        await context.page.locator('iframe[data-vitest]').screenshot({
+          animations: 'disabled',
+          caret: 'hide',
+          ...(options.omitBackground != null && {
+            omitBackground: options.omitBackground,
+          }),
+          ...(options.scale != null && { scale: options.scale }),
+          ...(options.type != null && { type: options.type }),
+        }),
+      );
+    } else if (options.fullPage === false) {
       // Viewport-only capture via clip on the orchestrator page
       await context.page.evaluate(() => window.scrollTo(0, 0));
 
