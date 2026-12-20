@@ -62,7 +62,7 @@ const CLIP_TOLERANCE = 0.5;
  * clipped keeps its own rect, so its mask matches what it was before
  * clipping was taken into account.
  */
-const clipRect = (
+export const clipRect = (
   rect: DOMRectReadOnly,
   visible: DOMRectReadOnly | undefined,
 ): { top: number; left: number; width: number; height: number } => {

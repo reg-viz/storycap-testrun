@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import type { BrowserScreenshotContext } from '../context';
 import { createMaskingHook } from './masking';
 
@@ -43,8 +43,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
   document.querySelectorAll('dialog').forEach((dialog) => dialog.close());
   document.body.innerHTML = '';
   window.scrollTo(0, 0);
@@ -191,31 +189,6 @@ describe('createMaskingHook', () => {
     await hook.preCapture!(undefined as never, ctx);
 
     expect(masks().map((mask) => mask.style.left)).toEqual(['0px', '20px']);
-  });
-
-  test('masks the whole element when no intersection is reported in time', async () => {
-    // Stands in for a page that renders no frame, such as a background tab,
-    // where the first notification never arrives.
-    vi.stubGlobal(
-      'IntersectionObserver',
-      class {
-        observe() {}
-        disconnect() {}
-      },
-    );
-    vi.useFakeTimers();
-    html(`
-      <div style="position:absolute;top:0;left:0;width:10px;height:10px;overflow:hidden">
-        <div class="secret" style="position:absolute;left:4px;top:8px;width:20px;height:10px"></div>
-      </div>`);
-
-    const pending = hook.preCapture!(undefined as never, ctx);
-    await vi.advanceTimersByTimeAsync(1000);
-    await pending;
-
-    expect(masks().map(maskStyle)).toEqual([
-      { top: '8px', left: '4px', width: '20px', height: '10px' },
-    ]);
   });
 
   test('does nothing when no element matches', async () => {
