@@ -59,7 +59,7 @@
   "scripts": {
     "build": "tsdown",
     "clean": "rimraf dist",
-    "test": "vitest run",
+    "test": "vitest run && vitest run --config vitest.browser.config.ts",
     "test:watch": "vitest"
   },
   "dependencies": {

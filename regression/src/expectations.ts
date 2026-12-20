@@ -1,0 +1,63 @@
+/**
+ * A rectangle in CSS pixels of the captured image, from its top-left corner
+ */
+export type Rect = { x: number; y: number; width: number; height: number };
+
+/**
+ * A rectangle of the image that must be one color throughout
+ */
+export type SolidRegion = Rect & {
+  /** Named in the failure message, such as `mask over .secret` */
+  name: string;
+  /** `#rrggbb` */
+  color: string;
+};
+
+/**
+ * What a story's capture must look like, set as `parameters.regression`
+ */
+export type RegressionExpectations = {
+  /** Size of the image in CSS pixels; the device pixel ratio is applied */
+  size?: { width: number; height: number };
+  /** Rectangles that must each be one color */
+  regions?: SolidRegion[];
+  /**
+   * The image must equal, pixel for pixel, Playwright's own
+   * `page.screenshot({ fullPage: true })` of the story's `iframe.html` in a
+   * built Storybook, taken in the same browser context at the storycap
+   * viewport
+   */
+  native?: boolean;
+  /**
+   * Capturing the story, rendering it again and capturing it again gives the
+   * same bytes. On by default; turn it off only for a story whose capture
+   * fails on purpose.
+   */
+  deterministic?: boolean;
+  /**
+   * `screenshot()` must reject with an error whose name or message contains
+   * this text. The image checks are skipped, since no image is written.
+   */
+  captureError?: string;
+  /**
+   * Marks the story as expected to fail, with the reason and the issue that
+   * tracks it. The run fails when the story passes, so that the fix removes
+   * the mark. A rejected `screenshot()` counts as a failure of the story; an
+   * error in the checks themselves fails the run.
+   */
+  fails?: string;
+};
+
+/**
+ * Where the storycap plugin writes each story's image, relative to
+ * `OUTPUT_DIR`
+ */
+export const outputFile = (story: { id: string }): string => `${story.id}.png`;
+
+/**
+ * The storycap plugin viewport, which the native screenshot uses as well
+ */
+export const VIEWPORT: { width: number; height: number } = {
+  width: 1280,
+  height: 720,
+};
