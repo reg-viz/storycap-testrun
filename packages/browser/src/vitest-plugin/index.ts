@@ -41,6 +41,7 @@ import {
   applyPinnedInsets,
   computeChunkInsets,
   restorePinnedElements,
+  type ScrollRange,
   setupPinnedElements,
 } from './pinned';
 import {
@@ -879,6 +880,69 @@ const movePointer = async (
 };
 
 /**
+ * Thrown by `captureFullPage` when the window can no longer scroll as far as
+ * it could when the capture started: the page got smaller while the capture
+ * scrolled through it, such as when an IntersectionObserver removes a header
+ * once the page is scrolled.
+ */
+class PageShrankError extends Error {
+  override name = 'PageShrankError';
+}
+
+/**
+ * How many times a full-page screenshot is taken when the page keeps getting
+ * smaller during the capture
+ */
+const FULL_PAGE_ATTEMPTS = 3;
+
+/**
+ * Reads how far the window can scroll now each way, as `setupPinnedElements`
+ * does, and leaves it at `at`
+ */
+const measureScrollRange = async (
+  frame: BrowserCommandContext['iframe'],
+  at: { x: number; y: number },
+): Promise<ScrollRange> =>
+  frame.locator('body').evaluate((body, at) => {
+    const view = body.ownerDocument.defaultView;
+    if (view == null) return { min: at, max: at };
+    const far = 1e7;
+    view.scrollTo({ left: -far, top: -far, behavior: 'instant' });
+    const min = { x: view.scrollX, y: view.scrollY };
+    view.scrollTo({ left: far, top: far, behavior: 'instant' });
+    const max = { x: view.scrollX, y: view.scrollY };
+    view.scrollTo({ left: at.x, top: at.y, behavior: 'instant' });
+    return { min, max };
+  }, at);
+
+/**
+ * Measures the page as Playwright's own full-page screenshot measures it, so
+ * that both give an image of the same size
+ */
+const measureScrollSize = async (
+  frame: BrowserCommandContext['iframe'],
+): Promise<{ width: number; height: number }> =>
+  frame.locator('body').evaluate((body) => {
+    const elements = [body as HTMLElement, body.ownerDocument.documentElement];
+    return {
+      width: Math.max(
+        ...elements.flatMap((el) => [
+          el.scrollWidth,
+          el.offsetWidth,
+          el.clientWidth,
+        ]),
+      ),
+      height: Math.max(
+        ...elements.flatMap((el) => [
+          el.scrollHeight,
+          el.offsetHeight,
+          el.clientHeight,
+        ]),
+      ),
+    };
+  });
+
+/**
  * Captures a full-page screenshot by scrolling through the iframe and stitching
  * viewport-sized clips using the browser's Canvas API. Content wider than the
  * viewport is covered by scrolling horizontally as well, tiling row by row.
@@ -974,6 +1038,18 @@ async function captureFullPage(
             (part?.width ?? 0) < (expected?.width ?? 0) - 0.5 ||
             (part?.height ?? 0) < (expected?.height ?? 0) - 0.5
           ) {
+            signal.throwIfAborted();
+            const now = await measureScrollRange(context.iframe, reached);
+            if (
+              now.max.x < range.max.x - 0.5 ||
+              now.max.y < range.max.y - 0.5 ||
+              now.min.x > range.min.x + 0.5 ||
+              now.min.y > range.min.y + 0.5
+            ) {
+              throw new PageShrankError(
+                `The page got smaller while the full-page screenshot scrolled through it: the window could scroll from ${range.min.x},${range.min.y} to ${range.max.x},${range.max.y} when the capture started, and only from ${now.min.x},${now.min.y} to ${now.max.x},${now.max.y} at the chunk at ${target.x},${target.y}.`,
+              );
+            }
             throw new Error(
               `The page did not scroll to ${target.x},${target.y} for a chunk of the full-page screenshot; it is at ${reached.x},${reached.y}. With its fixed and sticky elements held, the window could scroll from ${range.min.x},${range.min.y} to ${range.max.x},${range.max.y}, and the page measured ${scrollSize.width}x${scrollSize.height} in a ${viewport.width}x${viewport.height} viewport.`,
             );
@@ -1272,7 +1348,7 @@ const createTakeScreenshot =
           pageViewport: context.page.viewportSize(),
         });
 
-      let buffer: Buffer;
+      let buffer: Buffer | undefined;
 
       if (options.fullPage === false) {
         // Viewport-only capture via clip on the orchestrator page
@@ -1306,45 +1382,41 @@ const createTakeScreenshot =
         );
       } else {
         // Full-page capture: stitch if content exceeds viewport in either
-        // axis. Measured as Playwright's own full-page screenshot measures
-        // the page, so that both give an image of the same size.
-        const scrollSize = await context.iframe
-          .locator('body')
-          .evaluate((body) => {
-            const elements = [
-              body as HTMLElement,
-              body.ownerDocument.documentElement,
-            ];
-            return {
-              width: Math.max(
-                ...elements.flatMap((el) => [
-                  el.scrollWidth,
-                  el.offsetWidth,
-                  el.clientWidth,
-                ]),
-              ),
-              height: Math.max(
-                ...elements.flatMap((el) => [
-                  el.scrollHeight,
-                  el.offsetHeight,
-                  el.clientHeight,
-                ]),
-              ),
-            };
-          });
-
-        if (
+        // axis. A page that got smaller while the capture scrolled through
+        // it is measured and taken again: its chunks would not line up.
+        let scrollSize = await measureScrollSize(context.iframe);
+        for (
+          let attempt = 1;
           scrollSize.height > viewport.height ||
-          scrollSize.width > viewport.width
+          scrollSize.width > viewport.width;
+          attempt++
         ) {
-          buffer = await captureFullPage(
-            context,
-            viewport,
-            scrollSize,
-            options,
-            controller.signal,
-          );
-        } else {
+          try {
+            buffer = await captureFullPage(
+              context,
+              viewport,
+              scrollSize,
+              options,
+              controller.signal,
+            );
+            break;
+          } catch (error) {
+            if (!(error instanceof PageShrankError)) throw error;
+            controller.signal.throwIfAborted();
+            if (attempt === FULL_PAGE_ATTEMPTS) {
+              throw new Error(
+                `${error.message} The page got smaller in each of ${FULL_PAGE_ATTEMPTS} full-page captures, so it probably changes when it is scrolled, such as with an IntersectionObserver that removes an element once the page is scrolled and puts it back at the top. Make the page keep its layout while it is scrolled, or set \`fullPage\` to \`false\`.`,
+                { cause: error },
+              );
+            }
+            scrollSize = await measureScrollSize(context.iframe);
+          }
+        }
+        if (buffer == null) {
+          // A take cut off while the page was measured, at the start or
+          // after it got small enough to fit the viewport, must not take
+          // the next story.
+          controller.signal.throwIfAborted();
           const screenshotOptions: Parameters<
             ReturnType<typeof context.iframe.locator>['screenshot']
           >[0] = {
