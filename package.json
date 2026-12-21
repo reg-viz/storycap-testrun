@@ -32,7 +32,7 @@
     "@vitest/ui": "5.1.2",
     "happy-dom": "21.0.4",
     "lefthook": "2.3.3",
-    "oxfmt": "0.82.0",
+    "oxfmt": "0.83.0",
     "oxlint": "1.97.0",
     "playwright": "catalog:",
     "rimraf": "6.1.5",
