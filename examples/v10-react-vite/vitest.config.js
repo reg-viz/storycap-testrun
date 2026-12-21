@@ -55,6 +55,12 @@ const project = ({ name, viewport, storybookViewport, dir, contextOptions }) =>
           contextOptions == null ? undefined : { contextOptions },
         ),
         headless: true,
+        // addon-vitest turns both off when the root config enables browser
+        // mode, and Vitest refuses CDP sessions, which storycap uses for the
+        // stability metrics, without both. Set on each project that uses
+        // storycap, as the README requires, so the run does not depend on
+        // where browser mode is on.
+        api: { allowWrite: true, allowExec: true },
         instances: [{ browser }],
       },
       setupFiles: ['./.storybook/vitest.setup.ts'],
