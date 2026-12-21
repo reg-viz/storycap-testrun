@@ -1,5 +1,0 @@
----
-'@storycap-testrun/browser': patch
----
-
-Keep the hover a play function set up on the element it hovered in a stitched full-page capture (issue #501). The mouse stayed at one position in the window while the capture scrolled, so each chunk hovered whatever the window showed there: with `userEvent.hover` on one row of a long list, every chunk had a different row highlighted, and `mouseenter` handlers and tooltips fired along the way. The capture now keeps the mouse over the point of the page it was over, as Playwright's own full-page screenshot, which `@storycap-testrun/node` takes, does. A chunk that does not show that point holds the mouse over the nearest element it was over that the chunk shows at a point of its own, and off the page when there is none, so a hovered element taller than the window stays hovered. The mouse is put back where it was when the capture ends. The package follows the mouse from when it is imported, so import it from the setup file. Images of stories that hover an element and are larger than the viewport change.
