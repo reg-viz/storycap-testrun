@@ -15,8 +15,8 @@
     "@storybook/react-vite": "11.0.0-beta.3",
     "@storycap-testrun/browser": "workspace:*",
     "@vitejs/plugin-react": "^5.2.0",
-    "@vitest/browser-playwright": "^4.1.11",
-    "@vitest/coverage-v8": "^4.1.11",
+    "@vitest/browser-playwright": "^4.1.12",
+    "@vitest/coverage-v8": "^4.1.12",
     "playwright": "1.65.1",
     "prop-types": "^15.8.1",
     "react": "^18.3.1",
@@ -24,6 +24,6 @@
     "rimraf": "^6.1.5",
     "storybook": "11.0.0-beta.3",
     "vite": "^7.1.5",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   }
 }
