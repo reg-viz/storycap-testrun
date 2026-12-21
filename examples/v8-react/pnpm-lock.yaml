@@ -41,7 +41,7 @@ importers:
         version: 8.6.14(@storybook/test@8.6.14(storybook@8.6.14(supports-color@8.1.1)))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@8.6.14(supports-color@8.1.1))(typescript@5.9.3)
       '@storybook/react-vite':
         specifier: 8.6.14
-        version: 8.6.14(@storybook/test@8.6.14(storybook@8.6.14(supports-color@8.1.1)))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(rollup@4.52.5)(storybook@8.6.14(supports-color@8.1.1))(supports-color@8.1.1)(typescript@5.9.3)(vite@6.3.6(@types/node@24.9.1))
+        version: 8.6.14(@storybook/test@8.6.14(storybook@8.6.14(supports-color@8.1.1)))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(rollup@4.52.5)(storybook@8.6.14(supports-color@8.1.1))(supports-color@8.1.1)(typescript@5.9.3)(vite@6.4.6(@types/node@24.9.1))
       '@storybook/test':
         specifier: 8.6.14
         version: 8.6.14(storybook@8.6.14(supports-color@8.1.1))
@@ -53,7 +53,7 @@ importers:
         version: link:../../packages/node
       '@vitejs/plugin-react':
         specifier: ^4.7.0
-        version: 4.7.0(supports-color@8.1.1)(vite@6.3.6(@types/node@24.9.1))
+        version: 4.7.0(supports-color@8.1.1)(vite@6.4.6(@types/node@24.9.1))
       concurrently:
         specifier: ^9.1.2
         version: 9.2.1
@@ -79,8 +79,8 @@ importers:
         specifier: 8.6.14
         version: 8.6.14(supports-color@8.1.1)
       vite:
-        specifier: 6.3.6
-        version: 6.3.6(@types/node@24.9.1)
+        specifier: 6.4.6
+        version: 6.4.6(@types/node@24.9.1)
       wait-on:
         specifier: ^9.0.0
         version: 9.0.1(debug@4.4.3(supports-color@8.1.1))
@@ -2877,8 +2877,8 @@ packages:
     resolution: {integrity: sha512-kiGUalWN+rgBJ/1OHZsBtU4rXZOfj/7rKQxULKlIzwzQSvMJUUNgPwJEEh7gU6xEVxC0ahoOBvN2YI8GH6FNgA==}
     engines: {node: '>=10.12.0'}
 
-  vite@6.3.6:
-    resolution: {integrity: sha512-0msEVHJEScQbhkbVTb/4iHZdJ6SXp/AvxL2sjwYQFfBqleHtnCqv1J3sa9zbWz/6kW1m9Tfzn92vW+kZ1WV6QA==}
+  vite@6.4.6:
+    resolution: {integrity: sha512-RtsraAwEG68idOA6iUOoIpOlcSKROnf815aIq9qHTSrDNpLoBrBa12suyfcEd8qn0xwOVQI1Yhm1GbmTjF600A==}
     engines: {node: ^18.0.0 || ^20.0.0 || >=22.0.0}
     hasBin: true
     peerDependencies:
@@ -3541,12 +3541,12 @@ snapshots:
       '@types/yargs': 17.0.34
       chalk: 4.1.2
 
-  '@joshwooding/vite-plugin-react-docgen-typescript@0.5.0(typescript@5.9.3)(vite@6.3.6(@types/node@24.9.1))':
+  '@joshwooding/vite-plugin-react-docgen-typescript@0.5.0(typescript@5.9.3)(vite@6.4.6(@types/node@24.9.1))':
     dependencies:
       glob: 10.4.5
       magic-string: 0.27.0
       react-docgen-typescript: 2.4.0(typescript@5.9.3)
-      vite: 6.3.6(@types/node@24.9.1)
+      vite: 6.4.6(@types/node@24.9.1)
     optionalDependencies:
       typescript: 5.9.3
 
@@ -3784,13 +3784,13 @@ snapshots:
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
 
-  '@storybook/builder-vite@8.6.14(storybook@8.6.14(supports-color@8.1.1))(vite@6.3.6(@types/node@24.9.1))':
+  '@storybook/builder-vite@8.6.14(storybook@8.6.14(supports-color@8.1.1))(vite@6.4.6(@types/node@24.9.1))':
     dependencies:
       '@storybook/csf-plugin': 8.6.14(storybook@8.6.14(supports-color@8.1.1))
       browser-assert: 1.2.1
       storybook: 8.6.14(supports-color@8.1.1)
       ts-dedent: 2.2.0
-      vite: 6.3.6(@types/node@24.9.1)
+      vite: 6.4.6(@types/node@24.9.1)
 
   '@storybook/components@8.6.14(storybook@8.6.14(supports-color@8.1.1))':
     dependencies:
@@ -3847,11 +3847,11 @@ snapshots:
       react-dom: 18.3.1(react@18.3.1)
       storybook: 8.6.14(supports-color@8.1.1)
 
-  '@storybook/react-vite@8.6.14(@storybook/test@8.6.14(storybook@8.6.14(supports-color@8.1.1)))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(rollup@4.52.5)(storybook@8.6.14(supports-color@8.1.1))(supports-color@8.1.1)(typescript@5.9.3)(vite@6.3.6(@types/node@24.9.1))':
+  '@storybook/react-vite@8.6.14(@storybook/test@8.6.14(storybook@8.6.14(supports-color@8.1.1)))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(rollup@4.52.5)(storybook@8.6.14(supports-color@8.1.1))(supports-color@8.1.1)(typescript@5.9.3)(vite@6.4.6(@types/node@24.9.1))':
     dependencies:
-      '@joshwooding/vite-plugin-react-docgen-typescript': 0.5.0(typescript@5.9.3)(vite@6.3.6(@types/node@24.9.1))
+      '@joshwooding/vite-plugin-react-docgen-typescript': 0.5.0(typescript@5.9.3)(vite@6.4.6(@types/node@24.9.1))
       '@rollup/pluginutils': 5.3.0(rollup@4.52.5)
-      '@storybook/builder-vite': 8.6.14(storybook@8.6.14(supports-color@8.1.1))(vite@6.3.6(@types/node@24.9.1))
+      '@storybook/builder-vite': 8.6.14(storybook@8.6.14(supports-color@8.1.1))(vite@6.4.6(@types/node@24.9.1))
       '@storybook/react': 8.6.14(@storybook/test@8.6.14(storybook@8.6.14(supports-color@8.1.1)))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@8.6.14(supports-color@8.1.1))(typescript@5.9.3)
       find-up: 5.0.0
       magic-string: 0.30.21
@@ -3861,7 +3861,7 @@ snapshots:
       resolve: 1.22.11
       storybook: 8.6.14(supports-color@8.1.1)
       tsconfig-paths: 4.2.0
-      vite: 6.3.6(@types/node@24.9.1)
+      vite: 6.4.6(@types/node@24.9.1)
     optionalDependencies:
       '@storybook/test': 8.6.14(storybook@8.6.14(supports-color@8.1.1))
     transitivePeerDependencies:
@@ -4088,7 +4088,7 @@ snapshots:
     dependencies:
       '@types/yargs-parser': 21.0.3
 
-  '@vitejs/plugin-react@4.7.0(supports-color@8.1.1)(vite@6.3.6(@types/node@24.9.1))':
+  '@vitejs/plugin-react@4.7.0(supports-color@8.1.1)(vite@6.4.6(@types/node@24.9.1))':
     dependencies:
       '@babel/core': 7.28.5(supports-color@8.1.1)
       '@babel/plugin-transform-react-jsx-self': 7.27.1(@babel/core@7.28.5(supports-color@8.1.1))
@@ -4096,7 +4096,7 @@ snapshots:
       '@rolldown/pluginutils': 1.0.0-beta.27
       '@types/babel__core': 7.20.5
       react-refresh: 0.17.0
-      vite: 6.3.6(@types/node@24.9.1)
+      vite: 6.4.6(@types/node@24.9.1)
     transitivePeerDependencies:
       - supports-color
 
@@ -6119,7 +6119,7 @@ snapshots:
       '@types/istanbul-lib-coverage': 2.0.6
       convert-source-map: 2.0.0
 
-  vite@6.3.6(@types/node@24.9.1):
+  vite@6.4.6(@types/node@24.9.1):
     dependencies:
       esbuild: 0.25.11
       fdir: 6.5.0(picomatch@4.0.3)
