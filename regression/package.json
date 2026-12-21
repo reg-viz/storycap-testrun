@@ -10,12 +10,12 @@
     "@storybook/html-vite": "10.5.10",
     "@storycap-testrun/browser": "workspace:*",
     "@types/pngjs": "6.0.5",
-    "@vitest/browser-playwright": "4.1.11",
-    "@vitest/ui": "4.1.11",
+    "@vitest/browser-playwright": "4.1.12",
+    "@vitest/ui": "4.1.12",
     "playwright": "catalog:",
     "pngjs": "7.0.0",
     "storybook": "10.5.10",
     "vite": "8.4.2",
-    "vitest": "4.1.11"
+    "vitest": "4.1.12"
   }
 }
