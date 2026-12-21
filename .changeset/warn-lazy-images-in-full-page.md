@@ -1,5 +1,0 @@
----
-'@storycap-testrun/browser': patch
----
-
-Report the images and web fonts still loading where a full-page chunk was taken, in the `unloadedResource` warning (issue #506). A stitched full-page capture scrolls through the page, which starts the loads of `loading="lazy"` images below the first screen and of images an `IntersectionObserver` adds on scroll, and each chunk was taken without waiting for them. The images were missing from the screenshot, a different set on each run, and the one check that looks at images ran before the scrolling, so it reported nothing when both takes were equally incomplete. Each chunk now lists what is still loading in the part of the page it shows, and the warning names those from the last take. The images are still not waited for, as in Playwright's own full-page screenshot, so no image changes; the README now says that lazy content below the first screen is not waited for, and how to load it before the capture. The new optional `ScreenshotAdapter.readLoadingDuringTake` carries the list to the check; a custom adapter without it behaves as before.
