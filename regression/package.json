@@ -15,7 +15,7 @@
     "playwright": "catalog:",
     "pngjs": "7.0.0",
     "storybook": "10.5.10",
-    "vite": "7.1.10",
+    "vite": "8.4.2",
     "vitest": "4.1.11"
   }
 }
