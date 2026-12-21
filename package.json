@@ -31,7 +31,7 @@
     "@types/node": "22.20.8",
     "@vitest/ui": "5.1.2",
     "happy-dom": "21.0.4",
-    "lefthook": "2.3.2",
+    "lefthook": "2.3.3",
     "oxfmt": "0.82.0",
     "oxlint": "1.97.0",
     "playwright": "catalog:",
