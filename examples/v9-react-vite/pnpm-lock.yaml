@@ -19,25 +19,25 @@ importers:
     devDependencies:
       '@storybook/addon-a11y':
         specifier: ^9.1.5
-        version: 9.1.15(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1)))
+        version: 9.1.15(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12))
       '@storybook/addon-docs':
         specifier: ^9.1.5
-        version: 9.1.15(@types/react@19.2.2)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1)))
+        version: 9.1.15(@types/react@19.2.2)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12))
       '@storybook/addon-vitest':
         specifier: ^9.1.5
-        version: 9.1.15(@vitest/browser-playwright@4.1.11)(@vitest/browser@4.1.11)(@vitest/runner@4.1.11)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1)))(vitest@4.1.11)
+        version: 9.1.15(@vitest/browser-playwright@4.1.11)(@vitest/browser@4.1.11)(@vitest/runner@4.1.11)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12))(vitest@4.1.11)
       '@storybook/react-vite':
         specifier: ^9.1.5
-        version: 9.1.15(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(rollup@4.52.5)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1)))(supports-color@7.2.0)(typescript@5.9.3)(vite@7.1.12(@types/node@24.9.1))
+        version: 9.1.15(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(rollup@4.52.5)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12))(supports-color@7.2.0)(typescript@5.9.3)(vite@7.1.12)
       '@storycap-testrun/browser':
         specifier: workspace:*
         version: link:../../packages/browser
       '@vitejs/plugin-react':
-        specifier: ^5.0.2
-        version: 5.1.0(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1))
+        specifier: ^5.2.0
+        version: 5.2.0(supports-color@7.2.0)(vite@7.1.12)
       '@vitest/browser-playwright':
         specifier: ^4.1.11
-        version: 4.1.11(playwright@1.65.1)(vite@7.1.12(@types/node@24.9.1))(vitest@4.1.11)
+        version: 4.1.11(playwright@1.65.1)(vite@7.1.12)(vitest@4.1.11)
       '@vitest/coverage-v8':
         specifier: ^4.1.11
         version: 4.1.11(@vitest/browser@4.1.11)(vitest@4.1.11)
@@ -58,13 +58,13 @@ importers:
         version: 6.0.1
       storybook:
         specifier: ^9.1.5
-        version: 9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1))
+        version: 9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12)
       vite:
         specifier: ^7.1.5
-        version: 7.1.12(@types/node@24.9.1)
+        version: 7.1.12
       vitest:
         specifier: ^4.1.11
-        version: 4.1.11(@types/node@24.9.1)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(vite@7.1.12(@types/node@24.9.1))
+        version: 4.1.11(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(vite@7.1.12)
 
   ../../packages/browser:
     dependencies:
@@ -74,10 +74,10 @@ importers:
     devDependencies:
       '@vitest/browser-playwright':
         specifier: 'catalog:'
-        version: 5.1.2(playwright@1.65.1)(vite@7.1.12(@types/node@24.9.1))(vitest@5.1.2)
+        version: 5.1.2(playwright@1.65.1)(vite@7.1.12)(vitest@5.1.2)
       vitest:
         specifier: 'catalog:'
-        version: 5.1.2(@types/node@24.9.1)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@4.1.11)(@vitest/ui@5.1.2)(vite@7.1.12(@types/node@24.9.1))
+        version: 5.1.2(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@4.1.11)(@vitest/ui@5.1.2)(vite@7.1.12)
 
   ../../packages/internal: {}
 
@@ -85,6 +85,10 @@ packages:
 
   '@adobe/css-tools@4.4.4':
     resolution: {integrity: sha512-Elp+iwUx5rN5+Y8xLt5/GRoG20WGoDCQ/1Fb+1LiGtvwbDavuSk0jhD/eZdckHAuzcDzccnkv+rEjyWfRx18gg==}
+
+  '@babel/code-frame@7.29.17':
+    resolution: {integrity: sha512-IdlVpcDeoDATtN2cfmnVk0A4XJKhu7SlpGuSaiOFdko09YC1MD07WokWUSEdw5R2o4o8VObX2LzViQW6VXnzkA==}
+    engines: {node: '>=6.9.0'}
 
   '@babel/code-frame@7.29.7':
     resolution: {integrity: sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw==}
@@ -94,28 +98,58 @@ packages:
     resolution: {integrity: sha512-6uFXyCayocRbqhZOB+6XcuZbkMNimwfVGFji8CTZnCzOHVGvDqzvitu1re2AU5LROliz7eQPhB8CpAMvnx9EjA==}
     engines: {node: '>=6.9.0'}
 
+  '@babel/compat-data@7.29.17':
+    resolution: {integrity: sha512-pC/HCNB1loXYCLB9S7FDieWKJiXH8LJTUGFvVAm+7hWUKBjL07EcvVITNH9KlXdS/TTSbChZHZCYx/yag6LbRw==}
+    engines: {node: '>=6.9.0'}
+
   '@babel/core@7.28.5':
     resolution: {integrity: sha512-e7jT4DxYvIDLk1ZHmU/m/mB19rex9sv0c2ftBtjSBv+kVM/902eh0fINUzD7UwLLNR+jU585GxUJ8/EBfAM5fw==}
+    engines: {node: '>=6.9.0'}
+
+  '@babel/core@7.29.19':
+    resolution: {integrity: sha512-NX8UhmsppfWGTOgqJBs5XF4NopcF8/7kKvFm+1DieVDt+58Jg/rzHkERYvnipkQ/CaYuDlMOY0XpHLQuiAIRPw==}
     engines: {node: '>=6.9.0'}
 
   '@babel/generator@7.28.5':
     resolution: {integrity: sha512-3EwLFhZ38J4VyIP6WNtt2kUdW9dokXA9Cr4IVIFHuCpZ3H8/YFOl5JjZHisrn1fATPBmKKqXzDFvh9fUwHz6CQ==}
     engines: {node: '>=6.9.0'}
 
+  '@babel/generator@7.29.19':
+    resolution: {integrity: sha512-P2hbWVD3zUH/mqEj1AfNmyVcyWsSlTP1UyEIY9rd1fGjtapJR07DHIOvAGvDsgownmx/TUGK47MB1hbl3hIf7g==}
+    engines: {node: '>=6.9.0'}
+
   '@babel/helper-compilation-targets@7.27.2':
     resolution: {integrity: sha512-2+1thGUUWWjLTYTHZWK1n8Yga0ijBz1XAhUXcKy81rd5g6yh7hGqMp45v7cadSbEHc9G3OTv45SyneRN3ps4DQ==}
+    engines: {node: '>=6.9.0'}
+
+  '@babel/helper-compilation-targets@7.29.17':
+    resolution: {integrity: sha512-6uFqkZstBw0lSRaEr/7HNuqURHubX4BvnN0FbbIBNFa5/nUcKLp5AFubCcUlbik9mI/Ztsz3mdjjpqoF3dVqrA==}
     engines: {node: '>=6.9.0'}
 
   '@babel/helper-globals@7.28.0':
     resolution: {integrity: sha512-+W6cISkXFa1jXsDEdYA8HeevQT/FULhxzR99pxphltZcVaugps53THCeiWA8SguxxpSp3gKPiuYfSWopkLQ4hw==}
     engines: {node: '>=6.9.0'}
 
+  '@babel/helper-globals@7.29.17':
+    resolution: {integrity: sha512-SeQUwFlH8hH1vjUmBFeqwxt6Nsjp01MKEZOtZPJ86lpA4GBdb/o0dShjC+Awf7v74/+84KIL1RiJ4TOJj6gU+A==}
+    engines: {node: '>=6.9.0'}
+
   '@babel/helper-module-imports@7.27.1':
     resolution: {integrity: sha512-0gSFWUPNXNopqtIPQvlD5WgXYI5GY2kP2cCvoT8kczjbfcfuIljTbcWrulD1CIPIX2gt1wghbDy08yE1p+/r3w==}
     engines: {node: '>=6.9.0'}
 
+  '@babel/helper-module-imports@7.29.17':
+    resolution: {integrity: sha512-bLxkfvUEHeWShbadKTm7EfDCkosXZh6PjWEa9bYiCuob24c0nm388ara2Hz6KisGaXe+XCsi6VyfJNSJjeUUwg==}
+    engines: {node: '>=6.9.0'}
+
   '@babel/helper-module-transforms@7.28.3':
     resolution: {integrity: sha512-gytXUbs8k2sXS9PnQptz5o0QnpLL51SwASIORY6XaBKF88nsOT0Zw9szLqlSGQDP/4TljBAD5y98p2U1fqkdsw==}
+    engines: {node: '>=6.9.0'}
+    peerDependencies:
+      '@babel/core': ^7.0.0
+
+  '@babel/helper-module-transforms@7.29.17':
+    resolution: {integrity: sha512-eY/pAYlV7pC5biPmW0M7fDqv1D+opqI0Ioa6OQeg0AV3465b8K8g9I9fvZIV11u35f7jU6q5RXYlUD6k4QLC3w==}
     engines: {node: '>=6.9.0'}
     peerDependencies:
       '@babel/core': ^7.0.0
@@ -128,8 +162,16 @@ packages:
     resolution: {integrity: sha512-qMlSxKbpRlAridDExk92nSobyDdpPijUq2DW6oDnUqd0iOGxmQjyqhMIihI9+zv4LPyZdRje2cavWPbCbWm3eA==}
     engines: {node: '>=6.9.0'}
 
+  '@babel/helper-string-parser@7.29.17':
+    resolution: {integrity: sha512-iY5lvqFhfgMXp4o4zWads4NvQZXizBxzCoADPOgFMcMwk1XefAdBJbc9i1y94aflY57lokjOjRTa3AOOW9R7BQ==}
+    engines: {node: '>=6.9.0'}
+
   '@babel/helper-validator-identifier@7.28.5':
     resolution: {integrity: sha512-qSs4ifwzKJSV39ucNjsvc6WVHs6b7S03sOh2OcHF9UHfVPqWWALUsNUVzhSBiItjRZoLHx7nIarVjqKVusUZ1Q==}
+    engines: {node: '>=6.9.0'}
+
+  '@babel/helper-validator-identifier@7.29.17':
+    resolution: {integrity: sha512-AG+olLB+teKhkQ2WYJeaZqJwNLjtWTz1waQIP/tEYITzVzpdHLP7IXx2c/bH2JTsNCgvWlkqdCv91xcb8lul8Q==}
     engines: {node: '>=6.9.0'}
 
   '@babel/helper-validator-identifier@7.29.7':
@@ -140,12 +182,20 @@ packages:
     resolution: {integrity: sha512-YvjJow9FxbhFFKDSuFnVCe2WxXk1zWc22fFePVNEaWJEu8IrZVlda6N0uHwzZrUM1il7NC9Mlp4MaJYbYd9JSg==}
     engines: {node: '>=6.9.0'}
 
+  '@babel/helper-validator-option@7.29.17':
+    resolution: {integrity: sha512-Pr+bjfbd4TYVax16KyHVyElTnid5nbWQWQvA/dPlESoKVZ8B4eTAUhoqug/mtD9hWAEgIQIOyvjUBMI9HjdrGw==}
+    engines: {node: '>=6.9.0'}
+
   '@babel/helpers@7.28.4':
     resolution: {integrity: sha512-HFN59MmQXGHVyYadKLVumYsA9dBFun/ldYxipEjzA4196jpLZd8UjEEBLkbEkvfYreDqJhZxYAWFPtrfhNpj4w==}
     engines: {node: '>=6.9.0'}
 
-  '@babel/parser@7.28.5':
-    resolution: {integrity: sha512-KKBU1VGYR7ORr3At5HAtUQ+TV3SzRCXmA/8OdDZiLDBIZxVyzXuztPjfLd3BV1PRAQGCMWWSHYhL0F8d5uHBDQ==}
+  '@babel/helpers@7.29.19':
+    resolution: {integrity: sha512-osRuTm8SyA/jYg/+FlamAvYnCxFI89Br9nFOzDCCQrhS7pa/Z017V4E539cQux5AWtbFm4Od2SAqBAbbX2dA4w==}
+    engines: {node: '>=6.9.0'}
+
+  '@babel/parser@7.29.19':
+    resolution: {integrity: sha512-zLFoY8ICIT25yZLAN+y6TwE6B2tCqS0N68EKlsIIaF+7l2uYt10aytozcrz8rd3NIyYSJmDPw1cGmsHj0ePprg==}
     engines: {node: '>=6.0.0'}
     hasBin: true
 
@@ -174,8 +224,16 @@ packages:
     resolution: {integrity: sha512-LPDZ85aEJyYSd18/DkjNh4/y1ntkE5KwUHWTiqgRxruuZL2F1yuHligVHLvcHY2vMHXttKFpJn6LwfI7cw7ODw==}
     engines: {node: '>=6.9.0'}
 
+  '@babel/template@7.29.17':
+    resolution: {integrity: sha512-D4nOLKOzIBwn7/Z78h3UPEwzFObmPVTukBJ9+63BijgMVeLj6mQ77FJb6YCZ4QBo6VjAk/yj4QnpKusTcBy6vA==}
+    engines: {node: '>=6.9.0'}
+
   '@babel/traverse@7.28.5':
     resolution: {integrity: sha512-TCCj4t55U90khlYkVV/0TfkJkAkUg3jZFA3Neb7unZT8CPok7iiRfaX0F+WnqWqt7OxhOn0uBKXCw4lbL8W0aQ==}
+    engines: {node: '>=6.9.0'}
+
+  '@babel/traverse@7.29.18':
+    resolution: {integrity: sha512-4d9bEGBJqWmJAih7+fkSQQIzcnmzhXhk4Y7s3iBNj+EMBN/IkmX//3wa0HG0hH4vzf0oJfbqg0FWCmVn7rTFAQ==}
     engines: {node: '>=6.9.0'}
 
   '@babel/types@7.28.5':
@@ -184,6 +242,10 @@ packages:
 
   '@babel/types@7.29.0':
     resolution: {integrity: sha512-LwdZHpScM4Qz8Xw2iKSzS+cfglZzJGvofQICy7W7v4caru4EaAmyUuO6BGrbyQ2mYV11W0U8j5mBhd14dd3B0A==}
+    engines: {node: '>=6.9.0'}
+
+  '@babel/types@7.29.18':
+    resolution: {integrity: sha512-mE7CnaDw8d6YZeACu9N6OVAI/XJ0G4QmWGBfQ0jC+1UOvZheAwPeygLhDZ1sCce9lR4q/NuCfa4r6Jqs86Mgcg==}
     engines: {node: '>=6.9.0'}
 
   '@bcoe/v8-coverage@1.0.2':
@@ -405,8 +467,8 @@ packages:
   '@polka/url@1.0.0-next.29':
     resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
 
-  '@rolldown/pluginutils@1.0.0-beta.43':
-    resolution: {integrity: sha512-5Uxg7fQUCmfhax7FJke2+8B6cqgeUJUD9o2uXIKXhD+mG0mL6NObmVoi9wXEU1tY89mZKgAYA6fTbftx3q2ZPQ==}
+  '@rolldown/pluginutils@1.0.0-rc.3':
+    resolution: {integrity: sha512-eybk3TjzzzV97Dlj5c+XrBFW57eTNhzod66y9HrBlzJ6NsCrWCp/2kaPS3K9wJmurBC0Tdw4yPjXKZqlznim3Q==}
 
   '@rollup/pluginutils@5.3.0':
     resolution: {integrity: sha512-5EdhGZtnu3V88ces7s53hhfK5KSASnJZv8Lulpc04cWO3REESroJXg73DFsOmgbU2BhwV0E20bu2IDZb3VKW4Q==}
@@ -662,20 +724,17 @@ packages:
   '@types/mdx@2.0.13':
     resolution: {integrity: sha512-+OWZQfAYyio6YkJb3HLxDrvnx6SWWDbC0zVPfBRzUk0/nqoDyf6dNxQi3eArPe8rJ473nobTMQ/8Zk+LxJ+Yuw==}
 
-  '@types/node@24.9.1':
-    resolution: {integrity: sha512-QoiaXANRkSXK6p0Duvt56W208du4P9Uye9hWLWgGMDTEoKPhuenzNcC4vGUmrNkiOKTlIrBoyNQYNpSwfEZXSg==}
-
   '@types/react@19.2.2':
     resolution: {integrity: sha512-6mDvHUFSjyT2B2yeNx2nUgMxh9LtOWvkhIU3uePn2I2oyNymUAX1NIsdgviM4CH+JSrp2D2hsMvJOkxY+0wNRA==}
 
   '@types/resolve@1.20.6':
     resolution: {integrity: sha512-A4STmOXPhMUtHH+S6ymgE2GiBSMqf4oTvcQZMcHzokuTLVYzXTB8ttjcgxOVaAp2lGwEdzZ0J+cRbbeevQj1UQ==}
 
-  '@vitejs/plugin-react@5.1.0':
-    resolution: {integrity: sha512-4LuWrg7EKWgQaMJfnN+wcmbAW+VSsCmqGohftWjuct47bv8uE4n/nPpq4XjJPsxgq00GGG5J8dvBczp8uxScew==}
+  '@vitejs/plugin-react@5.2.0':
+    resolution: {integrity: sha512-YmKkfhOAi3wsB1PhJq5Scj3GXMn3WvtQ/JC0xoopuHoXSdmtdStOpFrYaT1kie2YgFBcIe64ROzMYRjCrYOdYw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     peerDependencies:
-      vite: ^4.2.0 || ^5.0.0 || ^6.0.0 || ^7.0.0
+      vite: ^4.2.0 || ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0
 
   '@vitest/browser-playwright@4.1.11':
     resolution: {integrity: sha512-riLBxPqwnJ0lWs2DN2WeUfYeKLoAjbP2Xx8cLQdSddzMi20sksIa6K2mPz79DyMZKKVKH2ksOC2yJvtNcZg8cg==}
@@ -1469,9 +1528,6 @@ packages:
     engines: {node: '>=14.17'}
     hasBin: true
 
-  undici-types@7.16.0:
-    resolution: {integrity: sha512-Zz+aZWSj8LE6zoxD+xrjh4VfkIG8Ya6LvYkZqtUQGJPZjYl53ypCaUwWqo7eI0x66KBGeRo+mlBEkMSeSZ38Nw==}
-
   unicorn-magic@0.1.0:
     resolution: {integrity: sha512-lRfVq8fE8gz6QMBuDM6a+LO3IAzTi05H6gCVaUpir2E1Rwpo4ZUog45KpNXKC/Mn3Yb9UDuHumeFTo9iV/D9FQ==}
     engines: {node: '>=18'}
@@ -1681,6 +1737,12 @@ snapshots:
 
   '@adobe/css-tools@4.4.4': {}
 
+  '@babel/code-frame@7.29.17':
+    dependencies:
+      '@babel/helper-validator-identifier': 7.29.17
+      js-tokens: 4.0.0
+      picocolors: 1.1.1
+
   '@babel/code-frame@7.29.7':
     dependencies:
       '@babel/helper-validator-identifier': 7.29.7
@@ -1688,6 +1750,8 @@ snapshots:
       picocolors: 1.1.1
 
   '@babel/compat-data@7.28.5': {}
+
+  '@babel/compat-data@7.29.17': {}
 
   '@babel/core@7.28.5(supports-color@7.2.0)':
     dependencies:
@@ -1709,10 +1773,38 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
+  '@babel/core@7.29.19(supports-color@7.2.0)':
+    dependencies:
+      '@babel/code-frame': 7.29.17
+      '@babel/generator': 7.29.19
+      '@babel/helper-compilation-targets': 7.29.17
+      '@babel/helper-module-transforms': 7.29.17(@babel/core@7.29.19(supports-color@7.2.0))(supports-color@7.2.0)
+      '@babel/helpers': 7.29.19
+      '@babel/parser': 7.29.19
+      '@babel/template': 7.29.17
+      '@babel/traverse': 7.29.18(supports-color@7.2.0)
+      '@babel/types': 7.29.18
+      '@jridgewell/remapping': 2.3.5
+      convert-source-map: 2.0.0
+      debug: 4.4.3(supports-color@7.2.0)
+      gensync: 1.0.0-beta.2
+      json5: 2.2.3
+      semver: 6.3.1
+    transitivePeerDependencies:
+      - supports-color
+
   '@babel/generator@7.28.5':
     dependencies:
       '@babel/parser': 7.29.2
       '@babel/types': 7.29.0
+      '@jridgewell/gen-mapping': 0.3.13
+      '@jridgewell/trace-mapping': 0.3.31
+      jsesc: 3.1.0
+
+  '@babel/generator@7.29.19':
+    dependencies:
+      '@babel/parser': 7.29.19
+      '@babel/types': 7.29.18
       '@jridgewell/gen-mapping': 0.3.13
       '@jridgewell/trace-mapping': 0.3.31
       jsesc: 3.1.0
@@ -1725,12 +1817,29 @@ snapshots:
       lru-cache: 5.1.1
       semver: 6.3.1
 
+  '@babel/helper-compilation-targets@7.29.17':
+    dependencies:
+      '@babel/compat-data': 7.29.17
+      '@babel/helper-validator-option': 7.29.17
+      browserslist: 4.27.0
+      lru-cache: 5.1.1
+      semver: 6.3.1
+
   '@babel/helper-globals@7.28.0': {}
+
+  '@babel/helper-globals@7.29.17': {}
 
   '@babel/helper-module-imports@7.27.1(supports-color@7.2.0)':
     dependencies:
       '@babel/traverse': 7.28.5(supports-color@7.2.0)
       '@babel/types': 7.29.0
+    transitivePeerDependencies:
+      - supports-color
+
+  '@babel/helper-module-imports@7.29.17(supports-color@7.2.0)':
+    dependencies:
+      '@babel/traverse': 7.29.18(supports-color@7.2.0)
+      '@babel/types': 7.29.18
     transitivePeerDependencies:
       - supports-color
 
@@ -1743,37 +1852,57 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
+  '@babel/helper-module-transforms@7.29.17(@babel/core@7.29.19(supports-color@7.2.0))(supports-color@7.2.0)':
+    dependencies:
+      '@babel/core': 7.29.19(supports-color@7.2.0)
+      '@babel/helper-module-imports': 7.29.17(supports-color@7.2.0)
+      '@babel/helper-validator-identifier': 7.29.17
+      '@babel/traverse': 7.29.18(supports-color@7.2.0)
+    transitivePeerDependencies:
+      - supports-color
+
   '@babel/helper-plugin-utils@7.27.1': {}
 
   '@babel/helper-string-parser@7.27.1': {}
 
+  '@babel/helper-string-parser@7.29.17': {}
+
   '@babel/helper-validator-identifier@7.28.5': {}
+
+  '@babel/helper-validator-identifier@7.29.17': {}
 
   '@babel/helper-validator-identifier@7.29.7': {}
 
   '@babel/helper-validator-option@7.27.1': {}
+
+  '@babel/helper-validator-option@7.29.17': {}
 
   '@babel/helpers@7.28.4':
     dependencies:
       '@babel/template': 7.27.2
       '@babel/types': 7.29.0
 
-  '@babel/parser@7.28.5':
+  '@babel/helpers@7.29.19':
     dependencies:
-      '@babel/types': 7.28.5
+      '@babel/template': 7.29.17
+      '@babel/types': 7.29.18
+
+  '@babel/parser@7.29.19':
+    dependencies:
+      '@babel/types': 7.29.18
 
   '@babel/parser@7.29.2':
     dependencies:
       '@babel/types': 7.29.0
 
-  '@babel/plugin-transform-react-jsx-self@7.27.1(@babel/core@7.28.5(supports-color@7.2.0))':
+  '@babel/plugin-transform-react-jsx-self@7.27.1(@babel/core@7.29.19(supports-color@7.2.0))':
     dependencies:
-      '@babel/core': 7.28.5(supports-color@7.2.0)
+      '@babel/core': 7.29.19(supports-color@7.2.0)
       '@babel/helper-plugin-utils': 7.27.1
 
-  '@babel/plugin-transform-react-jsx-source@7.27.1(@babel/core@7.28.5(supports-color@7.2.0))':
+  '@babel/plugin-transform-react-jsx-source@7.27.1(@babel/core@7.29.19(supports-color@7.2.0))':
     dependencies:
-      '@babel/core': 7.28.5(supports-color@7.2.0)
+      '@babel/core': 7.29.19(supports-color@7.2.0)
       '@babel/helper-plugin-utils': 7.27.1
 
   '@babel/runtime@7.29.7': {}
@@ -1783,6 +1912,12 @@ snapshots:
       '@babel/code-frame': 7.29.7
       '@babel/parser': 7.29.2
       '@babel/types': 7.29.0
+
+  '@babel/template@7.29.17':
+    dependencies:
+      '@babel/code-frame': 7.29.17
+      '@babel/parser': 7.29.19
+      '@babel/types': 7.29.18
 
   '@babel/traverse@7.28.5(supports-color@7.2.0)':
     dependencies:
@@ -1796,6 +1931,18 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
+  '@babel/traverse@7.29.18(supports-color@7.2.0)':
+    dependencies:
+      '@babel/code-frame': 7.29.17
+      '@babel/generator': 7.29.19
+      '@babel/helper-globals': 7.29.17
+      '@babel/parser': 7.29.19
+      '@babel/template': 7.29.17
+      '@babel/types': 7.29.18
+      debug: 4.4.3(supports-color@7.2.0)
+    transitivePeerDependencies:
+      - supports-color
+
   '@babel/types@7.28.5':
     dependencies:
       '@babel/helper-string-parser': 7.27.1
@@ -1805,6 +1952,11 @@ snapshots:
     dependencies:
       '@babel/helper-string-parser': 7.27.1
       '@babel/helper-validator-identifier': 7.29.7
+
+  '@babel/types@7.29.18':
+    dependencies:
+      '@babel/helper-string-parser': 7.29.17
+      '@babel/helper-validator-identifier': 7.29.17
 
   '@bcoe/v8-coverage@1.0.2': {}
 
@@ -1905,12 +2057,12 @@ snapshots:
       wrap-ansi: 8.1.0
       wrap-ansi-cjs: wrap-ansi@7.0.0
 
-  '@joshwooding/vite-plugin-react-docgen-typescript@0.6.1(typescript@5.9.3)(vite@7.1.12(@types/node@24.9.1))':
+  '@joshwooding/vite-plugin-react-docgen-typescript@0.6.1(typescript@5.9.3)(vite@7.1.12)':
     dependencies:
       glob: 10.4.5
       magic-string: 0.30.21
       react-docgen-typescript: 2.4.0(typescript@5.9.3)
-      vite: 7.1.12(@types/node@24.9.1)
+      vite: 7.1.12
     optionalDependencies:
       typescript: 5.9.3
 
@@ -1946,7 +2098,7 @@ snapshots:
 
   '@polka/url@1.0.0-next.29': {}
 
-  '@rolldown/pluginutils@1.0.0-beta.43': {}
+  '@rolldown/pluginutils@1.0.0-rc.3': {}
 
   '@rollup/pluginutils@5.3.0(rollup@4.52.5)':
     dependencies:
@@ -2024,51 +2176,51 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
-  '@storybook/addon-a11y@9.1.15(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1)))':
+  '@storybook/addon-a11y@9.1.15(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12))':
     dependencies:
       '@storybook/global': 5.0.0
       axe-core: 4.11.0
-      storybook: 9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1))
+      storybook: 9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12)
 
-  '@storybook/addon-docs@9.1.15(@types/react@19.2.2)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1)))':
+  '@storybook/addon-docs@9.1.15(@types/react@19.2.2)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12))':
     dependencies:
       '@mdx-js/react': 3.1.1(@types/react@19.2.2)(react@18.3.1)
-      '@storybook/csf-plugin': 9.1.15(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1)))
+      '@storybook/csf-plugin': 9.1.15(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12))
       '@storybook/icons': 1.6.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
-      '@storybook/react-dom-shim': 9.1.15(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1)))
+      '@storybook/react-dom-shim': 9.1.15(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12))
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
-      storybook: 9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1))
+      storybook: 9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12)
       ts-dedent: 2.2.0
     transitivePeerDependencies:
       - '@types/react'
 
-  '@storybook/addon-vitest@9.1.15(@vitest/browser-playwright@4.1.11)(@vitest/browser@4.1.11)(@vitest/runner@4.1.11)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1)))(vitest@4.1.11)':
+  '@storybook/addon-vitest@9.1.15(@vitest/browser-playwright@4.1.11)(@vitest/browser@4.1.11)(@vitest/runner@4.1.11)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12))(vitest@4.1.11)':
     dependencies:
       '@storybook/global': 5.0.0
       '@storybook/icons': 1.6.0(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
       prompts: 2.4.2
-      storybook: 9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1))
+      storybook: 9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12)
       ts-dedent: 2.2.0
     optionalDependencies:
-      '@vitest/browser': 4.1.11(vite@7.1.12(@types/node@24.9.1))(vitest@4.1.11)
-      '@vitest/browser-playwright': 4.1.11(playwright@1.65.1)(vite@7.1.12(@types/node@24.9.1))(vitest@4.1.11)
+      '@vitest/browser': 4.1.11(vite@7.1.12)(vitest@4.1.11)
+      '@vitest/browser-playwright': 4.1.11(playwright@1.65.1)(vite@7.1.12)(vitest@4.1.11)
       '@vitest/runner': 4.1.11
-      vitest: 4.1.11(@types/node@24.9.1)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(vite@7.1.12(@types/node@24.9.1))
+      vitest: 4.1.11(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(vite@7.1.12)
     transitivePeerDependencies:
       - react
       - react-dom
 
-  '@storybook/builder-vite@9.1.15(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1)))(vite@7.1.12(@types/node@24.9.1))':
+  '@storybook/builder-vite@9.1.15(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12))(vite@7.1.12)':
     dependencies:
-      '@storybook/csf-plugin': 9.1.15(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1)))
-      storybook: 9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1))
+      '@storybook/csf-plugin': 9.1.15(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12))
+      storybook: 9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12)
       ts-dedent: 2.2.0
-      vite: 7.1.12(@types/node@24.9.1)
+      vite: 7.1.12
 
-  '@storybook/csf-plugin@9.1.15(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1)))':
+  '@storybook/csf-plugin@9.1.15(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12))':
     dependencies:
-      storybook: 9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1))
+      storybook: 9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12)
       unplugin: 1.16.1
 
   '@storybook/global@5.0.0': {}
@@ -2078,39 +2230,39 @@ snapshots:
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
 
-  '@storybook/react-dom-shim@9.1.15(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1)))':
+  '@storybook/react-dom-shim@9.1.15(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12))':
     dependencies:
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
-      storybook: 9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1))
+      storybook: 9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12)
 
-  '@storybook/react-vite@9.1.15(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(rollup@4.52.5)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1)))(supports-color@7.2.0)(typescript@5.9.3)(vite@7.1.12(@types/node@24.9.1))':
+  '@storybook/react-vite@9.1.15(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(rollup@4.52.5)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12))(supports-color@7.2.0)(typescript@5.9.3)(vite@7.1.12)':
     dependencies:
-      '@joshwooding/vite-plugin-react-docgen-typescript': 0.6.1(typescript@5.9.3)(vite@7.1.12(@types/node@24.9.1))
+      '@joshwooding/vite-plugin-react-docgen-typescript': 0.6.1(typescript@5.9.3)(vite@7.1.12)
       '@rollup/pluginutils': 5.3.0(rollup@4.52.5)
-      '@storybook/builder-vite': 9.1.15(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1)))(vite@7.1.12(@types/node@24.9.1))
-      '@storybook/react': 9.1.15(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1)))(typescript@5.9.3)
+      '@storybook/builder-vite': 9.1.15(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12))(vite@7.1.12)
+      '@storybook/react': 9.1.15(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12))(typescript@5.9.3)
       find-up: 7.0.0
       magic-string: 0.30.21
       react: 18.3.1
       react-docgen: 8.0.2(supports-color@7.2.0)
       react-dom: 18.3.1(react@18.3.1)
       resolve: 1.22.11
-      storybook: 9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1))
+      storybook: 9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12)
       tsconfig-paths: 4.2.0
-      vite: 7.1.12(@types/node@24.9.1)
+      vite: 7.1.12
     transitivePeerDependencies:
       - rollup
       - supports-color
       - typescript
 
-  '@storybook/react@9.1.15(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1)))(typescript@5.9.3)':
+  '@storybook/react@9.1.15(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12))(typescript@5.9.3)':
     dependencies:
       '@storybook/global': 5.0.0
-      '@storybook/react-dom-shim': 9.1.15(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1)))
+      '@storybook/react-dom-shim': 9.1.15(react-dom@18.3.1(react@18.3.1))(react@18.3.1)(storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12))
       react: 18.3.1
       react-dom: 18.3.1(react@18.3.1)
-      storybook: 9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1))
+      storybook: 9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12)
     optionalDependencies:
       typescript: 5.9.3
 
@@ -2142,20 +2294,20 @@ snapshots:
 
   '@types/babel__core@7.20.5':
     dependencies:
-      '@babel/parser': 7.28.5
-      '@babel/types': 7.28.5
+      '@babel/parser': 7.29.2
+      '@babel/types': 7.29.0
       '@types/babel__generator': 7.27.0
       '@types/babel__template': 7.4.4
       '@types/babel__traverse': 7.28.0
 
   '@types/babel__generator@7.27.0':
     dependencies:
-      '@babel/types': 7.28.5
+      '@babel/types': 7.29.0
 
   '@types/babel__template@7.4.4':
     dependencies:
-      '@babel/parser': 7.28.5
-      '@babel/types': 7.28.5
+      '@babel/parser': 7.29.2
+      '@babel/types': 7.29.0
 
   '@types/babel__traverse@7.28.0':
     dependencies:
@@ -2174,65 +2326,60 @@ snapshots:
 
   '@types/mdx@2.0.13': {}
 
-  '@types/node@24.9.1':
-    dependencies:
-      undici-types: 7.16.0
-    optional: true
-
   '@types/react@19.2.2':
     dependencies:
       csstype: 3.2.3
 
   '@types/resolve@1.20.6': {}
 
-  '@vitejs/plugin-react@5.1.0(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1))':
+  '@vitejs/plugin-react@5.2.0(supports-color@7.2.0)(vite@7.1.12)':
     dependencies:
-      '@babel/core': 7.28.5(supports-color@7.2.0)
-      '@babel/plugin-transform-react-jsx-self': 7.27.1(@babel/core@7.28.5(supports-color@7.2.0))
-      '@babel/plugin-transform-react-jsx-source': 7.27.1(@babel/core@7.28.5(supports-color@7.2.0))
-      '@rolldown/pluginutils': 1.0.0-beta.43
+      '@babel/core': 7.29.19(supports-color@7.2.0)
+      '@babel/plugin-transform-react-jsx-self': 7.27.1(@babel/core@7.29.19(supports-color@7.2.0))
+      '@babel/plugin-transform-react-jsx-source': 7.27.1(@babel/core@7.29.19(supports-color@7.2.0))
+      '@rolldown/pluginutils': 1.0.0-rc.3
       '@types/babel__core': 7.20.5
       react-refresh: 0.18.0
-      vite: 7.1.12(@types/node@24.9.1)
+      vite: 7.1.12
     transitivePeerDependencies:
       - supports-color
 
-  '@vitest/browser-playwright@4.1.11(playwright@1.65.1)(vite@7.1.12(@types/node@24.9.1))(vitest@4.1.11)':
+  '@vitest/browser-playwright@4.1.11(playwright@1.65.1)(vite@7.1.12)(vitest@4.1.11)':
     dependencies:
-      '@vitest/browser': 4.1.11(vite@7.1.12(@types/node@24.9.1))(vitest@4.1.11)
-      '@vitest/mocker': 4.1.11(vite@7.1.12(@types/node@24.9.1))
+      '@vitest/browser': 4.1.11(vite@7.1.12)(vitest@4.1.11)
+      '@vitest/mocker': 4.1.11(vite@7.1.12)
       playwright: 1.65.1
       tinyrainbow: 3.1.0
-      vitest: 4.1.11(@types/node@24.9.1)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(vite@7.1.12(@types/node@24.9.1))
+      vitest: 4.1.11(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(vite@7.1.12)
     transitivePeerDependencies:
       - bufferutil
       - msw
       - utf-8-validate
       - vite
 
-  '@vitest/browser-playwright@5.1.2(playwright@1.65.1)(vite@7.1.12(@types/node@24.9.1))(vitest@5.1.2)':
+  '@vitest/browser-playwright@5.1.2(playwright@1.65.1)(vite@7.1.12)(vitest@5.1.2)':
     dependencies:
-      '@vitest/browser': 5.1.2(vite@7.1.12(@types/node@24.9.1))(vitest@5.1.2)
-      '@vitest/mocker': 5.1.2(vite@7.1.12(@types/node@24.9.1))
+      '@vitest/browser': 5.1.2(vite@7.1.12)(vitest@5.1.2)
+      '@vitest/mocker': 5.1.2(vite@7.1.12)
       playwright: 1.65.1
       tinyrainbow: 3.2.0
-      vitest: 5.1.2(@types/node@24.9.1)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@4.1.11)(@vitest/ui@5.1.2)(vite@7.1.12(@types/node@24.9.1))
+      vitest: 5.1.2(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@4.1.11)(@vitest/ui@5.1.2)(vite@7.1.12)
     transitivePeerDependencies:
       - bufferutil
       - msw
       - utf-8-validate
       - vite
 
-  '@vitest/browser@4.1.11(vite@7.1.12(@types/node@24.9.1))(vitest@4.1.11)':
+  '@vitest/browser@4.1.11(vite@7.1.12)(vitest@4.1.11)':
     dependencies:
       '@blazediff/core': 1.9.1
-      '@vitest/mocker': 4.1.11(vite@7.1.12(@types/node@24.9.1))
+      '@vitest/mocker': 4.1.11(vite@7.1.12)
       '@vitest/utils': 4.1.11
       magic-string: 0.30.21
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.1.0
-      vitest: 4.1.11(@types/node@24.9.1)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(vite@7.1.12(@types/node@24.9.1))
+      vitest: 4.1.11(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(vite@7.1.12)
       ws: 8.21.3
     transitivePeerDependencies:
       - bufferutil
@@ -2240,17 +2387,17 @@ snapshots:
       - utf-8-validate
       - vite
 
-  '@vitest/browser@5.1.2(vite@7.1.12(@types/node@24.9.1))(vitest@5.1.2)':
+  '@vitest/browser@5.1.2(vite@7.1.12)(vitest@5.1.2)':
     dependencies:
       '@blazediff/core': 1.10.0
-      '@vitest/mocker': 5.1.2(vite@7.1.12(@types/node@24.9.1))
+      '@vitest/mocker': 5.1.2(vite@7.1.12)
       '@vitest/ui': 5.1.2(vitest@5.1.2)
       '@vitest/utils': 5.1.2
       magic-string: 1.4.5
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.2(@types/node@24.9.1)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@4.1.11)(@vitest/ui@5.1.2)(vite@7.1.12(@types/node@24.9.1))
+      vitest: 5.1.2(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@4.1.11)(@vitest/ui@5.1.2)(vite@7.1.12)
       ws: 8.23.0
     transitivePeerDependencies:
       - bufferutil
@@ -2270,9 +2417,9 @@ snapshots:
       obug: 2.1.1
       std-env: 4.0.0
       tinyrainbow: 3.1.0
-      vitest: 4.1.11(@types/node@24.9.1)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(vite@7.1.12(@types/node@24.9.1))
+      vitest: 4.1.11(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(vite@7.1.12)
     optionalDependencies:
-      '@vitest/browser': 4.1.11(vite@7.1.12(@types/node@24.9.1))(vitest@4.1.11)
+      '@vitest/browser': 4.1.11(vite@7.1.12)(vitest@4.1.11)
 
   '@vitest/expect@3.2.4':
     dependencies:
@@ -2291,30 +2438,30 @@ snapshots:
       chai: 6.2.2
       tinyrainbow: 3.1.0
 
-  '@vitest/mocker@3.2.4(vite@7.1.12(@types/node@24.9.1))':
+  '@vitest/mocker@3.2.4(vite@7.1.12)':
     dependencies:
       '@vitest/spy': 3.2.4
       estree-walker: 3.0.3
       magic-string: 0.30.21
     optionalDependencies:
-      vite: 7.1.12(@types/node@24.9.1)
+      vite: 7.1.12
 
-  '@vitest/mocker@4.1.11(vite@7.1.12(@types/node@24.9.1))':
+  '@vitest/mocker@4.1.11(vite@7.1.12)':
     dependencies:
       '@vitest/spy': 4.1.11
       estree-walker: 3.0.3
       magic-string: 0.30.21
     optionalDependencies:
-      vite: 7.1.12(@types/node@24.9.1)
+      vite: 7.1.12
 
-  '@vitest/mocker@5.1.2(vite@7.1.12(@types/node@24.9.1))':
+  '@vitest/mocker@5.1.2(vite@7.1.12)':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.1.2
       estree-walker: 3.0.3
       magic-string: 1.4.5
     optionalDependencies:
-      vite: 7.1.12(@types/node@24.9.1)
+      vite: 7.1.12
 
   '@vitest/pretty-format@3.2.4':
     dependencies:
@@ -2356,7 +2503,7 @@ snapshots:
       pathe: 2.0.3
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.2(@types/node@24.9.1)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@4.1.11)(@vitest/ui@5.1.2)(vite@7.1.12(@types/node@24.9.1))
+      vitest: 5.1.2(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@4.1.11)(@vitest/ui@5.1.2)(vite@7.1.12)
 
   '@vitest/utils@3.2.4':
     dependencies:
@@ -2915,13 +3062,13 @@ snapshots:
 
   std-env@4.3.0: {}
 
-  storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12(@types/node@24.9.1)):
+  storybook@9.1.15(@testing-library/dom@10.4.1)(supports-color@7.2.0)(vite@7.1.12):
     dependencies:
       '@storybook/global': 5.0.0
       '@testing-library/jest-dom': 6.9.1
       '@testing-library/user-event': 14.6.1(@testing-library/dom@10.4.1)
       '@vitest/expect': 3.2.4
-      '@vitest/mocker': 3.2.4(vite@7.1.12(@types/node@24.9.1))
+      '@vitest/mocker': 3.2.4(vite@7.1.12)
       '@vitest/spy': 3.2.4
       better-opn: 3.0.2
       esbuild: 0.25.11
@@ -3013,9 +3160,6 @@ snapshots:
 
   typescript@5.9.3: {}
 
-  undici-types@7.16.0:
-    optional: true
-
   unicorn-magic@0.1.0: {}
 
   unplugin@1.16.1:
@@ -3029,7 +3173,7 @@ snapshots:
       escalade: 3.2.0
       picocolors: 1.1.1
 
-  vite@7.1.12(@types/node@24.9.1):
+  vite@7.1.12:
     dependencies:
       esbuild: 0.25.11
       fdir: 6.5.0(picomatch@4.0.3)
@@ -3038,13 +3182,12 @@ snapshots:
       rollup: 4.52.5
       tinyglobby: 0.2.15
     optionalDependencies:
-      '@types/node': 24.9.1
       fsevents: 2.3.3
 
-  vitest@4.1.11(@types/node@24.9.1)(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(vite@7.1.12(@types/node@24.9.1)):
+  vitest@4.1.11(@vitest/browser-playwright@4.1.11)(@vitest/coverage-v8@4.1.11)(vite@7.1.12):
     dependencies:
       '@vitest/expect': 4.1.11
-      '@vitest/mocker': 4.1.11(vite@7.1.12(@types/node@24.9.1))
+      '@vitest/mocker': 4.1.11(vite@7.1.12)
       '@vitest/pretty-format': 4.1.11
       '@vitest/runner': 4.1.11
       '@vitest/snapshot': 4.1.11
@@ -3061,19 +3204,18 @@ snapshots:
       tinyexec: 1.0.4
       tinyglobby: 0.2.15
       tinyrainbow: 3.1.0
-      vite: 7.1.12(@types/node@24.9.1)
+      vite: 7.1.12
       why-is-node-running: 2.3.0
     optionalDependencies:
-      '@types/node': 24.9.1
-      '@vitest/browser-playwright': 4.1.11(playwright@1.65.1)(vite@7.1.12(@types/node@24.9.1))(vitest@4.1.11)
+      '@vitest/browser-playwright': 4.1.11(playwright@1.65.1)(vite@7.1.12)(vitest@4.1.11)
       '@vitest/coverage-v8': 4.1.11(@vitest/browser@4.1.11)(vitest@4.1.11)
     transitivePeerDependencies:
       - msw
 
-  vitest@5.1.2(@types/node@24.9.1)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@4.1.11)(@vitest/ui@5.1.2)(vite@7.1.12(@types/node@24.9.1)):
+  vitest@5.1.2(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@4.1.11)(@vitest/ui@5.1.2)(vite@7.1.12):
     dependencies:
       '@types/chai': 5.2.3
-      '@vitest/mocker': 5.1.2(vite@7.1.12(@types/node@24.9.1))
+      '@vitest/mocker': 5.1.2(vite@7.1.12)
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
@@ -3084,11 +3226,10 @@ snapshots:
       tinybench: 6.2.3
       tinyexec: 1.3.1
       tinyglobby: 0.2.17
-      vite: 7.1.12(@types/node@24.9.1)
+      vite: 7.1.12
       why-is-node-running: 3.2.1
     optionalDependencies:
-      '@types/node': 24.9.1
-      '@vitest/browser-playwright': 5.1.2(playwright@1.65.1)(vite@7.1.12(@types/node@24.9.1))(vitest@5.1.2)
+      '@vitest/browser-playwright': 5.1.2(playwright@1.65.1)(vite@7.1.12)(vitest@5.1.2)
       '@vitest/coverage-v8': 4.1.11(@vitest/browser@4.1.11)(vitest@4.1.11)
       '@vitest/ui': 5.1.2(vitest@5.1.2)
     transitivePeerDependencies:
