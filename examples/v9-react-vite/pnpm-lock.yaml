@@ -4,6 +4,15 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+catalogs:
+  default:
+    '@vitest/browser-playwright':
+      specifier: 5.1.2
+      version: 5.1.2
+    vitest:
+      specifier: 5.1.2
+      version: 5.1.2
+
 importers:
 
   .:
@@ -64,10 +73,10 @@ importers:
         version: link:../internal
     devDependencies:
       '@vitest/browser-playwright':
-        specifier: 5.1.2
+        specifier: 'catalog:'
         version: 5.1.2(playwright@1.65.1)(vite@7.1.12(@types/node@24.9.1))(vitest@5.1.2)
       vitest:
-        specifier: 5.1.2
+        specifier: 'catalog:'
         version: 5.1.2(@types/node@24.9.1)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@4.1.11)(@vitest/ui@5.1.2)(vite@7.1.12(@types/node@24.9.1))
 
   ../../packages/internal: {}

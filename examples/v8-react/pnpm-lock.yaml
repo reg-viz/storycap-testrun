@@ -6,6 +6,9 @@ settings:
 
 catalogs:
   default:
+    '@storybook/test-runner':
+      specifier: 0.23.0
+      version: 0.23.0
     playwright:
       specifier: 1.65.1
       version: 1.65.1
@@ -94,7 +97,7 @@ importers:
         version: 1.65.1
     devDependencies:
       '@storybook/test-runner':
-        specifier: 0.23.0
+        specifier: 'catalog:'
         version: 0.23.0(@types/node@24.9.1)(debug@4.4.3(supports-color@8.1.1))(storybook@8.6.14(supports-color@8.1.1))(supports-color@8.1.1)
 
 packages:

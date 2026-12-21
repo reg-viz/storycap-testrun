@@ -1,6 +1,7 @@
 /* oxlint-disable no-unused-expressions */
 import path from 'node:path';
 import { $, glob, fs, argv, echo, within } from 'zx';
+import { checkExamples } from './check-examples.js';
 
 const pwd = process.cwd();
 const maxConcurrency = 2;
@@ -30,6 +31,16 @@ if (targetPackage) {
 
 if (examples.length === 0) {
   throw new Error('No examples found');
+}
+
+// Fails here rather than as a browser launch error deep in an example's run
+const problems = await checkExamples({ root: pwd, examples });
+if (problems.length > 0) {
+  echo`The examples are not ready for the e2e run:`;
+  for (const problem of problems) {
+    echo`- ${problem}`;
+  }
+  process.exit(1);
 }
 
 // Run E2E test for a single example using within() for cross-platform compatibility

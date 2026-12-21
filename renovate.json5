@@ -9,6 +9,19 @@
 
   labels: ['A-dependencies'],
 
+  // The preset list without `**/examples/**`: an update shared with the
+  // examples (playwright, vitest) must reach their manifests and lockfiles in
+  // the same PR, or the e2e run fails on that PR
+  ignorePaths: [
+    '**/node_modules/**',
+    '**/bower_components/**',
+    '**/vendor/**',
+    '**/__tests__/**',
+    '**/test/**',
+    '**/tests/**',
+    '**/__fixtures__/**',
+  ],
+
   // Separate major from minor/patch updates
   separateMajorMinor: true,
 
@@ -56,6 +69,24 @@
     {
       matchPackageNames: ['@types/node'],
       allowedVersions: '<23',
+    },
+
+    // Examples keep the ranges a user would write instead of the pins
+    // `config:js-lib` sets for devDependencies. `bump` over `update-lockfile`,
+    // whose lockfile-only updates get a branch apart from the root's update
+    {
+      matchFileNames: ['examples/*/package.json'],
+      rangeStrategy: 'bump',
+    },
+
+    // Each example targets one major of Storybook and its peers on purpose.
+    // playwright is the exception: it must match the root catalog, whose
+    // browser build is the one installed for the e2e run
+    {
+      matchFileNames: ['examples/*/package.json'],
+      matchUpdateTypes: ['major'],
+      matchPackageNames: ['!playwright'],
+      enabled: false,
     },
 
     // Disable @storybook/test-runner updates until Storybook 10 migration
