@@ -11,7 +11,7 @@ packages:
   - '../../packages/node'
 
 overrides:
-  '@swc/core': 1.16.30
+  '@swc/core': 1.16.31
   playwright-core: 'catalog:'
 
 allowBuilds:
