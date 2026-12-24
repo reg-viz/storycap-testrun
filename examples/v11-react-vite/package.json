@@ -9,10 +9,10 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@storybook/addon-a11y": "11.0.5",
-    "@storybook/addon-docs": "11.0.5",
-    "@storybook/addon-vitest": "11.0.5",
-    "@storybook/react-vite": "11.0.5",
+    "@storybook/addon-a11y": "11.0.7",
+    "@storybook/addon-docs": "11.0.7",
+    "@storybook/addon-vitest": "11.0.7",
+    "@storybook/react-vite": "11.0.7",
     "@storycap-testrun/browser": "workspace:*",
     "@vitejs/plugin-react": "^5.2.0",
     "@vitest/browser-playwright": "^4.1.12",
@@ -22,7 +22,7 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "rimraf": "^6.1.5",
-    "storybook": "11.0.5",
+    "storybook": "11.0.7",
     "vite": "^7.3.8",
     "vitest": "^4.1.12"
   }
