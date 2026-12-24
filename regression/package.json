@@ -6,15 +6,15 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@storybook/addon-vitest": "10.6.10",
-    "@storybook/html-vite": "10.6.10",
+    "@storybook/addon-vitest": "11.0.7",
+    "@storybook/html-vite": "11.0.7",
     "@storycap-testrun/browser": "workspace:*",
     "@types/pngjs": "6.0.5",
     "@vitest/browser-playwright": "4.1.12",
     "@vitest/ui": "4.1.12",
     "playwright": "catalog:",
     "pngjs": "7.0.0",
-    "storybook": "10.6.10",
+    "storybook": "11.0.7",
     "vite": "8.4.3",
     "vitest": "4.1.12"
   }
