@@ -37,13 +37,13 @@ importers:
         version: 5.2.0(supports-color@7.2.0)(vite@7.3.8)
       '@vitest/browser-playwright':
         specifier: ^4.1.12
-        version: 4.1.12(playwright@1.66.0)(vite@7.3.8)(vitest@4.1.12)
+        version: 4.1.12(playwright@1.66.1)(vite@7.3.8)(vitest@4.1.12)
       '@vitest/coverage-v8':
         specifier: ^4.1.12
         version: 4.1.12(@vitest/browser@4.1.12)(vitest@4.1.12)
       playwright:
-        specifier: 1.66.0
-        version: 1.66.0
+        specifier: 1.66.1
+        version: 1.66.1
       prop-types:
         specifier: ^15.8.1
         version: 15.8.1
@@ -74,7 +74,7 @@ importers:
     devDependencies:
       '@vitest/browser-playwright':
         specifier: 'catalog:'
-        version: 5.1.2(playwright@1.66.0)(vite@7.3.8)(vitest@5.1.2)
+        version: 5.1.2(playwright@1.66.1)(vite@7.3.8)(vitest@5.1.2)
       vitest:
         specifier: 'catalog:'
         version: 5.1.2(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@4.1.12)(@vitest/ui@5.1.2)(vite@7.3.8)
@@ -1379,13 +1379,13 @@ packages:
     resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
     engines: {node: '>=12'}
 
-  playwright-core@1.66.0:
-    resolution: {integrity: sha512-VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA==}
+  playwright-core@1.66.1:
+    resolution: {integrity: sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==}
     engines: {node: '>=20'}
     hasBin: true
 
-  playwright@1.66.0:
-    resolution: {integrity: sha512-GG19jftmeefQi14e+ovv4xQP+ZSZubqV7ZMcszvP27vE9Ke2SX/RlwmToHvq+IWCTZnidHuEWgdG3j8tqgwTfg==}
+  playwright@1.66.1:
+    resolution: {integrity: sha512-dc9JMi1mUPTn0lNKkxLZQBFbFV3pU2xJjjCKx6mNi20ipII36WjWGsf+Yh/J7HrL5dxl4QtR3G892K/FLabMPw==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -2241,7 +2241,7 @@ snapshots:
       ts-dedent: 2.2.0
     optionalDependencies:
       '@vitest/browser': 4.1.12(vite@7.3.8)(vitest@4.1.12)
-      '@vitest/browser-playwright': 4.1.12(playwright@1.66.0)(vite@7.3.8)(vitest@4.1.12)
+      '@vitest/browser-playwright': 4.1.12(playwright@1.66.1)(vite@7.3.8)(vitest@4.1.12)
       '@vitest/runner': 4.1.12
       vitest: 4.1.12(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(vite@7.3.8)
     transitivePeerDependencies:
@@ -2381,11 +2381,11 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@vitest/browser-playwright@4.1.12(playwright@1.66.0)(vite@7.3.8)(vitest@4.1.12)':
+  '@vitest/browser-playwright@4.1.12(playwright@1.66.1)(vite@7.3.8)(vitest@4.1.12)':
     dependencies:
       '@vitest/browser': 4.1.12(vite@7.3.8)(vitest@4.1.12)
       '@vitest/mocker': 4.1.12(vite@7.3.8)
-      playwright: 1.66.0
+      playwright: 1.66.1
       tinyrainbow: 3.2.0
       vitest: 4.1.12(@vitest/browser-playwright@4.1.12)(@vitest/coverage-v8@4.1.12)(vite@7.3.8)
     transitivePeerDependencies:
@@ -2394,11 +2394,11 @@ snapshots:
       - utf-8-validate
       - vite
 
-  '@vitest/browser-playwright@5.1.2(playwright@1.66.0)(vite@7.3.8)(vitest@5.1.2)':
+  '@vitest/browser-playwright@5.1.2(playwright@1.66.1)(vite@7.3.8)(vitest@5.1.2)':
     dependencies:
       '@vitest/browser': 5.1.2(vite@7.3.8)(vitest@5.1.2)
       '@vitest/mocker': 5.1.2(vite@7.3.8)
-      playwright: 1.66.0
+      playwright: 1.66.1
       tinyrainbow: 3.2.0
       vitest: 5.1.2(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@4.1.12)(@vitest/ui@5.1.2)(vite@7.3.8)
     transitivePeerDependencies:
@@ -2956,11 +2956,11 @@ snapshots:
 
   picomatch@4.0.7: {}
 
-  playwright-core@1.66.0: {}
+  playwright-core@1.66.1: {}
 
-  playwright@1.66.0:
+  playwright@1.66.1:
     dependencies:
-      playwright-core: 1.66.0
+      playwright-core: 1.66.1
 
   pngjs@7.0.0: {}
 
@@ -3244,7 +3244,7 @@ snapshots:
       vite: 7.3.8
       why-is-node-running: 2.3.0
     optionalDependencies:
-      '@vitest/browser-playwright': 4.1.12(playwright@1.66.0)(vite@7.3.8)(vitest@4.1.12)
+      '@vitest/browser-playwright': 4.1.12(playwright@1.66.1)(vite@7.3.8)(vitest@4.1.12)
       '@vitest/coverage-v8': 4.1.12(@vitest/browser@4.1.12)(vitest@4.1.12)
     transitivePeerDependencies:
       - msw
@@ -3266,7 +3266,7 @@ snapshots:
       vite: 7.3.8
       why-is-node-running: 3.2.1
     optionalDependencies:
-      '@vitest/browser-playwright': 5.1.2(playwright@1.66.0)(vite@7.3.8)(vitest@5.1.2)
+      '@vitest/browser-playwright': 5.1.2(playwright@1.66.1)(vite@7.3.8)(vitest@5.1.2)
       '@vitest/coverage-v8': 4.1.12(@vitest/browser@4.1.12)(vitest@4.1.12)
       '@vitest/ui': 5.1.2(vitest@5.1.2)
     transitivePeerDependencies:
