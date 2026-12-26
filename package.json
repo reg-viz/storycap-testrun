@@ -36,7 +36,7 @@
     "oxlint": "1.98.0",
     "playwright": "catalog:",
     "rimraf": "6.1.5",
-    "tsdown": "0.23.10",
+    "tsdown": "0.23.11",
     "tsrs": "7.1.0-rc.4",
     "typescript": "7.0.2",
     "vitest": "catalog:",
